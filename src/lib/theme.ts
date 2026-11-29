@@ -1,4 +1,6 @@
-/** 主题外观与强调色：写到 <html> 的 data-*，由 CSS 变量接管。 */
+import { isTauri } from '@tauri-apps/api/core';
+import { isAndroid, nativeCall } from './native';
+
 export type ThemeAppearance = 'system' | 'light' | 'dark';
 export type AccentId = 'red' | 'terracotta';
 
@@ -20,6 +22,8 @@ export const THEME_LABELS: Record<ThemeAppearance, string> = {
 
 let media: MediaQueryList | null = null;
 let mediaHandler: ((e: MediaQueryListEvent) => void) | null = null;
+let systemBarUpdate = Promise.resolve();
+let appliedSystemBarTheme: string | undefined;
 
 function resolvedTheme(appearance: ThemeAppearance): 'light' | 'dark' {
   if (appearance === 'light' || appearance === 'dark') return appearance;
@@ -27,6 +31,23 @@ function resolvedTheme(appearance: ThemeAppearance): 'light' | 'dark' {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
   return 'light';
+}
+
+function applyResolvedTheme(appearance: ThemeAppearance) {
+  const root = document.documentElement;
+  root.dataset.theme = resolvedTheme(appearance);
+  if (isAndroid && isTauri()) {
+    // 原生调用串行执行，每次读取最新外观，避免快速切换后系统栏颜色落后。
+    systemBarUpdate = systemBarUpdate
+      .then(async () => {
+        const theme = root.dataset.theme;
+        if (theme === appliedSystemBarTheme) return;
+        const background = getComputedStyle(root).getPropertyValue('--bg-window').trim();
+        await nativeCall('setSystemBarTheme', { background, light: theme === 'light' });
+        appliedSystemBarTheme = theme;
+      })
+      .catch((e) => console.warn('同步 Android 系统栏主题失败', e));
+  }
 }
 
 function bindSystemListener(appearance: ThemeAppearance) {
@@ -38,10 +59,7 @@ function bindSystemListener(appearance: ThemeAppearance) {
   }
   if (appearance !== 'system') return;
   media = window.matchMedia('(prefers-color-scheme: dark)');
-  mediaHandler = () => {
-    const root = document.documentElement;
-    root.dataset.theme = resolvedTheme('system');
-  };
+  mediaHandler = () => applyResolvedTheme('system');
   media.addEventListener('change', mediaHandler);
 }
 
@@ -54,7 +72,7 @@ export function applyTheme(opts: {
   const accent = normalizeAccent(opts.accent);
   const root = document.documentElement;
   root.dataset.themeAppearance = appearance;
-  root.dataset.theme = resolvedTheme(appearance);
+  applyResolvedTheme(appearance);
   root.dataset.accent = accent;
   root.style.setProperty('--accent', ACCENT_COLORS[accent]);
   bindSystemListener(appearance);

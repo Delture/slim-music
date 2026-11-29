@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -14,6 +16,7 @@ import android.database.ContentObserver
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import java.net.HttpURLConnection
 import java.net.URL
 import android.util.Base64
@@ -513,6 +516,22 @@ class SlimNativePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   // ---------- 杂项 ----------
+
+  @Command
+  fun setSystemBarTheme(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val background = Color.parseColor(args.getString("background"))
+    val light = args.getBoolean("light")
+    main.post {
+      val window = activity.window
+      window.setBackgroundDrawable(ColorDrawable(background))
+      WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = light
+        isAppearanceLightNavigationBars = light
+      }
+      invoke.resolve()
+    }
+  }
 
   @Command
   fun openUrl(invoke: Invoke) {
