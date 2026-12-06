@@ -576,6 +576,48 @@ class SlimNativePlugin(private val activity: Activity) : Plugin(activity) {
 
   // ---------- 应用内更新（APK） ----------
 
+  @Command
+  fun checkLatestRelease(invoke: Invoke) {
+    val repo = invoke.getArgs().getString("repo", null)
+    if (repo.isNullOrEmpty()) { invoke.reject("missing repo"); return }
+    Thread {
+      var conn: HttpURLConnection? = null
+      try {
+        var u = URL("https://github.com/$repo/releases/latest/download/latest.json")
+        var hops = 0
+        while (true) {
+          val c = (u.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "SlimMusic")
+          }
+          conn = c
+          val code = c.responseCode
+          if (code in 300..399 && hops++ < 8) {
+            val loc = c.getHeaderField("Location") ?: throw Exception("HTTP $code")
+            u = URL(u, loc)
+            c.disconnect()
+            conn = null
+            continue
+          }
+          if (code != 200) throw Exception("HTTP $code")
+          val body = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+          val version = JSObject(body).getString("version", null)?.trim()?.removePrefix("v") ?: ""
+          if (version.isEmpty()) throw Exception("missing version")
+          val apkUrl = "https://github.com/$repo/releases/download/v$version/SlimMusic_${version}_android_arm64.apk"
+          invoke.resolve(JSObject().put("version", version).put("apkUrl", apkUrl))
+          return@Thread
+        }
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: "check update failed")
+      } finally {
+        conn?.disconnect()
+      }
+    }.start()
+  }
+
   @Volatile private var dlState = "idle"
   @Volatile private var dlReceived = 0L
   @Volatile private var dlTotal = 0L

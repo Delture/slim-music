@@ -18,6 +18,7 @@ export const updater = reactive({
 
 let desktopUpdate: import('@tauri-apps/plugin-updater').Update | null = null;
 let apkUrl = '';
+let checkStarted = false;
 
 function cmp(a: string, b: string) {
   const p = (v: string) => v.replace(/^v/, '').split(/[.+-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
@@ -28,19 +29,18 @@ function cmp(a: string, b: string) {
 
 export async function checkUpdate(silent = false): Promise<boolean> {
   if (updater.checking || updater.downloading) return updater.available;
+  // 启动后的静默检查不覆盖用户已主动发起过的检查结果或错误提示。
+  if (silent && checkStarted) return updater.available;
+  checkStarted = true;
   updater.checking = true;
-  updater.error = '';
+  if (!silent) updater.error = '';
   try {
     updater.current ||= await getVersion();
     if (isAndroid) {
-      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const j = await r.json();
-      const asset = (j.assets ?? []).find((a: { name: string }) => /_android_arm64\.apk$/.test(a.name));
-      updater.latest = String(j.tag_name ?? '').replace(/^v/, '');
-      apkUrl = asset?.browser_download_url ?? '';
+      // 经原生端拉取 Releases 静态 latest.json，避开 api.github.com 未认证限流（403）与 WebView CORS。
+      const r = await nativeCall<{ version?: string; apkUrl?: string }>('checkLatestRelease', { repo: REPO });
+      updater.latest = String(r?.version ?? '').replace(/^v/, '');
+      apkUrl = r?.apkUrl ?? '';
       updater.available = !!apkUrl && cmp(updater.latest, updater.current) > 0;
     } else {
       const { check } = await import('@tauri-apps/plugin-updater');
@@ -48,6 +48,7 @@ export async function checkUpdate(silent = false): Promise<boolean> {
       updater.available = !!desktopUpdate;
       updater.latest = desktopUpdate?.version ?? updater.current;
     }
+    updater.error = '';
     if (updater.available) updater.prompt = true;
   } catch (e) {
     if (!silent) updater.error = String(e);

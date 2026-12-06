@@ -144,8 +144,9 @@ onMounted(async () => {
 });
 const checked = ref(false);
 async function manualCheck() {
+  checked.value = false;
   await checkUpdate();
-  checked.value = true;
+  checked.value = !updater.error;
 }
 
 const qrSaved = ref(false);
