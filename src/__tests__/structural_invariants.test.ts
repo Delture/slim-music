@@ -1,9 +1,19 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const read = (rel: string) => readFileSync(resolve(ROOT, rel), 'utf8');
+
+function walkVue(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walkVue(full));
+    else if (name.endsWith('.vue')) out.push(full);
+  }
+  return out;
+}
 
 describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
   it('f1427e6: TrackFilter 在纵列容器中不可 flex 拉伸占满高度', () => {
@@ -102,5 +112,65 @@ describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
     expect(cache).toContain('e.without_url()');
     expect(cache).not.toMatch(/\.send\(\)[\s\S]{0,80}\.map_err\(\|e\| e\.to_string\(\)\)/);
     expect(lib).not.toMatch(/eprintln!\([^\n]*\{u(rl)?\}/);
+  });
+
+  it('v0.12.14 回归: Vue scoped 样式不可通过子组件根节点类名透传误命中', () => {
+    // 已知有意通过父级样式定制的子组件根类名白名单
+    const ALLOWED = new Set(['TrackList->CoverThumb:.cover-thumb', 'TrackList->SourceBadge:.badge']);
+    const files = walkVue(resolve(ROOT, 'src'));
+    const info = new Map<
+      string,
+      { rel: string; rootClasses: Set<string>; scopedClasses: Set<string>; src: string }
+    >();
+
+    for (const f of files) {
+      const src = readFileSync(f, 'utf8');
+      const name = basename(f, '.vue');
+      const tpl = src.match(/<template>([\s\S]*?)<\/template>/)?.[1] ?? '';
+      const firstTag = tpl.match(/<[a-zA-Z][^>]*>/)?.[0] ?? '';
+      const rootClasses = new Set<string>();
+      const staticCls = firstTag.match(/(?<![:\w-])class="([^"]+)"/)?.[1] ?? '';
+      for (const c of staticCls.split(/\s+/).filter(Boolean)) rootClasses.add(c);
+      const dynCls = firstTag.match(/:class="([^"]+)"/)?.[1] ?? '';
+      for (const m of dynCls.matchAll(/['"]([a-zA-Z_][a-zA-Z0-9_-]*)['"]/g)) rootClasses.add(m[1]);
+      // 若 :class 直接引用 prop 标识符（如 variant），展开其联合字面量类型
+      const propsBlock = src.match(/defineProps<\{([\s\S]*?)\}>/)?.[1] ?? '';
+      for (const m of propsBlock.matchAll(/(\w+)\??:\s*([^;\n]+)/g)) {
+        const [, propName, propType] = m;
+        if (new RegExp(`\\b${propName}\\b`).test(dynCls)) {
+          for (const lit of propType.matchAll(/['"]([a-zA-Z_][a-zA-Z0-9_-]*)['"]/g)) {
+            rootClasses.add(lit[1]);
+          }
+        }
+      }
+
+      const scopedClasses = new Set<string>();
+      for (const sm of src.matchAll(/<style[^>]*\bscoped\b[^>]*>([\s\S]*?)<\/style>/g)) {
+        const css = sm[1]
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .replace(/:deep\([^)]*\)/g, '');
+        // 仅提取选择器部分（去掉声明块 {...}），避免小数点或 url 误判
+        const selectors = css.replace(/\{[^{}]*\}/g, ' ');
+        for (const cm of selectors.matchAll(/\.([a-zA-Z_][a-zA-Z0-9_-]*)/g)) {
+          scopedClasses.add(cm[1]);
+        }
+      }
+      info.set(name, { rel: f.slice(ROOT.length + 1), rootClasses, scopedClasses, src });
+    }
+
+    const collisions: string[] = [];
+    for (const [parent, p] of info) {
+      for (const [child, c] of info) {
+        if (parent === child) continue;
+        if (!new RegExp(`<${child}[\\s/>]`).test(p.src)) continue;
+        for (const cls of c.rootClasses) {
+          if (p.scopedClasses.has(cls)) {
+            const key = `${parent}->${child}:.${cls}`;
+            if (!ALLOWED.has(key)) collisions.push(key);
+          }
+        }
+      }
+    }
+    expect(collisions).toEqual([]);
   });
 });

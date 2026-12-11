@@ -768,7 +768,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   .split-view { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .split-view > .side { max-height: none; }
   .split-view .side-head { font-size: 24px; letter-spacing: -0.02em; padding: 0; }
-  .split-view .item { min-height: 48px; font-size: 15px; }
+  .split-view:not(.lv) .item { min-height: 48px; font-size: 15px; }
   .split-view:not(.mobile-detail) > .body { display: none; }
   .split-view.mobile-detail > .side { display: none; }
   .split-view.mobile-detail > .body { animation: sm-detail-in var(--dur) var(--ease-enter); }

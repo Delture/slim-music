@@ -278,12 +278,12 @@ watch(
 </template>
 
 <style scoped>
-.side {
+.lv > .side {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.side-head {
+.lv .side-head {
   margin-bottom: var(--space-2);
   padding: 0;
 }

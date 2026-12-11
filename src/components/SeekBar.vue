@@ -17,6 +17,7 @@ const props = withDefaults(
 );
 
 const isVol = computed(() => props.mode === 'volume');
+const isDock = computed(() => props.variant === 'dock');
 const trackEl = ref<HTMLElement | null>(null);
 const fillEl = ref<HTMLElement | null>(null);
 const thumbEl = ref<HTMLElement | null>(null);
@@ -144,7 +145,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div :class="isVol ? 'vol-wrap' : ['progress', variant]">
+  <div :class="isVol ? 'sb-vol' : ['sb-progress', isDock ? 'sb-dock' : 'sb-bar']">
     <span v-if="!isVol && showTimes" ref="timeCurEl" class="time">0:00</span>
     <div
       ref="trackEl"
@@ -170,13 +171,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.vol-wrap { display: inline-flex; align-items: center; flex-shrink: 0; }
-.progress { display: flex; gap: var(--space-3); align-items: center; width: 100%; font-size: 11px; color: var(--muted); }
-.progress.dock { font-size: 12px; }
+/* 根节点类名均带 sb- 前缀，避免 Vue scoped 样式透传误命中父组件 .bar / .dock */
+.sb-vol { display: inline-flex; align-items: center; flex-shrink: 0; }
+.sb-progress { display: flex; gap: var(--space-3); align-items: center; width: 100%; font-size: 11px; color: var(--muted); }
+.sb-progress.sb-dock { font-size: 12px; }
 .time { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; min-width: 36px; text-align: center; opacity: 0.7; }
 .seek, .vol-seek { position: relative; cursor: pointer; touch-action: none; transition: none; }
 .seek { flex: 1; height: 18px; }
-.progress.dock .seek { height: 22px; }
+.sb-progress.sb-dock .seek { height: 22px; }
 .vol-seek { width: 90px; height: 16px; flex-shrink: 0; }
 .seek-rail, .seek-fill {
   position: absolute; left: 0; right: 0; top: 50%; height: 3px; margin-top: -1.5px; border-radius: 2px;
@@ -184,9 +186,9 @@ onUnmounted(() => {
   pointer-events: none;
 }
 :is(.seek, .vol-seek):is(:hover, :active) :is(.seek-rail, .seek-fill),
-.progress.dock :is(.seek-rail, .seek-fill) { height: 4px; margin-top: -2px; }
+.sb-progress.sb-dock :is(.seek-rail, .seek-fill) { height: 4px; margin-top: -2px; }
 .seek-rail { background: var(--border-strong); opacity: 0.55; }
-.progress.dock .seek-rail { opacity: 0.5; }
+.sb-progress.sb-dock .seek-rail { opacity: 0.5; }
 .seek-fill { right: auto; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left center; will-change: transform; }
 .vol-seek .seek-fill { background: var(--text); opacity: 0.55; }
 .seek-thumb {
@@ -197,10 +199,10 @@ onUnmounted(() => {
 }
 .vol-seek .seek-thumb { background: var(--text); }
 :is(.seek, .vol-seek):is(:hover, :active, :focus-visible) .seek-thumb { opacity: 1; transform: scale(1); }
-.progress.dock .seek-thumb { width: 14px; height: 14px; margin: -7px 0 0 -7px; box-shadow: 0 0 0 2px var(--surface-1); opacity: 1; transform: scale(1); }
-.progress.dock .seek:is(:hover, :active, :focus-visible) .seek-thumb { transform: scale(1.16); }
+.sb-progress.sb-dock .seek-thumb { width: 14px; height: 14px; margin: -7px 0 0 -7px; box-shadow: 0 0 0 2px var(--surface-1); opacity: 1; transform: scale(1); }
+.sb-progress.sb-dock .seek:is(:hover, :active, :focus-visible) .seek-thumb { transform: scale(1.16); }
 @media (max-width: 700px) {
-  .seek, .progress.dock .seek { height: 28px; }
+  .seek, .sb-progress.sb-dock .seek { height: 28px; }
   .seek-thumb { width: 16px; height: 16px; margin: -8px 0 0 -8px; opacity: 1; }
 }
 </style>
