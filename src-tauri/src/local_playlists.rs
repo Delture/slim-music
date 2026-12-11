@@ -1,9 +1,14 @@
-//! 本地播放列表（Walkman 式）：与网易云歌单、当前播放队列都无关，JSON 持久化。
-use crate::model::Track;
+//! 本地播放列表（Walkman 式）：与网易云歌单、当前播放队列都无关，写时复制 Arc 内存态 + 原子 JSON 持久化。
+use crate::{model::Track, settings::atomic_write};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    ops::Deref,
     path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -16,11 +21,30 @@ pub struct LocalPlaylist {
     pub updated_at: u64,
 }
 
+/// 零深拷贝共享播放列表切片，读路径 O(1) 克隆 Arc。
+#[derive(Clone, Default)]
+pub struct SharedLocalPlaylists(pub Arc<Vec<LocalPlaylist>>);
+
+impl Deref for SharedLocalPlaylists {
+    type Target = [LocalPlaylist];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedLocalPlaylists {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct FileData {
     playlists: Vec<LocalPlaylist>,
 }
+
+static ID_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -30,35 +54,58 @@ fn now_ms() -> u64 {
 }
 
 fn new_id() -> String {
-    format!("lp-{}-{:04}", now_ms(), now_ms() % 9973)
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("lp-{}-{:04}", now_ms(), seq % 10_000)
 }
 
 pub struct LocalPlaylistStore {
     path: PathBuf,
+    data: Mutex<Arc<Vec<LocalPlaylist>>>,
 }
 
 impl LocalPlaylistStore {
     pub fn new(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
+        let path = dir.join("local_playlists.json");
+        let initial: FileData = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
         Self {
-            path: dir.join("local_playlists.json"),
+            path,
+            data: Mutex::new(Arc::new(initial.playlists)),
         }
     }
 
-    fn load(&self) -> FileData {
-        fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+    fn save(&self, playlists: &[LocalPlaylist]) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct FileDataRef<'a> {
+            playlists: &'a [LocalPlaylist],
+        }
+        let json =
+            serde_json::to_string_pretty(&FileDataRef { playlists }).map_err(|e| e.to_string())?;
+        atomic_write(&self.path, json.as_bytes())
     }
 
-    fn save(&self, data: &FileData) -> Result<(), String> {
-        let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-        fs::write(&self.path, json).map_err(|e| e.to_string())
+    fn mutate_playlist<F>(&self, id: &str, f: F) -> Result<LocalPlaylist, String>
+    where
+        F: FnOnce(&mut LocalPlaylist) -> Result<(), String>,
+    {
+        let mut guard = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let list = Arc::make_mut(&mut *guard);
+        let pl = list
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "播放列表不存在".to_string())?;
+        f(pl)?;
+        pl.updated_at = now_ms();
+        let out = pl.clone();
+        self.save(list)?;
+        Ok(out)
     }
 
-    pub fn list(&self) -> Vec<LocalPlaylist> {
-        self.load().playlists
+    pub fn list(&self) -> SharedLocalPlaylists {
+        SharedLocalPlaylists(self.data.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     pub fn create(&self, name: String) -> Result<LocalPlaylist, String> {
@@ -66,15 +113,16 @@ impl LocalPlaylistStore {
         if name.is_empty() {
             return Err("名称不能为空".into());
         }
-        let mut data = self.load();
+        let mut guard = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let list = Arc::make_mut(&mut *guard);
         let pl = LocalPlaylist {
             id: new_id(),
             name: name.to_string(),
             tracks: vec![],
             updated_at: now_ms(),
         };
-        data.playlists.push(pl.clone());
-        self.save(&data)?;
+        list.push(pl.clone());
+        self.save(list)?;
         Ok(pl)
     }
 
@@ -83,115 +131,64 @@ impl LocalPlaylistStore {
         if name.is_empty() {
             return Err("名称不能为空".into());
         }
-        let mut data = self.load();
-        let pl = data
-            .playlists
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".to_string())?;
-        pl.name = name.to_string();
-        pl.updated_at = now_ms();
-        let out = pl.clone();
-        self.save(&data)?;
-        Ok(out)
+        let owned = name.to_string();
+        self.mutate_playlist(id, |pl| {
+            pl.name = owned;
+            Ok(())
+        })
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
-        let mut data = self.load();
-        let before = data.playlists.len();
-        data.playlists.retain(|p| p.id != id);
-        if data.playlists.len() == before {
+        let mut guard = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let list = Arc::make_mut(&mut *guard);
+        let before = list.len();
+        list.retain(|p| p.id != id);
+        if list.len() == before {
             return Err("播放列表不存在".into());
         }
-        self.save(&data)
-    }
-
-    pub fn get(&self, id: &str) -> Result<LocalPlaylist, String> {
-        self.load()
-            .playlists
-            .into_iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".into())
-    }
-
-    /// 整表替换曲目（用于排序 / 批量编辑）
-    pub fn set_tracks(&self, id: &str, tracks: Vec<Track>) -> Result<LocalPlaylist, String> {
-        let mut data = self.load();
-        let pl = data
-            .playlists
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".to_string())?;
-        pl.tracks = tracks;
-        pl.updated_at = now_ms();
-        let out = pl.clone();
-        self.save(&data)?;
-        Ok(out)
+        self.save(list)
     }
 
     /// 追加一首（同 id 可重复添加，Walkman 式允许重复）
     pub fn add_track(&self, id: &str, track: Track) -> Result<LocalPlaylist, String> {
-        let mut data = self.load();
-        let pl = data
-            .playlists
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".to_string())?;
-        pl.tracks.push(track);
-        pl.updated_at = now_ms();
-        let out = pl.clone();
-        self.save(&data)?;
-        Ok(out)
+        self.mutate_playlist(id, |pl| {
+            pl.tracks.push(track);
+            Ok(())
+        })
     }
 
-    /// 按出现位置删除一首（index）；若未传 index 则删掉第一个匹配 track.id
+    /// 按出现位置删除一首（仅当该位置确为 track_id 时才按 index 删；否则按 track_id 查找，避免筛选下标错删）
     pub fn remove_track(
         &self,
         id: &str,
         track_id: &str,
         index: Option<usize>,
     ) -> Result<LocalPlaylist, String> {
-        let mut data = self.load();
-        let pl = data
-            .playlists
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".to_string())?;
-        if let Some(i) = index {
-            if i < pl.tracks.len() && pl.tracks[i].id == track_id {
-                pl.tracks.remove(i);
-            } else if i < pl.tracks.len() {
-                pl.tracks.remove(i);
-            } else {
-                return Err("索引无效".into());
+        self.mutate_playlist(id, |pl| {
+            if let Some(i) = index {
+                if pl.tracks.get(i).is_some_and(|t| t.id == track_id) {
+                    pl.tracks.remove(i);
+                    return Ok(());
+                }
             }
-        } else if let Some(i) = pl.tracks.iter().position(|t| t.id == track_id) {
-            pl.tracks.remove(i);
-        } else {
-            return Err("列表中没有这首歌".into());
-        }
-        pl.updated_at = now_ms();
-        let out = pl.clone();
-        self.save(&data)?;
-        Ok(out)
+            if let Some(i) = pl.tracks.iter().position(|t| t.id == track_id) {
+                pl.tracks.remove(i);
+                Ok(())
+            } else {
+                Err("列表中没有这首歌".into())
+            }
+        })
     }
 
     pub fn move_track(&self, id: &str, from: usize, to: usize) -> Result<LocalPlaylist, String> {
-        let mut data = self.load();
-        let pl = data
-            .playlists
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "播放列表不存在".to_string())?;
-        let len = pl.tracks.len();
-        if from >= len || to >= len {
-            return Err("索引无效".into());
-        }
-        let t = pl.tracks.remove(from);
-        pl.tracks.insert(to, t);
-        pl.updated_at = now_ms();
-        let out = pl.clone();
-        self.save(&data)?;
-        Ok(out)
+        self.mutate_playlist(id, |pl| {
+            let len = pl.tracks.len();
+            if from >= len || to >= len {
+                return Err("索引无效".into());
+            }
+            let t = pl.tracks.remove(from);
+            pl.tracks.insert(to, t);
+            Ok(())
+        })
     }
 }

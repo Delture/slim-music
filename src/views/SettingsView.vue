@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { dialog } from '../lib/dialog';
 import { isAndroid, openExternal, saveImage } from '../lib/native';
-import { onActivated, onMounted, onUnmounted, ref } from 'vue';
+import { onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
-import { refreshProfile, saveSettings, session, setAppearance } from '../lib/session';
+import { logoutSession, refreshProfile, saveSettings, session, setAppearance } from '../lib/session';
 import { coverSrc } from '../lib/format';
 import { clearLyricMemory } from '../lib/lyrics';
 import { clearPlaylistTrackMemory } from '../lib/playlistCache';
@@ -13,17 +13,18 @@ import { checkUpdate, updater } from '../lib/updater';
 import { getVersion } from '@tauri-apps/api/app';
 import { QUALITY_LABELS, type AccentId, type CacheStats, type Quality, type ThemeAppearance } from '../lib/types';
 import { ACCENT_COLORS, ACCENT_LABELS, THEME_LABELS } from '../lib/theme';
-import Icon from '../components/Icon.vue';
 import SmSelect from '../components/SmSelect.vue';
 
 const qrSvg = ref('');
 const qrUrl = ref('');
 const qrMsg = ref('');
 let timer: number | undefined;
+let qrChecking = false;
 
 function stopPoll() {
   if (timer) clearInterval(timer);
   timer = undefined;
+  qrChecking = false;
 }
 
 async function startLogin() {
@@ -34,24 +35,31 @@ async function startLogin() {
   qrUrl.value = `https://music.163.com/login?codekey=${key}`;
   qrMsg.value = '请用网易云音乐 App 扫码';
   timer = window.setInterval(async () => {
-    const code = await api.loginQrCheck(key).catch(() => -1);
-    if (code === 802) qrMsg.value = '已扫码，请在手机上确认';
-    else if (code === 800) {
-      qrMsg.value = '二维码已过期，请重新获取';
-      stopPoll();
-    } else if (code === 803) {
-      stopPoll();
-      qrSvg.value = '';
-      qrMsg.value = '登录成功';
-      await refreshProfile();
+    if (qrChecking) return;
+    qrChecking = true;
+    try {
+      const code = await api.loginQrCheck(key).catch(() => -1);
+      if (code === 802) qrMsg.value = '已扫码，请在手机上确认';
+      else if (code === 800) {
+        qrMsg.value = '二维码已过期，请重新获取';
+        stopPoll();
+      } else if (code === 803) {
+        stopPoll();
+        qrSvg.value = '';
+        qrMsg.value = '登录成功';
+        await refreshProfile();
+      }
+    } finally {
+      qrChecking = false;
     }
   }, 2000);
 }
+onDeactivated(stopPoll);
 onUnmounted(stopPoll);
 
 async function logout() {
-  await api.logout();
-  session.profile = null;
+  stopPoll();
+  await logoutSession();
 }
 
 async function addFolder() {
@@ -111,7 +119,7 @@ async function clearCache() {
   }
 }
 
-onMounted(refreshStats);
+// KeepAlive 下 onActivated 在首次挂载也会触发，无需在 onMounted 重复拉取
 onActivated(() => void refreshStats());
 
 const logBusy = ref(false);

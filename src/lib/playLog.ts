@@ -6,6 +6,7 @@ const RING = 240;
 const lines: string[] = [];
 let flushTimer: number | undefined;
 let pendingDisk: string[] = [];
+let clearGen = 0;
 
 function ts(): string {
   const d = new Date();
@@ -46,6 +47,11 @@ export function getPlayLogText(): string {
 }
 
 export function clearPlayLogMemory() {
+  clearGen++;
+  if (flushTimer != null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = undefined;
+  }
   lines.length = 0;
   pendingDisk.length = 0;
 }
@@ -65,9 +71,11 @@ function scheduleFlush(immediate: boolean) {
 
 async function flushToDisk() {
   if (!pendingDisk.length) return;
+  const gen = clearGen;
   const batch = pendingDisk.join('\n') + '\n';
   pendingDisk = [];
   try {
+    if (gen !== clearGen) return;
     await invoke('append_play_log', { text: batch });
   } catch {
     /* 落盘失败不影响播放 */

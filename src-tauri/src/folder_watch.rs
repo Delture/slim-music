@@ -4,7 +4,7 @@
 //! 再交给 [`crate::local::Library::apply_paths`]，避免每个小变动都整库重扫或刷 UI。
 use crate::local::{self, ApplyResult};
 use crate::AppState;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, DebouncedEventKind, Debouncer};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};

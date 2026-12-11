@@ -3,7 +3,38 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex as StdMutex,
+    },
 };
+
+static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 原子写文件：先写同目录临时文件再 rename，避免崩溃/并发读到半截 JSON。
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("tmp");
+    let tmp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // Windows 目标已存在时 rename 可能失败，回退先删再 rename
+            let _ = fs::remove_file(path);
+            fs::rename(&tmp, path).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                e.to_string()
+            })
+        }
+    }
+}
 
 pub const QUALITY_LEVELS: [&str; 5] = ["standard", "higher", "exhigh", "lossless", "hires"];
 
@@ -90,13 +121,13 @@ fn track_playable(t: &crate::model::Track) -> bool {
         crate::model::Source::Local => t
             .path
             .as_ref()
-            .map(|p| Path::new(p).is_file())
+            .map(|p| p.starts_with("content://") || Path::new(p).is_file())
             .unwrap_or(false),
         crate::model::Source::Netease => t.ncm_id.is_some(),
     }
 }
 
-/// 去掉失效本地路径 / 缺 id 的网易云曲目，并重映射 order
+/// 去掉失效本地路径 / 缺 id 的网易云曲目，并重映射 order（严格双射，有限非负进度）
 pub fn sanitize_session(mut s: PlaybackSession) -> PlaybackSession {
     const MAX: usize = 500;
     if s.queue.len() > MAX {
@@ -110,53 +141,70 @@ pub fn sanitize_session(mut s: PlaybackSession) -> PlaybackSession {
             new_q.push(t);
         }
     }
-    let mut new_order = Vec::new();
+    // 记住原 pos 指向的曲目映射后的新下标，避免前序曲目被删导致 pos 错位
+    let orig_cur_new_idx = if s.pos >= 0 {
+        s.order
+            .get(s.pos as usize)
+            .and_then(|&qi| map.get(qi).copied().flatten())
+    } else {
+        None
+    };
+
+    let mut seen = vec![false; new_q.len()];
+    let mut new_order = Vec::with_capacity(new_q.len());
     for &qi in &s.order {
         if let Some(Some(ni)) = map.get(qi) {
-            new_order.push(*ni);
-        }
-    }
-    // order 缺漏时补全
-    if new_order.len() != new_q.len() {
-        let mut seen = vec![false; new_q.len()];
-        for &i in &new_order {
-            if i < seen.len() {
-                seen[i] = true;
-            }
-        }
-        for i in 0..new_q.len() {
-            if !seen[i] {
-                new_order.push(i);
+            if !seen[*ni] {
+                seen[*ni] = true;
+                new_order.push(*ni);
             }
         }
     }
+    for (i, &is_seen) in seen.iter().enumerate() {
+        if !is_seen {
+            new_order.push(i);
+        }
+    }
+
     let pos = if new_order.is_empty() {
         -1
+    } else if let Some(target_ni) = orig_cur_new_idx {
+        new_order
+            .iter()
+            .position(|&x| x == target_ni)
+            .map(|i| i as i32)
+            .unwrap_or(0)
+    } else if s.pos >= 0 && (s.pos as usize) < new_order.len() {
+        s.pos
     } else {
-        let p = s.pos;
-        if p >= 0 && (p as usize) < new_order.len() {
-            p
-        } else {
-            0
-        }
+        0
+    };
+    let current_time = if s.current_time.is_finite() && s.current_time > 0.0 {
+        s.current_time
+    } else {
+        0.0
     };
     PlaybackSession {
         queue: new_q,
         order: new_order,
         pos,
-        current_time: s.current_time.max(0.0),
+        current_time,
         was_playing: s.was_playing,
     }
 }
 
 pub struct Store {
     pub dir: PathBuf,
+    log_lock: StdMutex<()>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
-        Self { dir }
+        Self {
+            dir,
+            log_lock: StdMutex::new(()),
+        }
     }
     fn file(&self, name: &str) -> PathBuf {
         self.dir.join(name)
@@ -166,6 +214,23 @@ impl Store {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        if !QUALITY_LEVELS.contains(&s.quality.as_str()) {
+            s.quality = "exhigh".into();
+        }
+        if !matches!(s.repeat.as_str(), "off" | "all" | "one") {
+            s.repeat = "off".into();
+        }
+        if !matches!(s.accent.as_str(), "red" | "terracotta") {
+            s.accent = "red".into();
+        }
+        if !matches!(s.theme_appearance.as_str(), "system" | "light" | "dark") {
+            s.theme_appearance = "system".into();
+        }
+        if !s.volume.is_finite() {
+            s.volume = 0.8;
+        } else {
+            s.volume = s.volume.clamp(0.0, 1.0);
+        }
         s.audio_cache_max_mb = clamp_audio_cache_max_mb(s.audio_cache_max_mb);
         s
     }
@@ -173,7 +238,7 @@ impl Store {
         let mut s = s.clone();
         s.audio_cache_max_mb = clamp_audio_cache_max_mb(s.audio_cache_max_mb);
         let json = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
-        fs::write(self.file("settings.json"), json).map_err(|e| e.to_string())
+        atomic_write(&self.file("settings.json"), json.as_bytes())
     }
     pub fn load_cookie(&self) -> Option<String> {
         fs::read_to_string(self.file("cookie.txt"))
@@ -183,7 +248,7 @@ impl Store {
     pub fn save_cookie(&self, cookie: Option<&str>) -> Result<(), String> {
         let p = self.file("cookie.txt");
         match cookie {
-            Some(c) => fs::write(p, c).map_err(|e| e.to_string()),
+            Some(c) => atomic_write(&p, c.as_bytes()),
             None => {
                 let _ = fs::remove_file(p);
                 Ok(())
@@ -200,7 +265,7 @@ impl Store {
     pub fn save_playback(&self, s: &PlaybackSession) -> Result<(), String> {
         let clean = sanitize_session(s.clone());
         let json = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
-        fs::write(self.file("playback.json"), json).map_err(|e| e.to_string())
+        atomic_write(&self.file("playback.json"), json.as_bytes())
     }
 
     /// 追加播放诊断日志；超过约 256KB 时截断保留后半段。
@@ -208,6 +273,7 @@ impl Store {
         if text.is_empty() {
             return Ok(());
         }
+        let _guard = self.log_lock.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.file("play-log.txt");
         {
             use std::io::Write;
@@ -229,16 +295,18 @@ impl Store {
                 .position(|&b| b == b'\n')
                 .map(|i| i + 1)
                 .unwrap_or(0);
-            fs::write(&path, &keep[start..]).map_err(|e| e.to_string())?;
+            atomic_write(&path, &keep[start..])?;
         }
         Ok(())
     }
 
     pub fn read_play_log(&self) -> String {
+        let _guard = self.log_lock.lock().unwrap_or_else(|e| e.into_inner());
         fs::read_to_string(self.file("play-log.txt")).unwrap_or_default()
     }
 
     pub fn clear_play_log(&self) -> Result<(), String> {
+        let _guard = self.log_lock.lock().unwrap_or_else(|e| e.into_inner());
         let p = self.file("play-log.txt");
         if p.exists() {
             fs::remove_file(p).map_err(|e| e.to_string())?;

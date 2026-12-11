@@ -51,14 +51,3 @@ pub async fn native_listen(app: AppHandle, on_event: Channel<Value>) -> Result<(
         .await
         .map_err(|e| e.to_string())?
 }
-
-#[tauri::command]
-pub fn platform_info() -> &'static str {
-    if cfg!(target_os = "android") {
-        "android"
-    } else if cfg!(target_os = "ios") {
-        "ios"
-    } else {
-        "desktop"
-    }
-}

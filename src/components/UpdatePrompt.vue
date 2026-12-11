@@ -58,11 +58,6 @@ import { dismissUpdate, installUpdate, updater } from '../lib/updater';
   height: 100%;
   background: var(--accent);
 }
-.primary {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
 .err {
   margin-top: 6px;
   color: #e66;

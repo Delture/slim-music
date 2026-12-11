@@ -1,3 +1,30 @@
+<script lang="ts">
+// 所有列表行共用一个 IntersectionObserver，避免虚拟列表滚动时高频创建/销毁观察器。
+let sharedIo: IntersectionObserver | null = null;
+const ioCallbacks = new WeakMap<Element, () => void>();
+
+function getSharedIo(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null;
+  if (!sharedIo) {
+    sharedIo = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          const cb = ioCallbacks.get(e.target);
+          if (cb) {
+            ioCallbacks.delete(e.target);
+            sharedIo?.unobserve(e.target);
+            cb();
+          }
+        }
+      },
+      { root: null, rootMargin: '120px 0px', threshold: 0.01 },
+    );
+  }
+  return sharedIo;
+}
+</script>
+
 <script setup lang="ts">
 // 列表封面：占位 → 进入视口后再请求；解码尺寸按缩略图参数缩小。
 import { onMounted, onUnmounted, ref, watch } from 'vue';
@@ -20,51 +47,38 @@ const rootEl = ref<HTMLElement | null>(null);
 const active = ref(false);
 const loaded = ref(false);
 const failed = ref(false);
-let io: IntersectionObserver | null = null;
 
 const resolved = () => coverSrc(props.src, props.size);
 
+function unobserve() {
+  const el = rootEl.value;
+  if (!el || !sharedIo) return;
+  ioCallbacks.delete(el);
+  sharedIo.unobserve(el);
+}
+
 function observe() {
-  io?.disconnect();
-  io = null;
+  unobserve();
   active.value = false;
   loaded.value = false;
   failed.value = false;
   if (!props.src) return;
   const el = rootEl.value;
   if (!el) return;
-  // 无 IO 时直接加载（极老环境）
-  if (typeof IntersectionObserver === 'undefined') {
+  const io = getSharedIo();
+  if (!io) {
     active.value = true;
     return;
   }
-  io = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        if (e.isIntersecting) {
-          active.value = true;
-          io?.disconnect();
-          io = null;
-          break;
-        }
-      }
-    },
-    { root: null, rootMargin: '120px 0px', threshold: 0.01 },
-  );
+  ioCallbacks.set(el, () => {
+    active.value = true;
+  });
   io.observe(el);
 }
 
-onMounted(() => {
-  void observe();
-});
-onUnmounted(() => {
-  io?.disconnect();
-  io = null;
-});
-watch(
-  () => props.src,
-  () => observe(),
-);
+onMounted(observe);
+onUnmounted(unobserve);
+watch(() => props.src, observe);
 </script>
 
 <template>

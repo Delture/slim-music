@@ -1,7 +1,6 @@
 /* ==========================================================================
-   SlimMusic v0.11.0 design tokens — pen.dev philosophy (variables once,
-   components inherit). ONE spacing / radius / button / list-row / badge /
-   header system. Charcoal layers + floating chrome. OPPO Sans 4.0.
+   SlimMusic design tokens — variables once, components inherit.
+   Charcoal layers + floating chrome. OPPO Sans 4.0.
    ========================================================================== */
 
 @font-face {
@@ -13,14 +12,9 @@
 }
 
 :root {
-  /* ---- Neutrals (light) ---- */
-  --sm-gray-0: #ffffff;
-  --sm-gray-20: #f5f5f7;
-  --sm-gray-30: #ebebed;
+  /* ---- Neutrals & Accents (light) ---- */
   --sm-gray-40: #e5e5ea;
   --sm-ink: #000000;
-
-  /* ---- Accents ---- */
   --accent-red: #ec4141;
   --accent-red-hover: #d73737;
   --accent-clay: #d97757;
@@ -28,7 +22,6 @@
   --accent: var(--accent-red);
   --accent-hover: var(--accent-red-hover);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --accent-soft-strong: color-mix(in srgb, var(--accent) 26%, transparent);
 
   /* ---- Surfaces (light) ---- */
   --bg-window: #e8e8ed;
@@ -37,43 +30,30 @@
   --surface-1: #ffffff;
   --surface-player: var(--surface-chrome);
   --surface-player-solid: var(--surface-chrome-solid);
-  --surface-2: var(--surface-player);
-  --surface-2-solid: var(--surface-player-solid);
   --surface-3: #ffffff;
-  --surface-0: var(--surface-chrome);
-  --surface-0-solid: var(--surface-chrome-solid);
   --bg: var(--surface-1);
 
-  /* Calmer fills — selected reads as soft chip, not muddy block */
   --hover: rgba(0, 0, 0, 0.045);
   --selected: rgba(0, 0, 0, 0.08);
   --fill-secondary: rgba(209, 209, 214, 0.38);
 
   --border: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.14);
-  --hairline: var(--sm-gray-40);
   --text: var(--sm-ink);
   --text-secondary: rgba(0, 0, 0, 0.58);
   --muted: rgba(0, 0, 0, 0.42);
 
-  /* Elevation ladder (BoardUI-feel depth; solid panels, no live blur) */
-  --elev-0: none;
+  /* Elevation ladder (solid panels, no live blur) */
   --elev-1: 0 8px 28px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.035),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
   --elev-2: 0 10px 28px -4px rgba(0, 0, 0, 0.14), 0 4px 10px rgba(0, 0, 0, 0.06);
   --elev-3: 0 18px 40px -8px rgba(0, 0, 0, 0.22), 0 6px 14px rgba(0, 0, 0, 0.08);
-
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.04);
-  --shadow-md: var(--elev-2);
   --shadow-lg: var(--elev-3);
   --shadow-cover: 0 6px 12px -2px rgba(0, 0, 0, 0.16), 0 2px 4px rgba(0, 0, 0, 0.06);
   --shadow-chrome: var(--elev-1);
-  --shadow-bar: var(--shadow-chrome);
 
-  --vibrancy: saturate(180%) blur(22px);
-  --vibrancy-strong: saturate(180%) blur(30px);
-
-  /* ---- ONE radius scale ---- */
+  /* ---- Radius & Chrome ---- */
   --radius-sm: 6px;
   --radius: 8px;
   --radius-md: 10px;
@@ -84,43 +64,29 @@
   --radius-chrome-tab: 22px;
   --radius-pill: 999px;
 
-  /* ---- Floating chrome ---- */
   --chrome-inset: 12px;
   --chrome-gap: 12px;
   --chrome-border: 0.5px solid var(--border);
   --chrome-radius: var(--radius-chrome);
-  --chrome-shadow: var(--shadow-chrome);
-  --chrome-bg: var(--surface-chrome);
-  --chrome-bg-solid: #f5f5f7;
-  --content-bg: var(--surface-1);
-  --content-border: var(--chrome-border);
-  --content-radius: var(--chrome-radius);
-  --content-shadow: var(--shadow-sm);
-
-  /* ONE panel token for EVERY floating pane (nav, playlist list, tracks, player).
-     Co-visible panels MUST share identical fill — hierarchy ≠ different surface.
-     Explicit hex so light/dark cannot drift via chrome vs surface-1 chain. */
   --panel-bg: #f5f5f7;
   --panel-border: var(--chrome-border);
   --panel-radius: var(--chrome-radius);
   --panel-shadow: var(--elev-1);
   --panel-divider: 0.5px solid var(--border);
-  /* Shared split-view sidebar width (playlists / local / local playlists) */
   --side-w: 240px;
-  /* Empty states + context menus (shared recipe) */
   --empty-pad: var(--space-6) var(--space-5);
   --menu-pad: var(--space-1);
   --menu-item-py: 10px;
   --menu-item-px: 14px;
   --dlg-scrim: rgba(0, 0, 0, 0.22);
 
-  /* Custom scrollbars — thin rounded thumb, discreet track (light + dark) */
+  /* Custom scrollbars */
   --scrollbar-size: 10px;
   --scrollbar-thumb: color-mix(in srgb, var(--text) 22%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--accent) 50%, color-mix(in srgb, var(--text) 18%, transparent));
   --scrollbar-track: transparent;
 
-  /* ---- ONE spacing scale ---- */
+  /* ---- Spacing ---- */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -128,11 +94,10 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* ---- ONE button system ---- */
+  /* ---- Buttons / Rows / Badges / Header ---- */
   --btn-h: 32px;
   --btn-px: 14px;
   --btn-gap: var(--space-2);
-  /* Rounded-rect — never pill/capsule (999px). Matches badge ~8px. */
   --btn-radius: var(--radius);
   --btn-font-weight: 550;
   --btn-secondary-bg: var(--fill-secondary);
@@ -147,33 +112,27 @@
   --btn-ghost-hover: var(--hover);
   --icon-btn: 36px;
 
-  /* ---- ONE list-row system (nav + playlist side + selectable rows) ---- */
   --row-h: 40px;
   --row-px: var(--space-3);
   --row-py: var(--space-2);
-  /* 8px — same rounded-rect grammar as buttons/badges (never pill) */
   --row-radius: var(--radius);
   --row-gap: var(--space-3);
   --row-font: 14px;
   --row-weight: 550;
   --row-weight-on: 650;
 
-  /* ---- ONE badge / chip ---- */
   --badge-h: 18px;
   --badge-px: 6px;
-  --badge-radius: var(--radius); /* ~8px rounded-rect — never pill/capsule */
+  --badge-radius: var(--radius);
   --badge-font: 10px;
   --badge-weight: 650;
 
-  /* ---- ONE page header ---- */
   --head-gap: var(--space-3);
   --head-mb: var(--space-4);
   --head-title-size: 28px;
   --head-title-weight: 500;
-  --head-title-lh: 32px; /* matches --btn-h for vertical align */
+  --head-title-lh: 32px;
   --head-actions-gap: var(--space-2);
-
-  /* Play triangle optical nudge (Phosphor play-fill; keep small — was over-nudged right) */
   --play-optical-x: 0.75px;
 
   --ease-swift: cubic-bezier(0.16, 1, 0.3, 1);
@@ -206,22 +165,15 @@
   --accent-hover: var(--accent-clay-hover);
 }
 
-/* ChatGPT classic charcoal — layered, not OLED pure black */
 [data-theme='dark'] {
   --bg-window: #181818;
   --surface-chrome: rgba(37, 37, 36, 0.86);
   --surface-chrome-solid: #252524;
-  /* Must match .nav / .float-panel / .player — do not use darker surface-1 here */
   --panel-bg: #252524;
-  --chrome-bg-solid: #252524;
   --surface-1: #212121;
   --surface-player: var(--surface-chrome);
   --surface-player-solid: var(--surface-chrome-solid);
-  --surface-2: var(--surface-player);
-  --surface-2-solid: var(--surface-player-solid);
   --surface-3: #2a2a29;
-  --surface-0: var(--surface-chrome);
-  --surface-0-solid: var(--surface-chrome-solid);
   --bg: var(--surface-1);
 
   --hover: rgba(255, 255, 255, 0.07);
@@ -230,7 +182,6 @@
 
   --border: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.16);
-  --hairline: rgba(255, 255, 255, 0.12);
   --text: #ededec;
   --text-secondary: rgba(255, 255, 255, 0.58);
   --muted: rgba(255, 255, 255, 0.42);
@@ -240,16 +191,12 @@
   --elev-3: 0 20px 44px rgba(0, 0, 0, 0.55), 0 8px 18px rgba(0, 0, 0, 0.35);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.25);
-  --shadow-md: var(--elev-2);
   --shadow-lg: var(--elev-3);
   --shadow-cover: 0 8px 20px rgba(0, 0, 0, 0.45);
   --shadow-chrome: var(--elev-1);
-  --shadow-bar: var(--shadow-chrome);
   --panel-shadow: var(--elev-1);
   --dlg-scrim: rgba(0, 0, 0, 0.45);
-
   --accent-soft: color-mix(in srgb, var(--accent) 28%, transparent);
-  --accent-soft-strong: color-mix(in srgb, var(--accent) 38%, transparent);
 
   --btn-danger-fg: #ff6b6b;
   --btn-danger-bg: color-mix(in srgb, #ff6b6b 16%, transparent);
@@ -260,35 +207,16 @@
 }
 
 * { box-sizing: border-box; }
-html, body {
-  margin: 0;
-  height: 100%;
-  background: var(--bg-window);
-  color: var(--text);
-}
+html, body { margin: 0; height: 100%; background: var(--bg-window); color: var(--text); }
 #app { height: 100%; }
 
-/* 自定义滚动条：不用系统原生（Windows 上尤其难看）。
-   Chromium / WebKit 用 ::-webkit-scrollbar；不要同时写 scrollbar-width，
-   否则 Chrome 会改走标准滚动条而丢掉圆角拇指。Firefox 走 @supports 分支。 */
+/* 自定义滚动条：Chromium/WebKit 走 ::-webkit-scrollbar，Firefox 走 @supports */
 @supports not selector(::-webkit-scrollbar) {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  }
+  * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
 }
-*::-webkit-scrollbar {
-  width: var(--scrollbar-size);
-  height: var(--scrollbar-size);
-  background: transparent;
-}
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-*::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
-  margin: 4px 0;
-}
+*::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-track { background: var(--scrollbar-track); margin: 4px 0; }
 *::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
   border-radius: 999px;
@@ -297,84 +225,27 @@ html, body {
   min-height: 32px;
   min-width: 32px;
 }
-*::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
-}
+*::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
 
-@keyframes sm-fade-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes sm-fade-up {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes sm-scale-in {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
-}
-@keyframes sm-slide-up {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes sm-detail-in {
-  from { opacity: 0; transform: translateX(14px); }
-  to { opacity: 1; transform: translateX(0); }
-}
+@keyframes sm-fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sm-fade-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sm-scale-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes sm-slide-up { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sm-detail-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes icon-pop { 0%, 100% { transform: scale(1); } 45% { transform: scale(0.82); } }
 
-/* Shared list/content soft swap (Playlists / LocalPlaylists / LocalView) */
-.tracks-swap-enter-active {
-  transition:
-    opacity var(--dur) var(--ease-enter),
-    transform var(--dur) var(--ease-enter);
-}
-.tracks-swap-leave-active {
-  transition:
-    opacity 140ms var(--ease-out),
-    transform 140ms var(--ease-out);
-}
-.tracks-swap-enter-from {
-  opacity: 0;
-  transform: translateX(10px);
-}
-.tracks-swap-leave-to {
-  opacity: 0;
-  transform: translateX(-6px);
-}
+.tracks-swap-enter-active { transition: opacity var(--dur) var(--ease-enter), transform var(--dur) var(--ease-enter); }
+.tracks-swap-leave-active { transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out); }
+.tracks-swap-enter-from { opacity: 0; transform: translateX(10px); }
+.tracks-swap-leave-to { opacity: 0; transform: translateX(-6px); }
 
-/* Shared popover / context menu / select dropdown enter+leave */
-.sm-pop-enter-active {
-  transition:
-    opacity 150ms var(--ease-enter),
-    transform 150ms var(--ease-enter);
-}
-.sm-pop-leave-active {
-  transition:
-    opacity 110ms var(--ease-out),
-    transform 110ms var(--ease-out);
-}
-.sm-pop-enter-from,
-.sm-pop-leave-to {
-  opacity: 0;
-  transform: scale(0.96) translateY(-2px);
-}
+.sm-pop-enter-active { transition: opacity 150ms var(--ease-enter), transform 150ms var(--ease-enter); }
+.sm-pop-leave-active { transition: opacity 110ms var(--ease-out), transform 110ms var(--ease-out); }
+.sm-pop-enter-from, .sm-pop-leave-to { opacity: 0; transform: scale(0.96) translateY(-2px); }
 
-/* Floating notification toast (update prompt) */
-.sm-toast-enter-active {
-  transition:
-    opacity var(--dur) var(--ease-enter),
-    transform var(--dur) var(--ease-enter);
-}
-.sm-toast-leave-active {
-  transition:
-    opacity 150ms var(--ease-out),
-    transform 150ms var(--ease-out);
-}
-.sm-toast-enter-from,
-.sm-toast-leave-to {
-  opacity: 0;
-  transform: translateY(10px) scale(0.97);
-}
+.sm-toast-enter-active { transition: opacity var(--dur) var(--ease-enter), transform var(--dur) var(--ease-enter); }
+.sm-toast-leave-active { transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out); }
+.sm-toast-enter-from, .sm-toast-leave-to { opacity: 0; transform: translateY(10px) scale(0.97); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -384,26 +255,18 @@ html, body {
   }
 }
 
-.page-enter {
-  animation: sm-fade-in var(--dur-slow) var(--ease-enter) both;
-}
+.page-enter { animation: sm-fade-in var(--dur-slow) var(--ease-enter) both; }
 
-/* ---------- Floating chrome shell ----------
-   Four detached panels: nav | playlists | tracks | player.
-   Window bg (--bg-window) must show in EVERY gap. No full-bleed chrome.
-   overflow:hidden ONLY on rounded panels themselves — never on a square parent.
-   -------------------------------------------------------------------------- */
+/* ---------- Floating chrome shell ---------- */
 .app {
   display: grid;
   grid-template-columns: 212px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
   min-width: 0;
-  /* Top inset only; L/R/B come from panel margins so .player can declare them explicitly */
   gap: var(--chrome-gap);
   padding: var(--chrome-inset) 0 0;
   background: var(--bg-window);
-  box-sizing: border-box;
 }
 .nav,
 .player,
@@ -416,7 +279,8 @@ html, body {
   border: var(--panel-border);
   border-radius: var(--panel-radius);
   box-shadow: var(--panel-shadow);
-  /* Clip content to rounded corners; no square sibling may sit behind these */
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
   isolation: isolate;
 }
@@ -427,21 +291,12 @@ html, body {
   gap: var(--space-1);
   padding: var(--space-3);
   z-index: 5;
-  min-height: 0;
   margin-left: var(--chrome-gap);
-  /* overflow:hidden from shared rule — scroll via flex child if needed */
   overflow-x: hidden;
   overflow-y: auto;
 }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .nav,
-  .player,
-  .float-panel,
-  .main-col { background: var(--panel-bg); background-color: var(--panel-bg); }
-}
-
-/* Nav items = list-row tokens */
-.nav a {
+.nav a,
+.list-row {
   display: flex;
   align-items: center;
   gap: var(--row-gap);
@@ -458,22 +313,13 @@ html, body {
   transition:
     background var(--dur-fast) var(--ease-swift),
     color var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift);
+    transform var(--dur-fast) var(--ease-swift),
+    font-weight var(--dur-fast) var(--ease-swift);
 }
-.nav a:hover {
-  background: var(--fill-secondary);
-  color: var(--text);
-}
-.nav a:active { transform: scale(0.97); }
-.nav a.on {
-  background: var(--selected);
-  color: var(--text);
-  font-weight: var(--row-weight-on);
-  box-shadow: none;
-}
-[data-theme='dark'] .nav a.on {
-  background: rgba(255, 255, 255, 0.14);
-}
+.nav a:hover, .list-row:hover { background: var(--fill-secondary); color: var(--text); }
+.nav a:active, .list-row:active { transform: scale(0.97); }
+.nav a.on, .list-row.on { background: var(--selected); color: var(--text); font-weight: var(--row-weight-on); box-shadow: none; }
+[data-theme='dark'] .nav a.on, [data-theme='dark'] .list-row.on { background: rgba(255, 255, 255, 0.14); }
 .nav .user {
   margin-top: auto;
   padding: var(--space-3) var(--row-px);
@@ -484,8 +330,6 @@ html, body {
 .main-col {
   grid-row: 1;
   position: relative;
-  min-width: 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   margin-right: var(--chrome-gap);
@@ -498,9 +342,6 @@ html, body {
   min-width: 0;
   background: transparent;
 }
-/* Playlist pages: strip outer chrome so list + tracks are TWO floating panels
-   with window bg visible in the gap. Parent must NOT overflow:hidden (that
-   square-clips child border-radius → 直角裁剪痕迹). */
 .app.split-main .main-col {
   background: transparent;
   border: 0;
@@ -511,40 +352,116 @@ html, body {
 }
 .app.split-main .content {
   padding: 0;
-  overflow: visible; /* critical: do not square-clip .float-panel radii */
+  overflow: visible;
   display: flex;
   flex-direction: column;
   min-height: 0;
   background: transparent;
 }
-.app.split-main .content > * {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
+.app.split-main .content > * { flex: 1; min-height: 0; min-width: 0; }
 .content.locked { overflow: hidden; }
 .player {
   grid-column: 1 / -1;
-  /* Floating panel: L/R/B margins = panel gap; own radius on ALL corners.
-     No parent full-bleed bar — chrome lives on this element (and .bar fills it). */
-  margin-left: var(--chrome-gap);
-  margin-right: var(--chrome-gap);
-  margin-bottom: var(--chrome-gap);
+  margin: 0 var(--chrome-gap) var(--chrome-gap);
+}
+.app.np-open .nav,
+.app.np-open .player,
+.app.np-open .main-col { display: none !important; }
+
+/* ---------- Shared split-pane views (Playlists / LocalPlaylists / LocalView) ---------- */
+.split-view {
+  display: grid;
+  grid-template-columns: var(--side-w) minmax(0, 1fr);
+  gap: var(--chrome-gap);
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  height: 100%;
+  background: transparent;
+  overflow: visible;
+}
+.split-view > .side {
+  padding: var(--space-3);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.split-view > .body {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-4);
   overflow: hidden;
-  isolation: isolate;
-  background: var(--panel-bg);
-  border: var(--panel-border);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--panel-shadow);
+}
+.split-view .side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  letter-spacing: -0.015em;
+  margin-bottom: var(--space-3);
+  min-height: var(--btn-h);
+  padding: 0 var(--row-px);
+}
+.split-view .tracks-scroll { flex: 1; min-height: 0; overflow: auto; }
+.split-view .empty-hint { padding: var(--empty-pad); text-align: center; font-size: 14px; }
+.split-view .link { color: var(--accent); background: transparent; }
+.split-view .link:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
+.split-view .item { justify-content: space-between; }
+.split-view .item .name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+  transition: color var(--dur-fast) var(--ease-swift);
+}
+.split-view .item .count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  transition: color var(--dur-fast) var(--ease-swift);
+}
+.split-view .item.on .count { color: var(--text-secondary); }
+.split-view .mobile-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  min-height: var(--btn-h);
+}
+.split-view .back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  flex-shrink: 0;
 }
 
-.app.np-open .nav,
-.app.np-open .player {
-  display: none !important;
+/* ---------- Shared context menu (Playlists / LocalPlaylists / TrackList) ---------- */
+.sm-ctx {
+  position: fixed;
+  background: var(--surface-3);
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--menu-pad);
+  box-shadow: var(--elev-2);
+  z-index: 9000;
+  min-width: 160px;
+  transform-origin: top left;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
-.app.np-open .main-col {
-  display: none !important;
+.sm-ctx > div {
+  padding: var(--menu-item-py) var(--menu-item-px);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background var(--dur-fast) var(--ease-swift);
 }
+.sm-ctx > div:hover { background: var(--fill-secondary); }
+.sm-ctx .danger { color: var(--btn-danger-fg); }
+.sm-ctx .disabled { opacity: 0.45; pointer-events: none; }
 
 /* ---------- ONE page header ---------- */
 .head {
@@ -555,9 +472,7 @@ html, body {
   margin-bottom: var(--head-mb);
   min-height: var(--btn-h);
 }
-.head h2,
-.head .head-title,
-.head .title-ellip {
+.head h2, .head .head-title, .head .title-ellip {
   margin: 0;
   flex: 1 1 auto;
   min-width: 0;
@@ -582,7 +497,7 @@ html, body {
 .error { color: #c62f2f; }
 [data-theme='dark'] .error { color: #ff6b6b; }
 
-/* ---------- ONE button system ---------- */
+/* ---------- ONE button & form system ---------- */
 button, input, select, .sm-select-trigger {
   font: inherit;
   padding: 0 var(--btn-px);
@@ -612,58 +527,42 @@ button {
   justify-content: center;
   gap: var(--space-1);
   line-height: 1;
-  box-sizing: border-box;
 }
-button:hover:not(:disabled) {
-  background: var(--btn-secondary-hover);
-  border-color: transparent;
-}
+button:hover:not(:disabled) { background: var(--btn-secondary-hover); border-color: transparent; }
 button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { opacity: 0.45; cursor: default; }
 
-button.primary,
-button.btn-primary,
-button.btn-accent {
+button.primary, button.btn-primary, button.btn-accent {
   background: var(--btn-primary-bg);
   border-color: var(--btn-primary-bg);
   color: var(--btn-primary-fg);
   font-weight: 600;
 }
-button.primary:hover:not(:disabled),
-button.btn-primary:hover:not(:disabled),
-button.btn-accent:hover:not(:disabled) {
+button.primary:hover:not(:disabled), button.btn-primary:hover:not(:disabled), button.btn-accent:hover:not(:disabled) {
   background: var(--btn-primary-hover);
   border-color: var(--btn-primary-hover);
 }
-
-button.danger,
-button.btn-danger {
+button.danger, button.btn-danger {
   background: var(--btn-danger-bg);
   border-color: transparent;
   color: var(--btn-danger-fg);
   font-weight: 600;
 }
-button.danger:hover:not(:disabled),
-button.btn-danger:hover:not(:disabled) {
+button.danger:hover:not(:disabled), button.btn-danger:hover:not(:disabled) {
   background: var(--btn-danger-hover);
   color: var(--btn-danger-fg);
 }
-
-button.ghost,
-button.btn-ghost {
+button.ghost, button.btn-ghost {
   background: transparent;
   border-color: transparent;
   color: var(--text-secondary);
   font-weight: 550;
 }
-button.ghost:hover:not(:disabled),
-button.btn-ghost:hover:not(:disabled) {
+button.ghost:hover:not(:disabled), button.btn-ghost:hover:not(:disabled) {
   background: var(--btn-ghost-hover);
   color: var(--text);
 }
-
-button.btn-icon,
-button.icon-btn {
+button.btn-icon, button.icon-btn {
   width: var(--icon-btn);
   min-width: var(--icon-btn);
   height: var(--icon-btn);
@@ -684,12 +583,7 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.sm-select {
-  position: relative;
-  display: inline-block;
-  min-width: 200px;
-  max-width: 100%;
-}
+.sm-select { position: relative; display: inline-block; min-width: 200px; max-width: 100%; }
 .sm-select-trigger {
   display: inline-flex;
   align-items: center;
@@ -703,14 +597,8 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   border-radius: var(--radius-md);
   padding: 0 var(--btn-px);
 }
-.sm-select-trigger .chev {
-  opacity: 0.55;
-  flex-shrink: 0;
-  transition: transform var(--dur-fast) var(--ease-swift);
-}
-.sm-select.open .sm-select-trigger .chev {
-  transform: rotate(180deg);
-}
+.sm-select-trigger .chev { opacity: 0.55; flex-shrink: 0; transition: transform var(--dur-fast) var(--ease-swift); }
+.sm-select.open .sm-select-trigger .chev { transform: rotate(180deg); }
 .sm-select-menu {
   position: absolute;
   z-index: 40;
@@ -728,12 +616,7 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   overflow: auto;
   transform-origin: top center;
 }
-/* Teleport 到 body：避开 .main-col / .float-panel 的 overflow 与动画层叠裁切 */
-.sm-select-menu.portal {
-  position: fixed;
-  right: auto;
-  z-index: 10050;
-}
+.sm-select-menu.portal { position: fixed; right: auto; z-index: 10050; }
 .sm-select-menu li {
   padding: var(--row-py) var(--row-px);
   border-radius: var(--row-radius);
@@ -743,38 +626,14 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   min-height: var(--row-h);
   display: flex;
   align-items: center;
-  transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift);
+  transition: background var(--dur-fast) var(--ease-swift), color var(--dur-fast) var(--ease-swift);
 }
-.sm-select-menu li:hover,
-.sm-select-menu li:focus {
-  background: var(--fill-secondary);
-  color: var(--text);
-  outline: none;
-}
-.sm-select-menu li.on {
-  background: var(--selected);
-  color: var(--text);
-  font-weight: var(--row-weight-on);
-}
-input[type='range'] {
-  padding: 0;
-  border: 0;
-  accent-color: var(--accent);
-  box-shadow: none;
-  min-height: 0;
-  height: auto;
-  background: transparent;
-}
-input[type='checkbox'] {
-  accent-color: var(--accent);
-  width: 16px;
-  height: 16px;
-  min-height: 0;
-}
+.sm-select-menu li:hover, .sm-select-menu li:focus { background: var(--fill-secondary); color: var(--text); outline: none; }
+.sm-select-menu li.on { background: var(--selected); color: var(--text); font-weight: var(--row-weight-on); }
 
-/* Segmented control — same padding language as buttons */
+input[type='range'] { padding: 0; border: 0; accent-color: var(--accent); box-shadow: none; min-height: 0; height: auto; background: transparent; }
+input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px; min-height: 0; }
+
 .seg {
   display: inline-flex;
   padding: var(--space-1);
@@ -784,7 +643,6 @@ input[type='checkbox'] {
   border: 0;
   height: var(--btn-h);
   align-items: stretch;
-  box-sizing: border-box;
 }
 .seg button {
   border: 0;
@@ -796,61 +654,12 @@ input[type='checkbox'] {
   min-height: 0;
   height: auto;
   font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
-  overflow: hidden; /* keep swatch inside rounded-rect */
-  line-height: 1;
+  overflow: hidden;
 }
-.seg button.on {
-  background: var(--surface-3);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-  font-weight: var(--row-weight-on);
-}
-.seg button:hover:not(.on):not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
+.seg button.on { background: var(--surface-3); color: var(--text); box-shadow: var(--shadow-sm); font-weight: var(--row-weight-on); }
+.seg button:hover:not(.on):not(:disabled) { background: var(--hover); color: var(--text); }
 
-/* ---------- ONE list-row utility (playlist sidebars, etc.) ---------- */
-.list-row {
-  display: flex;
-  align-items: center;
-  gap: var(--row-gap);
-  padding: var(--row-py) var(--row-px);
-  min-height: var(--row-h);
-  border-radius: var(--row-radius);
-  cursor: pointer;
-  color: var(--text-secondary);
-  font-size: var(--row-font);
-  font-weight: var(--row-weight);
-  letter-spacing: -0.01em;
-  position: relative;
-  /* Same soft ease as .nav a — background/color, not a hard cut */
-  transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift),
-    font-weight var(--dur-fast) var(--ease-swift);
-}
-.list-row:hover {
-  background: var(--fill-secondary);
-  color: var(--text);
-}
-.list-row:active { transform: scale(0.97); }
-.list-row.on {
-  background: var(--selected);
-  color: var(--text);
-  font-weight: var(--row-weight-on);
-  box-shadow: none;
-}
-[data-theme='dark'] .list-row.on {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-/* ---------- ONE badge / chip ---------- */
 .sm-badge {
   display: inline-flex;
   align-items: center;
@@ -864,13 +673,8 @@ input[type='checkbox'] {
   white-space: nowrap;
   flex-shrink: 0;
   line-height: 1;
-  box-sizing: border-box;
 }
-.sm-badge.muted-chip {
-  background: var(--fill-secondary);
-  color: var(--muted);
-  border: 0;
-}
+.sm-badge.muted-chip { background: var(--fill-secondary); color: var(--muted); border: 0; }
 
 .settings-card {
   background: var(--surface-3);
@@ -886,13 +690,7 @@ input[type='checkbox'] {
 .settings-card:nth-of-type(4) { animation-delay: 84ms; }
 .settings-card:nth-of-type(5) { animation-delay: 112ms; }
 .settings-card:nth-of-type(n + 6) { animation-delay: 140ms; }
-.settings-card h3 {
-  margin: 0 0 var(--space-3);
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.015em;
-}
+.settings-card h3 { margin: 0 0 var(--space-3); font-family: var(--font-display); font-size: 18px; font-weight: 500; letter-spacing: -0.015em; }
 .settings-card + .settings-card { margin-top: var(--space-3); }
 
 .swatch {
@@ -904,61 +702,11 @@ input[type='checkbox'] {
   flex-shrink: 0;
   display: inline-block;
   vertical-align: middle;
-  box-sizing: border-box;
 }
-/* Selection chrome lives on the seg button (.on), not an outer ring on the swatch
-   (outer rings overflow / drop out of the control). */
-.swatch.on {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-}
-.seg .swatch,
-.seg button .swatch {
-  width: 12px;
-  height: 12px;
-}
+.seg .swatch, .seg button .swatch { width: 12px; height: 12px; }
+.play-icon { transform: translateX(var(--play-optical-x)); }
 
-/* Play icon optical center helper */
-.play-icon {
-  transform: translateX(var(--play-optical-x));
-}
-
-
-/* ---------- Shared empty / menu recipes ---------- */
-.sm-empty {
-  padding: var(--empty-pad);
-  text-align: center;
-  color: var(--muted);
-  font-size: 14px;
-}
-.sm-menu {
-  position: fixed;
-  background: var(--surface-3);
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--menu-pad);
-  box-shadow: var(--elev-2);
-  z-index: 40;
-  min-width: 160px;
-  animation: sm-scale-in var(--dur) var(--ease-enter);
-  transform-origin: top left;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.sm-menu > div,
-.sm-menu-item {
-  padding: var(--menu-item-py) var(--menu-item-px);
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: background var(--dur-fast) var(--ease-swift);
-}
-.sm-menu > div:hover,
-.sm-menu-item:hover {
-  background: var(--fill-secondary);
-}
-
-/* ---------- Mobile: floating bottom tab bar ---------- */
+/* ---------- Mobile: floating bottom tab bar & split-view master-detail ---------- */
 @media (max-width: 700px) {
   html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
   .app {
@@ -971,26 +719,19 @@ input[type='checkbox'] {
   .main-col {
     grid-row: 1;
     border-radius: var(--radius-chrome-mobile);
-    margin-left: var(--space-2);
-    margin-right: var(--space-2);
+    margin: 0 var(--space-2);
   }
   .player {
     grid-row: 2;
     border-radius: var(--radius-chrome-mobile);
-    background: var(--panel-bg);
-    border: var(--panel-border);
-    box-shadow: var(--panel-shadow);
-    margin-left: var(--space-2);
-    margin-right: var(--space-2);
-    margin-bottom: 0; /* tab bar sits below; gap from grid */
+    margin: 0 var(--space-2);
   }
   .app.split-main .main-col {
     background: transparent;
     border: 0;
     box-shadow: none;
     border-radius: 0;
-    margin-left: var(--space-2);
-    margin-right: var(--space-2);
+    margin: 0 var(--space-2);
   }
   .app.split-main .content { padding: 0; overflow: visible; }
   .nav {
@@ -999,7 +740,6 @@ input[type='checkbox'] {
     justify-content: space-around;
     gap: 2px;
     margin: 0 var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
-    margin-left: var(--space-2);
     padding: var(--space-1);
     border-radius: var(--radius-chrome-tab);
     overflow: hidden;
@@ -1013,44 +753,23 @@ input[type='checkbox'] {
     min-height: 52px;
     justify-content: center;
     font-size: 10px;
-    font-weight: var(--row-weight);
     border-radius: var(--radius-chrome-mobile);
   }
   .nav a:hover { background: none; }
-  .nav a.on {
-    background: var(--selected);
-    color: var(--text);
-    font-weight: var(--row-weight-on);
-    box-shadow: none;
-  }
-  [data-theme='dark'] .nav a.on {
-    background: rgba(255, 255, 255, 0.14);
-  }
   .nav .user { display: none; }
   .content { padding: var(--space-4) var(--space-4) var(--space-5); }
   .head { flex-wrap: wrap; gap: var(--space-2); }
-  .head h2,
-  .head .head-title,
-  .head .title-ellip {
-    font-size: 24px;
-    line-height: 1.2;
-    flex-basis: 100%;
-  }
-  button, input, select {
-    min-height: 44px;
-    height: 44px;
-    font-size: 16px;
-  }
-  .seg {
-    height: 44px;
-  }
-  .seg button {
-    min-height: 0;
-    height: auto;
-    font-size: 13px;
-  }
-  :root {
-    --icon-btn: 44px;
-    --btn-h: 44px;
-  }
+  .head h2, .head .head-title, .head .title-ellip { font-size: 24px; line-height: 1.2; flex-basis: 100%; }
+  button, input, select { min-height: 44px; height: 44px; font-size: 16px; }
+  .seg { height: 44px; }
+  .seg button { min-height: 0; height: auto; font-size: 13px; }
+  :root { --icon-btn: 44px; --btn-h: 44px; }
+
+  .split-view { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .split-view > .side { max-height: none; }
+  .split-view .side-head { font-size: 24px; letter-spacing: -0.02em; padding: 0; }
+  .split-view .item { min-height: 48px; font-size: 15px; }
+  .split-view:not(.mobile-detail) > .body { display: none; }
+  .split-view.mobile-detail > .side { display: none; }
+  .split-view.mobile-detail > .body { animation: sm-detail-in var(--dur) var(--ease-enter); }
 }

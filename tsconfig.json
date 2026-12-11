@@ -22,5 +22,8 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "vite.config.ts"
+  ],
+  "exclude": [
+    "src/__tests__"
   ]
 }

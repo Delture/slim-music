@@ -24,16 +24,12 @@ export const api = {
     invoke<CacheHit<Playlist[]>>('my_playlists', { refresh }),
   playlistTracks: (id: number, refresh = false, liked = false, uid?: number) =>
     invoke<CacheHit<Track[]>>('playlist_tracks', { id, refresh, liked, uid }),
-  songUrl: (id: number) => invoke<string | null>('song_url', { id }),
   songPlaySrc: (id: number, refresh = false) =>
     invoke<PlaySrc | null>('song_play_src', { id, refresh }),
   /** 后台预取音频到磁盘缓存；已缓存则立刻返回 true，不阻塞播放 */
   prefetchSongAudio: (id: number) => invoke<boolean>('prefetch_song_audio', { id }),
   cacheStats: () => invoke<CacheStats>('cache_stats'),
   cacheClear: () => invoke<CacheStats>('cache_clear'),
-  appendPlayLog: (text: string) => invoke<void>('append_play_log', { text }),
-  readPlayLog: () => invoke<string>('read_play_log'),
-  clearPlayLog: () => invoke<void>('clear_play_log'),
   getSettings: () => invoke<Settings>('get_settings'),
   saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
   getPlaybackSession: () => invoke<PlaybackSession>('get_playback_session'),
@@ -50,21 +46,16 @@ export const api = {
   playlistDelete: (id: number) => invoke<void>('playlist_delete', { id }),
   lyric: (id: number) => invoke<LyricPayload>('get_lyric', { id }),
   localLyric: (path: string) => invoke<LyricPayload>('get_local_lyric', { path }),
-  showMainWindow: () => invoke<void>('show_main_window'),
-  quitApp: () => invoke<void>('quit_app'),
 
   localPlaylistsList: () => invoke<LocalPlaylist[]>('local_playlists_list'),
   localPlaylistCreate: (name: string) => invoke<LocalPlaylist>('local_playlist_create', { name }),
   localPlaylistRename: (id: string, name: string) =>
     invoke<LocalPlaylist>('local_playlist_rename', { id, name }),
   localPlaylistDelete: (id: string) => invoke<void>('local_playlist_delete', { id }),
-  localPlaylistGet: (id: string) => invoke<LocalPlaylist>('local_playlist_get', { id }),
   localPlaylistAddTrack: (id: string, track: Track) =>
     invoke<LocalPlaylist>('local_playlist_add_track', { id, track }),
   localPlaylistRemoveTrack: (id: string, trackId: string, index?: number | null) =>
     invoke<LocalPlaylist>('local_playlist_remove_track', { id, trackId, index: index ?? null }),
   localPlaylistMoveTrack: (id: string, from: number, to: number) =>
     invoke<LocalPlaylist>('local_playlist_move_track', { id, from, to }),
-  localPlaylistSetTracks: (id: string, tracks: Track[]) =>
-    invoke<LocalPlaylist>('local_playlist_set_tracks', { id, tracks }),
 };

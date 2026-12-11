@@ -20,10 +20,43 @@ let desktopUpdate: import('@tauri-apps/plugin-updater').Update | null = null;
 let apkUrl = '';
 let checkStarted = false;
 
-function cmp(a: string, b: string) {
-  const p = (v: string) => v.replace(/^v/, '').split(/[.+-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
-  const x = p(a), y = p(b);
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+/** 严格弱序 SemVer 比较：兼容 v/V 前缀、缺省段补 0，预发布版本小于同号正式版。 */
+export function cmpVersion(a: string, b: string): number {
+  const parse = (raw: string) => {
+    const clean = String(raw ?? '').trim().replace(/^[vV]/, '').split('+')[0];
+    const dash = clean.indexOf('-');
+    const coreStr = dash >= 0 ? clean.slice(0, dash) : clean;
+    const pre = dash >= 0 ? clean.slice(dash + 1) : '';
+    const segs = coreStr.split('.');
+    const core = [0, 1, 2].map((i) => {
+      const n = Number.parseInt(segs[i] ?? '0', 10);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    });
+    return { core, pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i];
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  const xp = x.pre.split('.');
+  const yp = y.pre.split('.');
+  const len = Math.max(xp.length, yp.length);
+  for (let i = 0; i < len; i++) {
+    const aPart = xp[i];
+    const bPart = yp[i];
+    if (aPart === bPart) continue;
+    if (aPart === undefined) return -1;
+    if (bPart === undefined) return 1;
+    const aNum = /^\d+$/.test(aPart);
+    const bNum = /^\d+$/.test(bPart);
+    if (aNum && bNum) return Number(aPart) - Number(bPart);
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return aPart < bPart ? -1 : 1;
+  }
   return 0;
 }
 
@@ -41,7 +74,7 @@ export async function checkUpdate(silent = false): Promise<boolean> {
       const r = await nativeCall<{ version?: string; apkUrl?: string }>('checkLatestRelease', { repo: REPO });
       updater.latest = String(r?.version ?? '').replace(/^v/, '');
       apkUrl = r?.apkUrl ?? '';
-      updater.available = !!apkUrl && cmp(updater.latest, updater.current) > 0;
+      updater.available = !!apkUrl && cmpVersion(updater.latest, updater.current) > 0;
     } else {
       const { check } = await import('@tauri-apps/plugin-updater');
       desktopUpdate = await check();
@@ -70,12 +103,18 @@ export async function installUpdate() {
   try {
     if (isAndroid) {
       await nativeCall('downloadApk', { url: apkUrl });
+      let idlePolls = 0;
       for (;;) {
         await new Promise((r) => setTimeout(r, 300));
         const s = await nativeCall<{ state: string; received: number; total: number; error: string }>('downloadStatus');
         updater.progress = s.total > 0 ? s.received / s.total : -1;
-        if (s.state === 'error') throw new Error(s.error);
+        if (s.state === 'error') throw new Error(s.error || '下载失败');
         if (s.state === 'done') break;
+        if (s.state === 'downloading') {
+          idlePolls = 0;
+        } else if (++idlePolls > 20) {
+          throw new Error(`下载状态异常: ${s.state || 'unknown'}`);
+        }
       }
       updater.progress = 1;
       await nativeCall('installApk');

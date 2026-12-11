@@ -9,6 +9,10 @@ mod ncm;
 mod settings;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod folder_watch;
+#[cfg(test)]
+mod perf_bench;
+#[cfg(test)]
+mod prop_tests;
 
 use model::{LyricPayload, Playlist, Profile, Track};
 use settings::{clamp_audio_cache_max_mb, PlaybackSession, Settings, Store, QUALITY_LEVELS};
@@ -33,20 +37,22 @@ struct AppState {
 
 type R<T> = Result<T, String>;
 
-#[derive(serde::Serialize)]
-struct QrKeyOut {
-    key: String,
-    svg: String,
-}
-
 fn cookie(state: &AppState) -> impl std::future::Future<Output = Option<String>> + '_ {
     async { state.cookie.lock().await.clone() }
 }
 
+#[cfg(desktop)]
+fn focus_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 #[tauri::command]
-async fn login_qr_key() -> R<QrKeyOut> {
-    let k = ncm::qr_key().await?;
-    Ok(QrKeyOut { key: k.key, svg: k.svg })
+async fn login_qr_key() -> R<ncm::QrKey> {
+    ncm::qr_key().await
 }
 
 #[tauri::command]
@@ -174,13 +180,6 @@ async fn playlist_tracks(
     }
 }
 
-#[tauri::command]
-async fn song_url(state: State<'_, AppState>, id: i64) -> R<Option<String>> {
-    let c = cookie(&state).await;
-    let level = state.settings.lock().await.quality.clone();
-    ncm::song_url(&c, id, &level).await
-}
-
 /// 播放地址：优先本地音频缓存，否则返回 URL 并后台下载（播放端不在播放中途切换音源）。
 /// `refresh=true` 时丢弃该曲缓存并重新取直链（卡顿/损坏恢复用）。
 #[tauri::command]
@@ -220,9 +219,9 @@ async fn song_play_src(
         let q = quality.clone();
         let u = url.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = cache.download_audio(id, &q, &u, max_bytes).await {
-                // 不含 URL（带签名），便于本地排查且不写诊断日志以外的数据。
-                eprintln!("[audio-cache] 下载失败 id={id} quality={q}: {e}");
+            if let Err(err) = cache.download_audio(id, &q, &u, max_bytes).await {
+                // download_audio 已用 without_url() 去除带签名 URL
+                eprintln!("[audio-cache] 下载失败 id={id} quality={q}: {err}");
             }
         });
     }
@@ -258,11 +257,11 @@ async fn prefetch_song_audio(state: State<'_, AppState>, id: i64) -> R<bool> {
         }
         match ncm::song_url(&c, id, &q).await {
             Ok(Some(url)) => {
-                if let Err(e) = cache.download_audio(id, &q, &url, max_bytes).await {
-                    eprintln!("[audio-cache] 预取失败 id={id} quality={q}: {e}");
+                if let Err(err) = cache.download_audio(id, &q, &url, max_bytes).await {
+                    eprintln!("[audio-cache] 预取失败 id={id} quality={q}: {err}");
                 }
             }
-            Err(e) => eprintln!("[audio-cache] 预取取链失败 id={id} quality={q}: {e}"),
+            Err(err) => eprintln!("[audio-cache] 预取取链失败 id={id} quality={q}: {err}"),
             Ok(None) => {}
         }
     });
@@ -322,16 +321,27 @@ async fn save_settings(state: State<'_, AppState>, settings: Settings) -> R<()> 
     let max_bytes = settings.audio_cache_max_mb.saturating_mul(1024 * 1024);
     state.store.save_settings(&settings)?;
     let folders = settings.local_folders.clone();
-    *state.settings.lock().await = settings;
-    state.cache.enforce_audio_limit(max_bytes);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    folder_watch::set_folders(&folders);
+    let (limit_changed, folders_changed) = {
+        let mut cur = state.settings.lock().await;
+        let lc = settings.audio_cache_max_mb < cur.audio_cache_max_mb;
+        let fc = settings.local_folders != cur.local_folders;
+        *cur = settings;
+        (lc, fc)
+    };
+    if limit_changed {
+        state.cache.enforce_audio_limit(max_bytes);
+    }
+    if folders_changed {
+        state.library.prune_outside_folders(&folders);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        folder_watch::set_folders(&folders);
+    }
     let _ = folders;
     Ok(())
 }
 
 #[tauri::command]
-async fn scan_local(app: AppHandle) -> R<Vec<local::LocalTrack>> {
+async fn scan_local(app: AppHandle) -> R<local::SharedLocalTracks> {
     let folders = app.state::<AppState>().settings.lock().await.local_folders.clone();
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().library.scan(&folders))
         .await
@@ -348,7 +358,7 @@ async fn local_enrich(tracks: Vec<Track>) -> R<Vec<local::LocalTrack>> {
 
 /// 读取上次扫描的索引（不访问音频文件），用于秒开。
 #[tauri::command]
-async fn local_cached(app: AppHandle) -> R<Vec<local::LocalTrack>> {
+async fn local_cached(app: AppHandle) -> R<local::SharedLocalTracks> {
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().library.cached())
         .await
         .map_err(|e| e.to_string())
@@ -433,7 +443,7 @@ async fn get_local_lyric_file(state: State<'_, AppState>, path: String) -> R<Lyr
     let enabled = state.settings.lock().await.cache_enabled;
     // 缓存键含歌词源 mtime：改 .lrc 后不再用旧译文
     let mtime = local::lyric_source_mtime(&path);
-    let key = format!("lyric_local3_{:x}_{mtime}", simple_hash(&path));
+    let key = format!("lyric_local3_{:x}_{mtime}", local::fnv(&path));
     if enabled {
         if let Some(hit) = state.cache.read_json::<LyricPayload>(&key) {
             return Ok(hit.data);
@@ -446,18 +456,8 @@ async fn get_local_lyric_file(state: State<'_, AppState>, path: String) -> R<Lyr
     Ok(loaded.payload)
 }
 
-fn simple_hash(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in s.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
-
 #[tauri::command]
-fn local_playlists_list(state: State<'_, AppState>) -> R<Vec<local_playlists::LocalPlaylist>> {
+fn local_playlists_list(state: State<'_, AppState>) -> R<local_playlists::SharedLocalPlaylists> {
     Ok(state.local_pls.list())
 }
 
@@ -474,11 +474,6 @@ fn local_playlist_rename(state: State<'_, AppState>, id: String, name: String) -
 #[tauri::command]
 fn local_playlist_delete(state: State<'_, AppState>, id: String) -> R<()> {
     state.local_pls.delete(&id)
-}
-
-#[tauri::command]
-fn local_playlist_get(state: State<'_, AppState>, id: String) -> R<local_playlists::LocalPlaylist> {
-    state.local_pls.get(&id)
 }
 
 #[tauri::command]
@@ -510,29 +505,6 @@ fn local_playlist_move_track(
     state.local_pls.move_track(&id, from, to)
 }
 
-#[tauri::command]
-fn local_playlist_set_tracks(
-    state: State<'_, AppState>,
-    id: String,
-    tracks: Vec<model::Track>,
-) -> R<local_playlists::LocalPlaylist> {
-    state.local_pls.set_tracks(&id, tracks)
-}
-
-#[tauri::command]
-fn show_main_window(app: AppHandle) -> R<()> {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
-}
-
 #[cfg(desktop)]
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
@@ -557,12 +529,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .icon_as_template(true) // macOS：按 alpha 作模板，系统绘成黑/白
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            }
+            "show" => focus_main_window(app),
             "play" => {
                 let _ = app.emit("player-cmd", "toggle");
             }
@@ -644,11 +611,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            focus_main_window(app);
         }));
     }
     let builder = builder
@@ -715,7 +678,6 @@ pub fn run() {
             search,
             my_playlists,
             playlist_tracks,
-            song_url,
             song_play_src,
             prefetch_song_audio,
             cache_stats,
@@ -739,16 +701,11 @@ pub fn run() {
             local_playlist_create,
             local_playlist_rename,
             local_playlist_delete,
-            local_playlist_get,
             local_playlist_add_track,
             local_playlist_remove_track,
             local_playlist_move_track,
-            local_playlist_set_tracks,
-            show_main_window,
-            quit_app,
             mobile::native_call,
-            mobile::native_listen,
-            mobile::platform_info
+            mobile::native_listen
         ])
         .build(tauri::generate_context!())
         .expect("启动 Tauri 失败")
@@ -756,11 +713,7 @@ pub fn run() {
             // macOS：关窗隐藏后点 Dock 图标会发 Reopened；显示并聚焦主窗口
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
+                focus_main_window(app);
             }
             let _ = (app, event);
         });

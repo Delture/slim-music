@@ -9,8 +9,20 @@ import { isAndroid, nativeCall, nativeListen } from './native';
 import type { PlaybackSession, Track } from './types';
 import { coverSrc } from './format';
 import { playLog, playLogError } from './playLog';
+import {
+  buildSessionSnapshot,
+  clampVolume,
+  computeMoveQueue,
+  computeOrder,
+  computeRemoveQueue,
+  friendlyPlayError as formatFriendlyPlayError,
+  isNearEnd,
+  isTransientPlayError,
+  normalizeRestoredSession,
+  type Repeat,
+} from './playbackCore';
 
-export type Repeat = 'off' | 'all' | 'one';
+export type { Repeat };
 
 const audio = new Audio();
 
@@ -35,19 +47,9 @@ export function current(): Track | null {
 }
 
 function buildOrder(startIndex: number) {
-  const idx = player.queue.map((_, i) => i);
-  if (!player.shuffle) {
-    player.order = idx;
-    player.pos = startIndex;
-    return;
-  }
-  const rest = idx.filter((i) => i !== startIndex);
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
-  }
-  player.order = [startIndex, ...rest];
-  player.pos = 0;
+  const { order, pos } = computeOrder(player.queue.length, startIndex, player.shuffle);
+  player.order = order;
+  player.pos = pos;
 }
 
 /** Android：后台播放走原生 Media3 服务（WebView <audio> 熄屏后会被挂起） */
@@ -59,12 +61,14 @@ const nat = { hasSrc: false, paused: true, time: 0 };
 let playingFromUrl = false;
 let recoverAttempts = 0;
 let recovering = false;
-/** 正在换源：忽略 load()/src 赋值触发的 pause，避免误跑 promote 打断首次播放 */
-let swappingSrc = false;
+/** 正在换源计数：避免并发换源互相覆盖布尔值，忽略 load()/src 赋值触发的 pause */
+let swappingCount = 0;
 /** 已成功挂到 audio / native 的曲目 id；与 current() 不一致时 togglePlay 应重载而非裸 play */
 let loadedId: string | null = null;
 /** loadCurrent 进行中：禁止 promote 用 autoplay:false 打断切歌 */
 let loadInFlight = false;
+/** 连续无源自动跳过计数：达到队列长度立刻停播，杜绝 repeat='all' 全不可播死循环 */
+let autoSkipCount = 0;
 /** 最近一次取源结果，供红字日志 */
 let lastSrcKind: 'file' | 'url' | 'none' | 'error' = 'none';
 let lastSrcError = '';
@@ -73,6 +77,9 @@ let lastEndAdvanceAt = 0;
 let stallWatchTimer: number | undefined;
 /** 用户连点上/下一首时合并为一次 load，避免并发取链 */
 let skipLoadTimer: number | undefined;
+/** seek 后的短观察定时器，新 seek 或切歌时立即取消 */
+let seekWatchTimer: number | undefined;
+let seekSeq = 0;
 let lastTickTime = 0;
 let lastTickAt = 0;
 const MAX_RECOVER = 3;
@@ -113,15 +120,16 @@ function maybePrefetchNext(force = false) {
     const remain = dur - player.currentTime;
     if (remain > PREFETCH_REMAIN_SEC || remain < 0) return;
   }
-  prefetchTargetId = n.ncmId;
+  const targetId = n.ncmId;
+  prefetchTargetId = targetId;
   prefetchInFlight = true;
   void api
-    .prefetchSongAudio(n.ncmId)
+    .prefetchSongAudio(targetId)
     .catch(() => {
-      if (prefetchTargetId === n.ncmId) prefetchTargetId = null;
+      if (prefetchTargetId === targetId) prefetchTargetId = null;
     })
     .finally(() => {
-      prefetchInFlight = false;
+      if (prefetchTargetId === targetId) prefetchInFlight = false;
     });
 }
 
@@ -137,40 +145,7 @@ function isAbortError(e: unknown): boolean {
 function friendlyPlayError(e: unknown, title?: string | null): string {
   const raw = String(e ?? '').trim();
   if (raw) console.warn('[player]', raw);
-  const lower = raw.toLowerCase();
-  const tip = title?.trim() ? `「${title.trim()}」` : '';
-  if (/authentication required|auth required|请先登录|未登录|301/.test(lower) || /登录/.test(raw) && /过期|失效|重新/.test(raw)) {
-    return '登录已过期，请到「设置」重新扫码登录';
-  }
-  if (/无版权|需要 vip|需要vip|\bvip\b/.test(lower) || /copyright/i.test(raw)) {
-    return tip ? `无法播放${tip}（无版权或需要 VIP）` : '无法播放（无版权或需要 VIP）';
-  }
-  if (/rate limit|rate limited|风控|限流|503/.test(lower)) {
-    return '请求过于频繁，请稍后再试';
-  }
-  // ncm-api-rs: Invalid parameter / 取直链失败（连点切歌、直链过期等）
-  if (
-    /invalid parameter|unknown error|failed to fetch|networkerror|timeout|timed out|http request failed|api error|json error|crypto error/.test(
-      lower,
-    ) || /取直链失败/.test(raw)
-  ) {
-    return tip ? `暂时无法播放${tip}，请稍后重试` : '暂时无法播放，请稍后重试';
-  }
-  // 纯英文 / 技术堆栈 → 泛化
-  if (!raw || /^[\x00-\x7F]+$/.test(raw)) {
-    return tip ? `播放出错：${title!.trim()}` : '播放出错';
-  }
-  return raw.length > 60 ? (tip ? `播放出错：${title!.trim()}` : '播放出错') : raw;
-}
-
-function isTransientPlayError(e: unknown): boolean {
-  const raw = String(e ?? '');
-  const lower = raw.toLowerCase();
-  return (
-    /invalid parameter|unknown error|failed to fetch|networkerror|timeout|timed out|http request failed|api error|json error|crypto error/.test(
-      lower,
-    ) || /取直链失败/.test(raw)
-  );
+  return formatFriendlyPlayError(e, title);
 }
 
 function snapshotCtx(extra?: Record<string, unknown>): Record<string, unknown> {
@@ -184,7 +159,7 @@ function snapshotCtx(extra?: Record<string, unknown>): Record<string, unknown> {
     playing: player.playing,
     loadedId,
     loadInFlight,
-    swappingSrc,
+    swappingSrc: swappingCount > 0,
     playingFromUrl,
     recoverAttempts,
     lastSrcKind,
@@ -211,6 +186,7 @@ function advanceFromEnd() {
     return;
   }
   lastEndAdvanceAt = now;
+  autoSkipCount = 0;
   playLog('advance_from_end', snapshotCtx());
   next(true);
 }
@@ -218,7 +194,29 @@ function advanceFromEnd() {
 function nearEnd(): boolean {
   const d = player.duration || audio.duration || 0;
   const t = audio.currentTime || player.currentTime || 0;
-  return d > 0 && t >= d - 0.85;
+  return isNearEnd(t, d);
+}
+
+function safeAudioPause() {
+  try {
+    audio.pause();
+  } catch {
+    /* ignore */
+  }
+}
+
+function persistPref(patch: { volume?: number; shuffle?: boolean; repeat?: Repeat }) {
+  void import('./session').then(({ session, persistPlaybackSettings }) => {
+    Object.assign(session.settings, patch);
+    persistPlaybackSettings();
+  });
+}
+
+function clearSeekWatch() {
+  if (seekWatchTimer != null) {
+    window.clearTimeout(seekWatchTimer);
+    seekWatchTimer = undefined;
+  }
 }
 
 function wantsPlayback(): boolean {
@@ -251,18 +249,18 @@ function armStallWatch(delayMs = STALL_MS) {
  * 播放中绝不换源——那会造成开头可闻的卡顿。
  */
 async function promoteToCacheIfPaused(token: number) {
-  if (NATIVE || !playingFromUrl || recovering || swappingSrc || loadInFlight) return;
+  if (NATIVE || !playingFromUrl || recovering || swappingCount > 0 || loadInFlight) return;
   // 曲末前后不要 promote，交给 ended / near-end 切歌
   if (nearEnd()) return;
-  if (player.playing || !audio.paused) return;
+  if (wantsPlayback()) return;
   const t = current();
   if (!t || t.source !== 'netease' || t.ncmId == null) return;
   try {
     const src = await api.songPlaySrc(t.ncmId, false);
     if (token !== loadToken || !src || src.kind !== 'file') return;
-    if (player.playing || !audio.paused) return;
+    if (wantsPlayback()) return;
     const pos = audio.currentTime || player.currentTime || 0;
-    await applyDesktopSrc(convertFileSrc(src.value), true, false, pos, token);
+    await applyDesktopSrc(convertFileSrc(src.value), false, pos, token);
     if (token !== loadToken) return;
     playingFromUrl = false;
     recoverAttempts = 0;
@@ -291,11 +289,7 @@ async function checkStallAndRecover() {
 
   if (recoverAttempts >= MAX_RECOVER) {
     player.playing = false;
-    try {
-      audio.pause();
-    } catch {
-      /* ignore */
-    }
+    safeAudioPause();
     setVisibleError(`播放卡住：${t.title}`, { reason: 'stall_max' });
     return;
   }
@@ -327,33 +321,15 @@ async function resolveSrc(
   t: Track,
   forceRefresh = false,
 ): Promise<{ src: string; fromUrl: boolean } | null> {
-  if (NATIVE) {
-    if (t.source === 'local' && t.path) return { src: t.path, fromUrl: false };
-    if (t.source === 'netease' && t.ncmId != null) {
-      try {
-        const got = await api.songPlaySrc(t.ncmId, forceRefresh);
-        if (!got) return null;
-        if (got.kind === 'file') return { src: got.value, fromUrl: false };
-        return { src: got.value.replace(/^http:\/\//i, 'https://'), fromUrl: true };
-      } catch (e) {
-        playLog('url_fail', {
-          ncmId: t.ncmId,
-          forceRefresh,
-          err: String(e ?? '').slice(0, 360),
-        });
-        throw e;
-      }
-    }
-    return null;
-  }
+  const fileUrl = (p: string) => (NATIVE ? p : convertFileSrc(p));
   if (t.source === 'local' && t.path) {
-    return { src: convertFileSrc(t.path), fromUrl: false };
+    return { src: fileUrl(t.path), fromUrl: false };
   }
   if (t.source === 'netease' && t.ncmId != null) {
     try {
       const got = await api.songPlaySrc(t.ncmId, forceRefresh);
       if (!got) return null;
-      if (got.kind === 'file') return { src: convertFileSrc(got.value), fromUrl: false };
+      if (got.kind === 'file') return { src: fileUrl(got.value), fromUrl: false };
       // 防御：后端已升 https，这里再兜一层，避免旧会话/异常路径残留 http
       return { src: got.value.replace(/^http:\/\//i, 'https://'), fromUrl: true };
     } catch (e) {
@@ -374,13 +350,12 @@ let suppressPersist = false;
 
 async function applyDesktopSrc(
   src: string,
-  _isFile: boolean,
   autoplay: boolean,
   target: number,
   token: number,
 ) {
-  // 整个换源 + play/seek 期间都视为 swapping，避免 pause 回调误跑 promote
-  swappingSrc = true;
+  // 整个换源 + play/seek 期间计数保护，避免并发换源覆盖或 pause 回调误跑 promote
+  swappingCount++;
   try {
     audio.src = src;
     // 显式 load，避免沿用上一曲缓冲状态
@@ -391,13 +366,16 @@ async function applyDesktopSrc(
         const finish = () => {
           if (settled) return;
           settled = true;
-          try {
-            audio.currentTime = Math.min(target, audio.duration || target);
-          } catch {
-            /* ignore */
-          }
           audio.removeEventListener('loadedmetadata', onMeta);
           window.clearTimeout(timer);
+          // 先核对 loadToken，绝不在已作废的加载里改写新曲的 audio.currentTime
+          if (token === loadToken) {
+            try {
+              audio.currentTime = Math.min(target, audio.duration || target);
+            } catch {
+              /* ignore */
+            }
+          }
           resolve();
         };
         const onMeta = () => finish();
@@ -416,13 +394,13 @@ async function applyDesktopSrc(
         if (token !== loadToken || isAbortError(e)) return;
         throw e;
       }
-    } else {
-      // 预加载到可 seek，界面显示曲目与进度，等用户按播放
+    } else if (token === loadToken && !wantsPlayback()) {
+      // 预加载到可 seek，界面显示曲目与进度，等用户按播放（若中途用户已点播则不覆盖）
       player.playing = false;
     }
   } finally {
     queueMicrotask(() => {
-      swappingSrc = false;
+      swappingCount = Math.max(0, swappingCount - 1);
     });
   }
 }
@@ -430,14 +408,19 @@ async function applyDesktopSrc(
 async function loadCurrent(
   autoplay = true,
   seekTo?: number,
-  opts?: { forceRefresh?: boolean; retried?: boolean },
+  opts?: { forceRefresh?: boolean; retried?: boolean; fromAutoSkip?: boolean },
 ) {
   const t = current();
-  if (!t) return;
+  if (!t) {
+    loadInFlight = false;
+    return;
+  }
+  if (!opts?.fromAutoSkip) autoSkipCount = 0;
   if (skipLoadTimer != null) {
     window.clearTimeout(skipLoadTimer);
     skipLoadTimer = undefined;
   }
+  clearSeekWatch();
   const token = ++loadToken;
   player.error = '';
   clearStallWatch();
@@ -464,11 +447,24 @@ async function loadCurrent(
     if (!resolved) {
       loadedId = null;
       lastSrcKind = 'none';
+      // 恢复会话（autoplay=false）或单曲循环无源：停播报错，绝不偷跑播放或重播旧音频
+      if (!autoplay || player.repeat === 'one' || autoSkipCount + 1 >= player.order.length) {
+        player.playing = false;
+        if (!NATIVE) safeAudioPause();
+        setVisibleError(`无法播放「${t.title}」（无版权或需要 VIP）`, {
+          reason: 'no_url_stop',
+          autoSkipCount,
+        });
+        return;
+      }
+      autoSkipCount++;
       setVisibleError(`无法播放「${t.title}」（无版权或需要 VIP），已跳过`, {
         reason: 'no_url',
+        autoSkipCount,
       });
-      return next(true);
+      return advanceAutoSkip();
     }
+    autoSkipCount = 0;
     lastSrcKind = resolved.fromUrl ? 'url' : 'file';
     playingFromUrl = resolved.fromUrl;
     if (NATIVE) {
@@ -498,7 +494,7 @@ async function loadCurrent(
       return;
     }
     const target = seekTo != null && seekTo > 0 ? seekTo : 0;
-    await applyDesktopSrc(resolved.src, !resolved.fromUrl, autoplay, target, token);
+    await applyDesktopSrc(resolved.src, autoplay, target, token);
     if (token !== loadToken) return;
     loadedId = t.id;
     noteProgress();
@@ -514,16 +510,13 @@ async function loadCurrent(
       return loadCurrent(autoplay, seekTo, {
         forceRefresh: true,
         retried: true,
+        fromAutoSkip: opts?.fromAutoSkip,
       });
     }
     if (token === loadToken) {
       loadedId = null;
       player.playing = false;
-      try {
-        audio.pause();
-      } catch {
-        /* ignore */
-      }
+      safeAudioPause();
     }
     setVisibleError(friendlyPlayError(e, current()?.title), {
       reason: 'load_fail',
@@ -537,10 +530,31 @@ async function loadCurrent(
   }
 }
 
+function advanceAutoSkip() {
+  if (!player.order.length) return;
+  if (player.pos + 1 < player.order.length) {
+    player.pos++;
+  } else if (player.repeat === 'all') {
+    player.pos = 0;
+  } else {
+    player.playing = false;
+    schedulePersist(300);
+    return;
+  }
+  void loadCurrent(true, undefined, { fromAutoSkip: true });
+}
+
 /** 把整张列表设为队列，并从 startIndex 开始往后播放 */
 export function playList(list: Track[], startIndex = 0) {
+  autoSkipCount = 0;
+  if (!list.length) {
+    applyDisplayedQueue([], -1);
+    haltPlayback();
+    schedulePersist(200);
+    return;
+  }
   player.queue = [...list];
-  buildOrder(Math.max(0, Math.min(startIndex, list.length - 1)));
+  buildOrder(startIndex);
   loadedId = null; // 切队后旧 audio 源失效，等 loadCurrent 成功再对齐
   playLog('play_list', { len: list.length, startIndex, shuffle: player.shuffle });
   void loadCurrent();
@@ -554,6 +568,7 @@ export function enqueue(t: Track) {
     player.pos = player.order.length - 1;
     void loadCurrent();
   } else {
+    maybePrefetchNext(true);
     schedulePersist(400);
   }
 }
@@ -574,11 +589,13 @@ function haltPlayback() {
   loadToken++;
   loadInFlight = false;
   loadedId = null;
+  autoSkipCount = 0;
   player.playing = false;
   player.error = '';
   player.currentTime = 0;
   player.duration = 0;
   clearStallWatch();
+  clearSeekWatch();
   if (skipLoadTimer != null) {
     window.clearTimeout(skipLoadTimer);
     skipLoadTimer = undefined;
@@ -588,11 +605,7 @@ function haltPlayback() {
     nat.time = 0;
     void nativeCall('pause').catch(() => {});
   } else {
-    try {
-      audio.pause();
-    } catch {
-      /* ignore */
-    }
+    safeAudioPause();
   }
 }
 
@@ -601,20 +614,9 @@ function haltPlayback() {
  * 只改队列顺序，不重新加载当前曲、不重置进度。
  */
 export function moveQueueTrack(from: number, to: number) {
-  const list = displayedQueue();
-  const n = list.length;
-  if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
-  const cur = current();
-  const [item] = list.splice(from, 1);
-  if (!item) return;
-  list.splice(to, 0, item);
-  let pos = 0;
-  if (cur) {
-    const exact = list.indexOf(cur);
-    pos = exact >= 0 ? exact : list.findIndex((t) => t.id === cur.id);
-    if (pos < 0) pos = Math.min(from, to);
-  }
-  applyDisplayedQueue(list, pos);
+  const moved = computeMoveQueue(displayedQueue(), player.pos, from, to);
+  if (!moved) return;
+  applyDisplayedQueue(moved.list, moved.pos);
   maybePrefetchNext(true);
   schedulePersist(300);
 }
@@ -626,29 +628,20 @@ export function moveQueueTrack(from: number, to: number) {
  * 不会写入本机播放列表或网易云歌单。
  */
 export function removeQueueTrack(displayIndex: number) {
-  const list = displayedQueue();
-  if (displayIndex < 0 || displayIndex >= list.length) return;
-  const removingCurrent = displayIndex === player.pos;
   const wasPlaying = player.playing;
-  list.splice(displayIndex, 1);
-  if (!list.length) {
+  const res = computeRemoveQueue(displayedQueue(), player.pos, displayIndex);
+  if (!res) return;
+  if (!res.list.length) {
     applyDisplayedQueue([], -1);
     haltPlayback();
     schedulePersist(200);
     return;
   }
-  if (removingCurrent) {
-    if (displayIndex < list.length) {
-      applyDisplayedQueue(list, displayIndex);
-      void loadCurrent(wasPlaying);
-    } else {
-      applyDisplayedQueue(list, list.length - 1);
-      void loadCurrent(false);
-    }
+  applyDisplayedQueue(res.list, res.pos);
+  if (res.shouldReload) {
+    void loadCurrent(res.autoplayNext && wasPlaying);
     return;
   }
-  const pos = displayIndex < player.pos ? player.pos - 1 : player.pos;
-  applyDisplayedQueue(list, pos);
   maybePrefetchNext(true);
   schedulePersist(300);
 }
@@ -742,6 +735,9 @@ export function seek(sec: number) {
     schedulePersist(400);
     return;
   }
+  clearSeekWatch();
+  const mySeq = ++seekSeq;
+  const myToken = loadToken;
   const wantPlay = player.playing || !audio.paused;
   try {
     audio.currentTime = sec;
@@ -752,9 +748,10 @@ export function seek(sec: number) {
   }
   player.currentTime = sec;
   noteProgress();
-  // 卡死后同曲 seek 常无效果：短暂观察，仍不到位则重挂载
-  window.setTimeout(() => {
-    if (recovering || loadToken === 0) return;
+  // 卡死后同曲 seek 常无效果：短暂观察，仍不到位则重挂载（新 seek 或切歌立刻失效）
+  seekWatchTimer = window.setTimeout(() => {
+    seekWatchTimer = undefined;
+    if (mySeq !== seekSeq || myToken !== loadToken || recovering || loadToken === 0) return;
     if (!wantPlay && audio.paused) return;
     const missed = Math.abs(audio.currentTime - sec) > 1.25;
     const stuck = player.playing && (audio.paused || audio.readyState < 2);
@@ -768,15 +765,11 @@ export function seek(sec: number) {
 }
 
 export function setVolume(v: number, opts?: { persist?: boolean }) {
-  const n = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0.8));
+  const n = clampVolume(v);
   player.volume = n;
   audio.volume = n;
   if (NATIVE) void nativeCall('setVolume', { volume: n }).catch(() => {});
-  if (opts?.persist === false) return;
-  void import('./session').then(({ session, persistPlaybackSettings }) => {
-    session.settings.volume = n;
-    persistPlaybackSettings();
-  });
+  if (opts?.persist !== false) persistPref({ volume: n });
 }
 
 /** 启动时从 settings 恢复随机/循环（不写回磁盘） */
@@ -789,29 +782,17 @@ export function toggleShuffle() {
   const cur = player.order[player.pos] ?? 0;
   player.shuffle = !player.shuffle;
   if (player.queue.length) buildOrder(cur);
-  void import('./session').then(({ session, persistPlaybackSettings }) => {
-    session.settings.shuffle = player.shuffle;
-    persistPlaybackSettings();
-  });
+  persistPref({ shuffle: player.shuffle });
   schedulePersist(400);
 }
 
 export function cycleRepeat() {
   player.repeat = player.repeat === 'off' ? 'all' : player.repeat === 'all' ? 'one' : 'off';
-  void import('./session').then(({ session, persistPlaybackSettings }) => {
-    session.settings.repeat = player.repeat;
-    persistPlaybackSettings();
-  });
+  persistPref({ repeat: player.repeat });
 }
 
 function snapshot(): PlaybackSession {
-  return {
-    queue: player.queue.slice(0, 500),
-    order: [...player.order],
-    pos: player.pos,
-    currentTime: curTime() || player.currentTime || 0,
-    wasPlaying: false,
-  };
+  return buildSessionSnapshot(player, curTime() || player.currentTime || 0);
 }
 
 let persistTimer: number | undefined;
@@ -830,18 +811,12 @@ export async function restorePlaybackSession() {
   suppressPersist = true;
   try {
     const snap = await api.getPlaybackSession();
-    if (!snap?.queue?.length) return;
-    player.queue = snap.queue;
-    const order = (snap.order ?? []).filter((i) => i >= 0 && i < player.queue.length);
-    if (order.length === player.queue.length) {
-      player.order = order;
-      player.pos =
-        snap.pos >= 0 && snap.pos < order.length ? snap.pos : 0;
-    } else {
-      buildOrder(Math.max(0, Math.min(snap.pos ?? 0, player.queue.length - 1)));
-    }
-    const seekTo = Math.max(0, Number(snap.currentTime) || 0);
-    await loadCurrent(false, seekTo);
+    const restored = normalizeRestoredSession(snap, player.shuffle);
+    if (!restored) return;
+    player.queue = restored.queue;
+    player.order = restored.order;
+    player.pos = restored.pos;
+    await loadCurrent(false, restored.seekTo);
   } catch (e) {
     console.warn('restore playback failed', e);
   } finally {
@@ -861,17 +836,13 @@ audio.addEventListener('playing', () => {
   player.error = '';
   noteProgress();
   clearStallWatch();
-  // 真正开播后重置计数，允许后续再遇 stall 时再恢复
-  if (recoverAttempts > 0 && Date.now() - lastTickAt < 1000) {
-    /* keep attempts until timeupdate proves progress */
-  }
 });
 audio.addEventListener('pause', () => {
   player.playing = false;
   clearStallWatch();
   schedulePersist(300);
   // 换源 / 加载中 / 恢复中的 pause 不 promote
-  if (swappingSrc || recovering || loadInFlight) return;
+  if (swappingCount > 0 || recovering || loadInFlight) return;
   playLog('pause', snapshotCtx({ nearEnd: nearEnd() }));
   // 暂停间隙切到本地缓存，恢复播放时不再依赖直链
   void promoteToCacheIfPaused(loadToken);
@@ -907,7 +878,7 @@ audio.addEventListener('error', () => {
   // 1 = MEDIA_ERR_ABORTED（切歌打断），忽略
   const code = audio.error?.code;
   if (code === 1) return;
-  if (recovering || swappingSrc || loadInFlight) {
+  if (recovering || swappingCount > 0 || loadInFlight) {
     playLog('media_error_ignored', snapshotCtx({ code }));
     return;
   }
@@ -985,8 +956,12 @@ if (NATIVE) {
     }
   }).catch((e) => console.warn('native player listen failed', e));
 } else if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('play', togglePlay);
-  navigator.mediaSession.setActionHandler('pause', togglePlay);
+  navigator.mediaSession.setActionHandler('play', () => {
+    if (!player.playing) togglePlay();
+  });
+  navigator.mediaSession.setActionHandler('pause', () => {
+    if (player.playing) togglePlay();
+  });
   navigator.mediaSession.setActionHandler('nexttrack', () => next());
   navigator.mediaSession.setActionHandler('previoustrack', prev);
 }

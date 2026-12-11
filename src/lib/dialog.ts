@@ -18,8 +18,11 @@ export const dialogState = reactive<DialogState>({
 });
 
 function show(p: Partial<DialogState> & { kind: DialogKind }): Promise<string | boolean | null> {
-  // Settle any dialog still open as cancelled.
-  dialogState.resolve?.(p.kind === 'prompt' ? null : false);
+  // 按被覆盖旧弹窗的类型结算取消值（prompt -> null，confirm -> false）
+  const prevResolve = dialogState.resolve;
+  const prevKind = dialogState.kind;
+  dialogState.resolve = null;
+  prevResolve?.(prevKind === 'prompt' ? null : false);
   return new Promise((resolve) => {
     Object.assign(dialogState, {
       title: '', message: '', value: '', confirmText: '确定', danger: false,
@@ -47,5 +50,3 @@ export const dialog = {
   info: (message: string, title = '提示') =>
     show({ kind: 'alert', title, message }).then(() => undefined),
 };
-
-export function useDialog() { return dialog; }

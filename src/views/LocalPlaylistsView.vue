@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { dialog } from '../lib/dialog';
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useAppMenuDismiss } from '../lib/appMenu';
 import { moveQueueTrack, playList, player, removeQueueTrack } from '../lib/player';
 import {
@@ -14,6 +14,7 @@ import {
 import type { LocalPlaylist, Track } from '../lib/types';
 import { api } from '../lib/api';
 import { filterTracks } from '../lib/trackFilter';
+import { useNarrow } from '../lib/useNarrow';
 import TrackList from '../components/TrackList.vue';
 import TrackFilter from '../components/TrackFilter.vue';
 import Icon from '../components/Icon.vue';
@@ -25,8 +26,9 @@ const activeId = ref<string>(NOW_PLAYING);
 const err = ref('');
 /** 窄屏：列表 ↔ 详情 叠层导航 */
 const mobileDetail = ref(false);
-const narrow = ref(false);
-let mql: MediaQueryList | null = null;
+const narrow = useNarrow(() => {
+  mobileDetail.value = false;
+});
 
 const menu = reactive({
   show: false,
@@ -59,22 +61,20 @@ const filter = ref('');
 const keyedTracks = shallowRef<Track[] | null>(null);
 const shown = computed(() => filterTracks(keyedTracks.value ?? activeTracks.value, filter.value));
 
+let enrichSeq = 0;
+
 async function enrichActive() {
+  const seq = ++enrichSeq;
   const id = activeId.value;
   const list = activeTracks.value.slice();
   keyedTracks.value = null;
   if (!list.length) return;
   try {
     const enriched = await api.localEnrich(list);
-    if (activeId.value === id) keyedTracks.value = enriched;
+    if (seq === enrichSeq && activeId.value === id) keyedTracks.value = enriched;
   } catch {
     /* ignore */
   }
-}
-
-function syncNarrow() {
-  narrow.value = !!mql?.matches;
-  if (!narrow.value) mobileDetail.value = false;
 }
 
 async function ensure() {
@@ -209,13 +209,7 @@ function onRemoveFromQueue(shownIdx: number) {
 }
 
 onMounted(() => {
-  mql = window.matchMedia('(max-width: 700px)');
-  syncNarrow();
-  mql.addEventListener('change', syncNarrow);
   void ensure();
-});
-onUnmounted(() => {
-  mql?.removeEventListener('change', syncNarrow);
 });
 watch(
   () => localPl.lists.map((p) => p.id).join(','),
@@ -238,7 +232,7 @@ watch(
 </script>
 
 <template>
-  <section class="pl" :class="{ 'mobile-detail': mobileDetail }">
+  <section class="pl split-view" :class="{ 'mobile-detail': mobileDetail }">
     <aside class="side float-panel">
       <div class="side-head">
         <span>播放列表</span>
@@ -311,7 +305,7 @@ watch(
     <div
       v-if="menu.show"
       ref="menuEl"
-      class="ctx"
+      class="sm-ctx"
       :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
       @click.stop
       @pointerdown.stop
@@ -328,158 +322,9 @@ watch(
 </template>
 
 <style scoped>
-/* Four-panel shell: middle (list) + right (tracks) as TWO detached float panels. */
-.pl {
-  display: grid;
-  grid-template-columns: var(--side-w) minmax(0, 1fr);
-  gap: var(--chrome-gap); /* window bg must show between list + tracks */
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  height: 100%;
-  background: transparent;
-  overflow: visible; /* never square-clip child .float-panel radii */
-}
-.float-panel {
-  background: var(--panel-bg);
-  border: var(--panel-border);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--panel-shadow);
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden; /* clip to own radius — parent must stay overflow:visible */
-  isolation: isolate;
-}
-.side {
-  padding: var(--space-3);
-  overflow-x: hidden;
-  overflow-y: auto; /* scroll inside rounded panel */
-}
-.body {
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-3) var(--space-4);
-  overflow: hidden;
-}
-.tracks-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.side-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 17px;
-  letter-spacing: -0.015em;
-  margin-bottom: var(--space-3);
-  min-height: var(--btn-h);
-  padding: 0 var(--row-px);
-}
-.link {
-  color: var(--accent);
-  background: transparent;
-}
-.link:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--accent);
-}
 .sep {
   height: 0;
   border-top: var(--panel-divider);
   margin: var(--space-2) var(--row-px);
-}
-.item {
-  justify-content: space-between;
-}
-.item .name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-  transition: color var(--dur-fast) var(--ease-swift);
-}
-.item .count {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-  transition: color var(--dur-fast) var(--ease-swift);
-}
-.item.on .count {
-  color: var(--text-secondary);
-}
-.mobile-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  min-height: var(--btn-h);
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.empty-hint {
-  padding: var(--empty-pad);
-}
-.ctx {
-  position: fixed;
-  background: var(--surface-3);
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--menu-pad);
-  box-shadow: var(--elev-2);
-  z-index: 9000;
-  min-width: 160px;
-  transform-origin: top left;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.ctx div {
-  padding: var(--menu-item-py) var(--menu-item-px);
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: background var(--dur-fast) var(--ease-swift);
-}
-.ctx div:hover {
-  background: var(--fill-secondary);
-}
-.ctx .danger {
-  color: var(--btn-danger-fg);
-}
-
-@media (max-width: 700px) {
-  .pl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-  .side {
-    max-height: none;
-  }
-  .side-head {
-    font-size: 24px;
-    letter-spacing: -0.02em;
-    padding: 0;
-  }
-  .item {
-    min-height: 48px;
-    font-size: 15px;
-  }
-  .pl:not(.mobile-detail) .body {
-    display: none;
-  }
-  .pl.mobile-detail .side {
-    display: none;
-  }
-  .pl.mobile-detail .body {
-    animation: sm-detail-in var(--dur) var(--ease-enter);
-  }
 }
 </style>

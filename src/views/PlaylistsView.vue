@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { dialog } from '../lib/dialog';
-import { computed, onActivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useAppMenuDismiss } from '../lib/appMenu';
 import { api } from '../lib/api';
 import { playList } from '../lib/player';
+import { sameTrackIds } from '../lib/playbackCore';
 import {
   forgetCachedPlaylistTracks,
   playlistCacheEpoch,
@@ -13,6 +14,7 @@ import {
 import { resumeSync, session } from '../lib/session';
 import type { Playlist, Track } from '../lib/types';
 import { filterTracks } from '../lib/trackFilter';
+import { useNarrow } from '../lib/useNarrow';
 import TrackList from '../components/TrackList.vue';
 import TrackSkeleton from '../components/TrackSkeleton.vue';
 import TrackFilter from '../components/TrackFilter.vue';
@@ -28,8 +30,9 @@ const busy = ref(false);
 const fromCache = ref(false);
 /** 窄屏：列表 ↔ 详情 叠层导航 */
 const mobileDetail = ref(false);
-const narrow = ref(false);
-let mql: MediaQueryList | null = null;
+const narrow = useNarrow(() => {
+  mobileDetail.value = false;
+});
 
 const menu = reactive({
   show: false,
@@ -50,10 +53,6 @@ const menuCanDelete = computed(
 const shown = computed(() => filterTracks(tracks.value, filter.value));
 
 /** 后台补拼音搜索键（保留歌单原有顺序，含「我喜欢的音乐」收藏时间序）；失败不影响列表显示 */
-function sameTrackIds(a: Track[], b: Track[]) {
-  return a.length === b.length && a.every((t, i) => t.id === b[i]?.id);
-}
-
 async function enrichInPlace(list: Track[], playlistId: number) {
   if (!list.length) return;
   try {
@@ -131,11 +130,6 @@ function loadTracks(p: Playlist, refresh: boolean, backgroundRefresh: boolean) {
   })();
   if (!refresh) inflight.set(p.id, req);
   return req;
-}
-
-function syncNarrow() {
-  narrow.value = !!mql?.matches;
-  if (!narrow.value) mobileDetail.value = false;
 }
 
 async function loadLists(refresh = false) {
@@ -354,14 +348,16 @@ async function menuDelete() {
   }
 }
 
+let mountedOnce = false;
 onMounted(() => {
-  mql = window.matchMedia('(max-width: 700px)');
-  syncNarrow();
-  mql.addEventListener('change', syncNarrow);
+  mountedOnce = true;
   if (session.profile) void loadLists(false);
 });
 onActivated(() => {
-  syncNarrow();
+  if (mountedOnce) {
+    mountedOnce = false;
+    return;
+  }
   if (!session.profile) return;
   if (!lists.value.length) {
     void loadLists(false);
@@ -395,13 +391,10 @@ watch(playlistCacheEpoch, () => {
   loading.value = true;
   void open(active.value, true, false);
 });
-onUnmounted(() => {
-  mql?.removeEventListener('change', syncNarrow);
-});
 </script>
 
 <template>
-  <section class="pl" :class="{ 'mobile-detail': mobileDetail }">
+  <section class="pl split-view" :class="{ 'mobile-detail': mobileDetail }">
     <div v-if="!session.profile" class="float-panel login-hint muted">请先在「设置」中扫码登录网易云。</div>
     <aside v-else class="side float-panel">
       <div class="side-head">
@@ -457,7 +450,7 @@ onUnmounted(() => {
     <div
       v-if="menu.show && menu.target"
       ref="menuEl"
-      class="ctx"
+      class="sm-ctx"
       :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
       @click.stop
       @pointerdown.stop
@@ -473,39 +466,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Four-panel shell: this view owns middle (list) + right (tracks) as TWO detached float panels. */
-.pl {
-  display: grid;
-  grid-template-columns: var(--side-w) minmax(0, 1fr);
-  gap: var(--chrome-gap); /* window bg must show between list + tracks */
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  height: 100%;
-  background: transparent;
-  overflow: visible; /* never square-clip child .float-panel radii */
-}
-.float-panel {
-  background: var(--panel-bg);
-  border: var(--panel-border);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--panel-shadow);
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden; /* clip to own radius — parent must stay overflow:visible */
-  isolation: isolate;
-}
-.side {
-  padding: var(--space-3);
-  overflow-x: hidden;
-  overflow-y: auto; /* scroll inside rounded panel */
-}
-.body {
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-3) var(--space-4);
-  overflow: hidden;
-}
 .panel-reveal-enter-active {
   transition:
     opacity 220ms var(--ease-enter) 55ms,
@@ -516,44 +476,8 @@ onUnmounted(() => {
     opacity 130ms var(--ease-out),
     transform 130ms var(--ease-out);
 }
-.panel-reveal-enter-from {
-  opacity: 0;
-  transform: translateX(14px) scale(0.994);
-}
-.panel-reveal-leave-to {
-  opacity: 0;
-  transform: translateX(-6px);
-}
-.side-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 17px;
-  letter-spacing: -0.015em;
-  margin-bottom: var(--space-3);
-  min-height: var(--btn-h);
-  padding: 0 var(--row-px);
-}
-.link {
-  color: var(--accent);
-  background: transparent;
-}
-.link:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--accent);
-}
-.tracks-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.empty-hint {
-  padding: var(--empty-pad);
-  text-align: center;
-  font-size: 14px;
-}
+.panel-reveal-enter-from { opacity: 0; transform: translateX(14px) scale(0.994); }
+.panel-reveal-leave-to { opacity: 0; transform: translateX(-6px); }
 .err-bar {
   display: flex;
   align-items: center;
@@ -561,109 +485,12 @@ onUnmounted(() => {
   gap: var(--space-3);
   margin-bottom: var(--space-2);
 }
-.err-bar .error {
-  margin: 0;
-  min-width: 0;
-}
-.item {
-  justify-content: space-between;
-}
-.item .name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-  transition: color var(--dur-fast) var(--ease-swift);
-}
-.item .count {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-  transition: color var(--dur-fast) var(--ease-swift);
-}
-.item.on .count {
-  color: var(--text-secondary);
-}
+.err-bar .error { margin: 0; min-width: 0; }
 .login-hint {
   grid-column: 1 / -1;
   padding: var(--space-5);
   display: flex;
   align-items: center;
 }
-.mobile-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  min-height: var(--btn-h);
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.tiny {
-  font-size: 12px;
-}
-.ctx {
-  position: fixed;
-  background: var(--surface-3);
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--menu-pad);
-  box-shadow: var(--elev-2);
-  z-index: 9000;
-  min-width: 160px;
-  transform-origin: top left;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.ctx div {
-  padding: var(--menu-item-py) var(--menu-item-px);
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: background var(--dur-fast) var(--ease-swift);
-}
-.ctx div:hover {
-  background: var(--fill-secondary);
-}
-.ctx .danger {
-  color: var(--btn-danger-fg);
-}
-.ctx .disabled {
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-@media (max-width: 700px) {
-  .pl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-  .side {
-    max-height: none;
-  }
-  .side-head {
-    font-size: 24px;
-    letter-spacing: -0.02em;
-    padding: 0;
-  }
-  .item {
-    min-height: 48px;
-    font-size: 15px;
-  }
-  .pl:not(.mobile-detail) .body {
-    display: none;
-  }
-  .pl.mobile-detail .side {
-    display: none;
-  }
-  .pl.mobile-detail .body {
-    animation: sm-detail-in var(--dur) var(--ease-enter);
-  }
-}
+.tiny { font-size: 12px; }
 </style>

@@ -7,14 +7,16 @@
 use crate::artists::split_artists;
 use crate::model::{LyricLine, LyricPayload, Source, Track};
 use crate::ncm;
+use crate::settings::atomic_write;
 use lofty::config::ParseOptions;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
@@ -23,7 +25,7 @@ pub const EXTS: [&str; 13] = [
     "mp3", "flac", "m4a", "aac", "wav", "ogg", "oga", "opus", "aiff", "aif", "ape", "wma", "wv",
 ];
 
-const INDEX_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 2;
 const COVER_BIG: u32 = 512;
 const COVER_SMALL: u32 = 96;
 const FOLDER_COVERS: [&str; 8] = [
@@ -38,16 +40,42 @@ struct Entry {
     /// 已尝试过封面（有或无），避免每次扫描重试
     #[serde(default)]
     cover_done: bool,
+    /// v2 持久化预计算键，冷启动免重算拼音与繁简转换（兼容旧 v1 索引缺失字段）
+    #[serde(default)]
+    search_key: String,
+    #[serde(default)]
+    sort_key: String,
+    #[serde(default)]
+    artist_keys: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
     version: u32,
     entries: HashMap<String, Entry>,
+    #[serde(skip)]
+    cached_sorted: Option<SharedLocalTracks>,
+}
+
+/// 零深拷贝共享本地曲目切片：Tauri IPC 直接按 Arc 序列化，避免每次读取复制数万个堆 String。
+#[derive(Clone, Default)]
+pub struct SharedLocalTracks(pub Arc<Vec<LocalTrack>>);
+
+impl Deref for SharedLocalTracks {
+    type Target = [LocalTrack];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedLocalTracks {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
 }
 
 /// 返回给前端的本地歌曲：Track + 预计算的搜索 / 排序键（不进播放列表存档）。
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalTrack {
     #[serde(flatten)]
@@ -94,38 +122,81 @@ impl Library {
         std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
-            .filter(|i| i.version == INDEX_VERSION)
-            .unwrap_or(Index { version: INDEX_VERSION, entries: HashMap::new() })
+            // 平滑兼容 v1 与 v2，保护用户既有曲库索引免全量重扫
+            .filter(|i| i.version == 1 || i.version == INDEX_VERSION)
+            .unwrap_or(Index {
+                version: INDEX_VERSION,
+                entries: HashMap::new(),
+                cached_sorted: None,
+            })
     }
 
     fn save(&self, idx: &Index) {
         if let Ok(b) = serde_json::to_vec(idx) {
-            let tmp = self.index_path.with_extension("json.tmp");
-            if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.index_path);
-            }
+            let _ = atomic_write(&self.index_path, &b);
         }
     }
 
-    fn tracks_of(idx: &Index) -> Vec<LocalTrack> {
-        finish(idx.entries.values().map(|e| e.track.clone()).collect(), true)
+    fn tracks_of(idx: &mut Index) -> SharedLocalTracks {
+        if let Some(ref cached) = idx.cached_sorted {
+            return cached.clone();
+        }
+        let mut out: Vec<LocalTrack> = Vec::with_capacity(idx.entries.len());
+        for e in idx.entries.values_mut() {
+            if e.search_key.is_empty() {
+                let enriched = enrich_one(e.track.clone());
+                e.track = enriched.track.clone();
+                e.search_key = enriched.search_key.clone();
+                e.sort_key = enriched.sort_key.clone();
+                e.artist_keys = enriched.artist_keys.clone();
+                out.push(enriched);
+            } else {
+                out.push(LocalTrack {
+                    track: e.track.clone(),
+                    search_key: e.search_key.clone(),
+                    sort_key: e.sort_key.clone(),
+                    artist_keys: e.artist_keys.clone(),
+                });
+            }
+        }
+        out.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+        let shared = SharedLocalTracks(Arc::new(out));
+        idx.cached_sorted = Some(shared.clone());
+        shared
     }
 
-    /// 只读缓存（启动时秒开）；不访问磁盘上的音频文件。
-    pub fn cached(&self) -> Vec<LocalTrack> {
-        Self::tracks_of(&self.lock())
+    /// 只读缓存（启动时秒开）；命中内存缓存时仅克隆 Arc，零重算零深拷贝。
+    pub fn cached(&self) -> SharedLocalTracks {
+        Self::tracks_of(&mut self.lock())
+    }
+
+    /// 移除已不在配置目录内的曲目条目（设置删目录后立即生效）。
+    pub fn prune_outside_folders(&self, folders: &[String]) {
+        let mut idx = self.lock();
+        let before = idx.entries.len();
+        if folders.is_empty() {
+            idx.entries.clear();
+        } else {
+            idx.entries
+                .retain(|k, _| is_under_library(Path::new(k), folders));
+        }
+        if idx.entries.len() != before {
+            idx.cached_sorted = None;
+            self.save(&idx);
+        }
     }
 
     /// 增量扫描：仅解析新增/变化的文件，删除已不存在的条目。
-    pub fn scan(&self, folders: &[String]) -> Vec<LocalTrack> {
+    pub fn scan(&self, folders: &[String]) -> SharedLocalTracks {
         let mut idx = self.lock();
         self.scan_into(&mut idx, folders);
-        Self::tracks_of(&idx)
+        Self::tracks_of(&mut idx)
     }
 
     fn scan_into(&self, idx: &mut Index, folders: &[String]) {
         let old = std::mem::take(&mut idx.entries);
         idx.version = INDEX_VERSION;
+        idx.cached_sorted = None;
         let mut seen = HashSet::new();
         for path in walk_audio(folders) {
             if !seen.insert(path.clone()) {
@@ -135,12 +206,18 @@ impl Library {
             let (mtime, size) = file_stat(p);
             let e = match old.get(&path) {
                 Some(e) if e.mtime == mtime && e.size == size => e.clone(),
-                _ => Entry {
-                    mtime,
-                    size,
-                    track: read_track(p, mtime),
-                    cover_done: false,
-                },
+                _ => {
+                    let enriched = enrich_one(read_track(p, mtime));
+                    Entry {
+                        mtime,
+                        size,
+                        track: enriched.track,
+                        cover_done: false,
+                        search_key: enriched.search_key,
+                        sort_key: enriched.sort_key,
+                        artist_keys: enriched.artist_keys,
+                    }
+                }
             };
             idx.entries.insert(path, e);
         }
@@ -156,6 +233,7 @@ impl Library {
         if folders.is_empty() {
             if !idx.entries.is_empty() {
                 idx.entries.clear();
+                idx.cached_sorted = None;
                 self.save(&idx);
                 result.library_changed = true;
             }
@@ -186,6 +264,7 @@ impl Library {
         }
         dedup_paths(&mut result.lyrics_changed);
         if result.library_changed {
+            idx.cached_sorted = None;
             self.fill_covers(&mut idx);
             self.save(&idx);
         }
@@ -193,19 +272,21 @@ impl Library {
     }
 
     fn apply_one(&self, idx: &mut Index, folders: &[String], p: &Path, out: &mut ApplyResult) {
-        if has_audio_ext(p) {
-            if p.is_file() {
-                if upsert_file(idx, p) {
-                    out.library_changed = true;
-                }
-            } else if idx.entries.remove(&path_key(p)).is_some() {
+        if is_lrc_path(p) {
+            out.lyrics_changed.extend(audios_for_lrc(idx, p));
+            return;
+        }
+        // 先判断已删除路径，防止形如 "dir.mp3/" 的已删目录被 has_audio_ext 拦截而漏删子树
+        if !p.exists() {
+            if remove_missing(idx, p) {
                 out.library_changed = true;
             }
             return;
         }
-        if is_lrc_path(p) {
-            out.lyrics_changed.extend(audios_for_lrc(idx, p));
-            // 可能与尚未入索引的新音频成对出现：再按扩展名探测
+        if has_audio_ext(p) {
+            if p.is_file() && upsert_file(idx, p) {
+                out.library_changed = true;
+            }
             return;
         }
         if is_folder_cover_path(p) {
@@ -232,16 +313,6 @@ impl Library {
                     out.library_changed = true;
                 }
             }
-            return;
-        }
-        // 已删除：目录或未知路径
-        if !p.exists() {
-            if is_lrc_path(p) {
-                out.lyrics_changed.extend(audios_for_lrc(idx, p));
-            }
-            if remove_missing(idx, p) {
-                out.library_changed = true;
-            }
         }
     }
 
@@ -256,7 +327,9 @@ impl Library {
             let e = idx.entries.get(&path).unwrap();
             let key = cover_key(&e.track, &path);
             let big = self.cover_dir.join(format!("{key}.jpg"));
-            if e.cover_done && (e.track.cover.is_none() || big.is_file()) {
+            let small = self.cover_dir.join(format!("{key}_s.jpg"));
+            let has_both = big.is_file() && small.is_file();
+            if e.cover_done && (e.track.cover.is_none() || has_both) {
                 if let Some(c) = &e.track.cover {
                     done.entry(key).or_insert_with(|| Some(c.clone()));
                 }
@@ -264,7 +337,7 @@ impl Library {
             }
             let res = if let Some(r) = done.get(&key) {
                 r.clone()
-            } else if big.is_file() {
+            } else if has_both {
                 Some(big.to_string_lossy().to_string())
             } else {
                 let r = load_cover_bytes(Path::new(&path))
@@ -324,13 +397,17 @@ fn upsert_file(idx: &mut Index, p: &Path) -> bool {
             return false;
         }
     }
+    let enriched = enrich_one(read_track(p, mtime));
     idx.entries.insert(
         key,
         Entry {
             mtime,
             size,
-            track: read_track(p, mtime),
+            track: enriched.track,
             cover_done: false,
+            search_key: enriched.search_key,
+            sort_key: enriched.sort_key,
+            artist_keys: enriched.artist_keys,
         },
     );
     true
@@ -341,8 +418,9 @@ fn is_under_library(p: &Path, folders: &[String]) -> bool {
 }
 
 fn index_touches(idx: &Index, p: &Path) -> bool {
-    let k = path_key(p);
-    if idx.entries.contains_key(&k) {
+    let raw = path_key(p);
+    let k = raw.trim_end_matches(['/', '\\']);
+    if idx.entries.contains_key(k) {
         return true;
     }
     let slash = format!("{k}/");
@@ -351,8 +429,9 @@ fn index_touches(idx: &Index, p: &Path) -> bool {
 }
 
 fn remove_missing(idx: &mut Index, p: &Path) -> bool {
-    let k = path_key(p);
-    let changed = idx.entries.remove(&k).is_some();
+    let raw = path_key(p);
+    let k = raw.trim_end_matches(['/', '\\']);
+    let changed = idx.entries.remove(k).is_some();
     let slash = format!("{k}/");
     let back = format!("{k}\\");
     let before = idx.entries.len();
@@ -441,16 +520,20 @@ fn cover_key(t: &Track, path: &str) -> String {
         .or_else(|| t.artists.first().cloned())
         .unwrap_or_default();
     let dir = Path::new(path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    // 无专辑名时按文件夹归组
+    // 无专辑名时按文件夹归组；有专辑名时做繁简归一，与 artist_keys 分组对齐
     let k = if t.album.is_empty() {
         format!("dir\u{1}{dir}")
     } else {
-        format!("{}\u{1}{}", who.to_lowercase(), t.album.to_lowercase())
+        format!(
+            "{}\u{1}{}",
+            fast2s::convert(&who).to_lowercase(),
+            fast2s::convert(&t.album).to_lowercase()
+        )
     };
     format!("{:016x}", fnv(&k))
 }
 
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.bytes() {
         h ^= b as u64;
@@ -482,7 +565,12 @@ fn load_cover_bytes(p: &Path) -> Option<Vec<u8>> {
         if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp") {
             continue;
         }
-        let stem = fp.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+        let stem = fp
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .replace(' ', "");
         if let Some(rank) = FOLDER_COVERS.iter().position(|n| *n == stem) {
             if best.as_ref().map(|(r, _)| rank < *r).unwrap_or(true) {
                 best = Some((rank, fp));
@@ -647,40 +735,83 @@ pub fn enrich(tracks: Vec<Track>) -> Vec<LocalTrack> {
     finish(tracks, false)
 }
 
+#[inline]
+fn to_simplified_cow(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.is_ascii() {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(fast2s::convert(s))
+    }
+}
+
+fn enrich_one(mut t: Track) -> LocalTrack {
+    // 统一拆分（Android MediaStore、旧索引都走这里）
+    let mut artists: Vec<String> = Vec::with_capacity(t.artists.len());
+    for a in t.artists.iter().flat_map(|a| split_artists(a)) {
+        if !artists.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
+            artists.push(a);
+        }
+    }
+    t.artists = artists;
+    let artist_keys = t
+        .artists
+        .iter()
+        .map(|a| normalize(&to_simplified_cow(a)))
+        .collect();
+    let artists_joined = t.artists.join(" ");
+    let (py_title, ini_title) = pinyin_of(&t.title);
+    let (py_ar, ini_ar) = pinyin_of(&artists_joined);
+    let (py_al, _) = pinyin_of(&t.album);
+
+    let mut raw_text = String::with_capacity(t.title.len() + artists_joined.len() + t.album.len() + 2);
+    raw_text.push_str(&t.title);
+    raw_text.push(' ');
+    raw_text.push_str(&artists_joined);
+    raw_text.push(' ');
+    raw_text.push_str(&t.album);
+
+    // 只对原始非 ASCII 文本做繁→简，跳过纯 ASCII 拼音段，避免重复扫描与拼接
+    let simp_raw = to_simplified_cow(&raw_text);
+    let extra_simp = simp_raw.as_ref() != raw_text.as_str();
+
+    let mut hay = String::with_capacity(
+        raw_text.len()
+            + py_title.len()
+            + ini_title.len()
+            + py_ar.len()
+            + ini_ar.len()
+            + py_al.len()
+            + if extra_simp { simp_raw.len() + 1 } else { 0 }
+            + 8,
+    );
+    hay.push_str(&raw_text);
+    hay.push(' ');
+    hay.push_str(&py_title);
+    hay.push(' ');
+    hay.push_str(&ini_title);
+    hay.push(' ');
+    hay.push_str(&py_ar);
+    hay.push(' ');
+    hay.push_str(&ini_ar);
+    hay.push(' ');
+    hay.push_str(&py_al);
+    if extra_simp {
+        hay.push(' ');
+        hay.push_str(&simp_raw);
+    }
+
+    LocalTrack {
+        artist_keys,
+        search_key: normalize(&hay),
+        sort_key: normalize(&py_title),
+        track: t,
+    }
+}
+
 /// 预计算搜索 / 排序键（拼音全拼 + 首字母）。
 /// `sort_by_title`：仅本地曲库扫描用；歌单 enrich 必须为 false。
 fn finish(tracks: Vec<Track>, sort_by_title: bool) -> Vec<LocalTrack> {
-    let mut out: Vec<LocalTrack> = tracks
-        .into_iter()
-        .map(|mut t| {
-            // 统一拆分（Android MediaStore、旧索引都走这里）
-            let mut artists: Vec<String> = Vec::new();
-            for a in t.artists.iter().flat_map(|a| split_artists(a)) {
-                if !artists.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
-                    artists.push(a);
-                }
-            }
-            t.artists = artists;
-            let artist_keys = t.artists.iter().map(|a| normalize(&fast2s::convert(a))).collect();
-            let (py_title, ini_title) = pinyin_of(&t.title);
-            let mut hay = format!("{} {} {}", t.title, t.artists.join(" "), t.album);
-            let (py_ar, ini_ar) = pinyin_of(&t.artists.join(" "));
-            let (py_al, _) = pinyin_of(&t.album);
-            hay.push(' ');
-            hay.push_str(&[py_title.as_str(), &ini_title, &py_ar, &ini_ar, &py_al].join(" "));
-            let simp = fast2s::convert(&hay);
-            if simp != hay {
-                hay.push(' ');
-                hay.push_str(&simp);
-            }
-            LocalTrack {
-                artist_keys,
-                search_key: normalize(&hay),
-                sort_key: normalize(&py_title),
-                track: t,
-            }
-        })
-        .collect();
+    let mut out: Vec<LocalTrack> = tracks.into_iter().map(enrich_one).collect();
     if sort_by_title {
         out.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
     }
@@ -689,9 +820,18 @@ fn finish(tracks: Vec<Track>, sort_by_title: bool) -> Vec<LocalTrack> {
 
 /// 汉字转拼音（无声调），返回 (全拼无空格, 首字母)；非汉字原样保留。
 pub fn pinyin_of(s: &str) -> (String, String) {
+    if s.is_ascii() {
+        let mut ini = String::with_capacity(s.len());
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() {
+                ini.push(b as char);
+            }
+        }
+        return (s.to_string(), ini);
+    }
     use pinyin::ToPinyin;
-    let mut full = String::new();
-    let mut ini = String::new();
+    let mut full = String::with_capacity(s.len() * 2);
+    let mut ini = String::with_capacity(s.len());
     for (c, p) in s.chars().zip(s.to_pinyin()) {
         match p {
             Some(p) => {
@@ -711,14 +851,25 @@ pub fn pinyin_of(s: &str) -> (String, String) {
 
 /// 小写 + 全角转半角
 pub fn normalize(s: &str) -> String {
-    s.chars()
-        .map(|c| match c as u32 {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let mapped = match c as u32 {
             0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
             0x3000 => ' ',
             _ => c,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
+        };
+        if mapped.is_ascii() {
+            out.push(mapped.to_ascii_lowercase());
+        } else {
+            for lc in mapped.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
 }
 
 /// 译文 sidecar 文件名介于主文件名与 `.lrc` 之间的中缀（大小写不敏感）。
@@ -766,44 +917,19 @@ pub fn is_folder_cover_path(p: &Path) -> bool {
     FOLDER_COVERS.iter().any(|n| stem == *n)
 }
 
-/// 音频同目录、同主文件名的 .lrc（大小写不敏感）。
-fn sibling_lrc_path(audio: &Path) -> Option<PathBuf> {
-    let parent = audio.parent()?;
-    let stem = audio.file_stem()?.to_string_lossy();
-    for name in [format!("{stem}.lrc"), format!("{stem}.LRC")] {
-        let p = parent.join(&name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let want = format!("{stem}.lrc").to_ascii_lowercase();
-    if let Ok(rd) = std::fs::read_dir(parent) {
-        for e in rd.flatten() {
-            let name = e.file_name();
-            let s = name.to_string_lossy();
-            if s.to_ascii_lowercase() == want && e.path().is_file() {
-                return Some(e.path());
-            }
-        }
-    }
-    None
-}
-
-fn mid_matches_trans(mid: &str) -> Option<usize> {
-    let lower = mid.to_ascii_lowercase();
-    TRANS_MIDS
-        .iter()
-        .position(|m| mid == *m || lower == m.to_ascii_lowercase())
-}
-
-/// 主 `.lrc` 旁的译文文件，例如 `歌名.trans.lrc`、`歌名.翻译.lrc`。
-fn sibling_trans_lrc(audio: &Path, main_lrc: &Path) -> Option<PathBuf> {
-    let parent = audio.parent()?;
-    let stem = audio.file_stem()?.to_string_lossy();
+/// 单次目录扫描同时找到主 `.lrc` 与优先级最高的译文 sidecar，避免重复 read_dir。
+fn find_sibling_lrcs(audio: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let (Some(parent), Some(stem_os)) = (audio.parent(), audio.file_stem()) else {
+        return (None, None);
+    };
+    let stem = stem_os.to_string_lossy();
     let stem_l = stem.to_ascii_lowercase();
-    let main_name = main_lrc.file_name()?.to_string_lossy().to_ascii_lowercase();
-    let rd = std::fs::read_dir(parent).ok()?;
-    let mut found: Option<(usize, PathBuf)> = None;
+    let want_main = format!("{stem_l}.lrc");
+    let Ok(rd) = std::fs::read_dir(parent) else {
+        return (None, None);
+    };
+    let mut main_lrc: Option<PathBuf> = None;
+    let mut trans_best: Option<(usize, PathBuf)> = None;
     for e in rd.flatten() {
         let path = e.path();
         if !path.is_file() || !is_lrc_path(&path) {
@@ -812,26 +938,30 @@ fn sibling_trans_lrc(audio: &Path, main_lrc: &Path) -> Option<PathBuf> {
         let name = e.file_name();
         let s = name.to_string_lossy();
         let lower = s.to_ascii_lowercase();
-        if lower == main_name {
+        if lower == want_main {
+            main_lrc = Some(path);
             continue;
         }
         if !lower.starts_with(&stem_l) || !lower.ends_with(".lrc") {
             continue;
         }
         let mid_end = lower.len() - 4;
-        if mid_end < stem_l.len() {
+        if mid_end <= stem_l.len() {
             continue;
         }
-        let mid = &s[stem.len()..s.len() - 4];
-        // 用原始切片的长度，大小写用 lower 的对应段比较
         let mid_l = &lower[stem_l.len()..mid_end];
-        if let Some(rank) = mid_matches_trans(mid).or_else(|| mid_matches_trans(mid_l)) {
-            if found.as_ref().map(|(r, _)| rank < *r).unwrap_or(true) {
-                found = Some((rank, path));
+        if let Some(rank) = TRANS_MIDS.iter().position(|m| mid_l == m.to_ascii_lowercase()) {
+            if trans_best.as_ref().map(|(r, _)| rank < *r).unwrap_or(true) {
+                trans_best = Some((rank, path));
             }
         }
     }
-    found.map(|(_, p)| p)
+    let trans = if main_lrc.is_some() {
+        trans_best.map(|(_, p)| p)
+    } else {
+        None
+    };
+    (main_lrc, trans)
 }
 
 /// `.lrc`（含译文后缀）对应的音频主文件名。
@@ -859,9 +989,10 @@ fn file_mtime_ms(p: &Path) -> u64 {
 /// 歌词源（sidecar / 译文 sidecar / 音频内嵌）的最新 mtime，用于磁盘缓存失效。
 pub fn lyric_source_mtime(audio_path: &str) -> u64 {
     let audio = Path::new(audio_path);
-    if let Some(lrc) = sibling_lrc_path(audio) {
+    let (main_lrc, trans_lrc) = find_sibling_lrcs(audio);
+    if let Some(lrc) = main_lrc {
         let mut mt = file_mtime_ms(&lrc);
-        if let Some(t) = sibling_trans_lrc(audio, &lrc) {
+        if let Some(t) = trans_lrc {
             mt = mt.max(file_mtime_ms(&t));
         }
         return mt;
@@ -889,7 +1020,6 @@ fn embedded_lyric(audio: &Path) -> Option<String> {
 
 pub struct LocalLyric {
     pub payload: LyricPayload,
-    pub source_mtime: u64,
 }
 
 /// 本地歌词：优先同名 .lrc（及译文 sidecar），否则读内嵌歌词；都没有返回空 payload。
@@ -898,37 +1028,23 @@ pub fn load_local_lyric(audio_path: &str) -> Result<LocalLyric, String> {
     if !audio.is_file() {
         return Err(format!("本地文件不存在: {audio_path}"));
     }
-    let (raw, trans, mtime) = match sibling_lrc_path(audio) {
+    let (main_lrc, trans_lrc) = find_sibling_lrcs(audio);
+    let (raw, trans) = match main_lrc {
         Some(lrc) => {
             let raw = decode_text(&std::fs::read(&lrc).map_err(|e| e.to_string())?);
-            let trans_path = sibling_trans_lrc(audio, &lrc);
-            let trans = trans_path
-                .as_ref()
+            let trans = trans_lrc
                 .and_then(|p| std::fs::read(p).ok())
                 .map(|b| decode_text(&b));
-            let mut mt = file_mtime_ms(&lrc);
-            if let Some(t) = &trans_path {
-                mt = mt.max(file_mtime_ms(t));
-            }
-            (raw, trans, mt)
+            (raw, trans)
         }
-        None => (
-            embedded_lyric(audio).unwrap_or_default(),
-            None,
-            file_mtime_ms(audio),
-        ),
+        None => (embedded_lyric(audio).unwrap_or_default(), None),
     };
     Ok(LocalLyric {
         payload: lyric_from_raw_pair(raw, trans),
-        source_mtime: mtime,
     })
 }
 
 /// Android 原生层返回的 .lrc 原始字节（base64），在此探测编码。
-pub fn lyric_from_b64(b64: &str) -> LyricPayload {
-    lyric_from_b64_pair(b64, None)
-}
-
 pub fn lyric_from_b64_pair(b64: &str, trans_b64: Option<&str>) -> LyricPayload {
     use base64::Engine;
     let eng = base64::engine::general_purpose::STANDARD;
@@ -940,10 +1056,6 @@ pub fn lyric_from_b64_pair(b64: &str, trans_b64: Option<&str>) -> LyricPayload {
 }
 
 /// 由原始 LRC 文本构造歌词；同一时间戳的第二行或行内「原文 / 译文」视为翻译。
-pub fn lyric_from_raw(raw: String) -> LyricPayload {
-    lyric_from_raw_pair(raw, None)
-}
-
 pub fn lyric_from_raw_pair(raw: String, trans: Option<String>) -> LyricPayload {
     let raw = raw.trim_start_matches('\u{feff}').to_string();
     let mut lines = merge_bilingual(ncm::parse_lrc(&raw));
@@ -1033,7 +1145,7 @@ mod tests {
 
     #[test]
     fn bilingual() {
-        let p = lyric_from_raw("[00:01.00]Hello\n[00:01.00]你好\n[00:02.00]World".into());
+        let p = lyric_from_raw_pair("[00:01.00]Hello\n[00:01.00]你好\n[00:02.00]World".into(), None);
         assert_eq!(p.lines.len(), 2);
         assert_eq!(p.lines[0].translation.as_deref(), Some("你好"));
     }
@@ -1099,14 +1211,14 @@ mod tests {
 
     #[test]
     fn inline_and_sidecar_trans() {
-        let p = lyric_from_raw("[00:01.00]Hello / 你好\n[00:02.00]World／世界".into());
+        let p = lyric_from_raw_pair("[00:01.00]Hello / 你好\n[00:02.00]World／世界".into(), None);
         assert_eq!(p.lines.len(), 2);
         assert_eq!(p.lines[0].text, "Hello");
         assert_eq!(p.lines[0].translation.as_deref(), Some("你好"));
         assert_eq!(p.lines[1].text, "World");
         assert_eq!(p.lines[1].translation.as_deref(), Some("世界"));
         // 两侧都是拉丁文，不拆
-        let q = lyric_from_raw("[00:01.00]AC / DC".into());
+        let q = lyric_from_raw_pair("[00:01.00]AC / DC".into(), None);
         assert_eq!(q.lines[0].text, "AC / DC");
         assert!(q.lines[0].translation.is_none());
 

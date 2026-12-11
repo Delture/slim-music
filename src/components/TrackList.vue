@@ -8,6 +8,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useAppMenuDismiss } from '../lib/appMenu';
 import type { Track } from '../lib/types';
 import { current, enqueue, playList } from '../lib/player';
+import { isNarrowViewport, useNarrow } from '../lib/useNarrow';
 import { fmtTime } from '../lib/format';
 import CoverThumb from './CoverThumb.vue';
 import { isLiked, session, toggleLike } from '../lib/session';
@@ -129,9 +130,10 @@ function layoutTop(el: HTMLElement): number {
   return top;
 }
 
+useNarrow();
 function estimateRowSize() {
   /* cover + equal vertical padding — cover must not touch row bg edges */
-  return window.matchMedia('(max-width: 700px)').matches ? 64 : 60;
+  return isNarrowViewport() ? 64 : 60;
 }
 
 /** KeepAlive 失活时暂停虚拟列表，激活后重新绑定滚动容器并同步视口与偏移 */
@@ -430,7 +432,7 @@ function move(i: number, dir: -1 | 1) {
     <div
       v-if="menu.show"
       ref="menuEl"
-      class="menu"
+      class="sm-ctx menu"
       :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
       @click.stop
       @pointerdown.stop
@@ -750,31 +752,9 @@ function move(i: number, dir: -1 | 1) {
   font-size: 15px;
 }
 .menu {
-  position: fixed;
-  background: var(--surface-3);
-  border: 0.5px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--menu-pad);
-  box-shadow: var(--elev-2);
-  z-index: 9000;
   min-width: 200px;
   max-height: 70vh;
   overflow: auto;
-  transform-origin: top left;
-  /* Solid menu — backdrop-filter while list scrolls is a major jank source */
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.menu div {
-  padding: var(--menu-item-py) var(--menu-item-px);
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: background var(--dur-fast) var(--ease-swift);
-}
-.menu div:hover {
-  background: var(--fill-secondary);
 }
 .menu .back {
   color: var(--muted);

@@ -4,6 +4,7 @@
 //! 按歌曲 id 与音质键控；查找时可复用更高或同等音质，绝不用更低音质顶替。
 //! 先写临时 `.part` 再 rename；校验 Content-Length、最小体积、内容类型与音频魔数。
 //! 超出上限按访问时间 LRU 淘汰。启动时清掉残留 `.part`。
+use crate::settings::atomic_write;
 use futures_util::StreamExt;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -12,10 +13,29 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, OnceLock,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// 进程级复用 HTTP 下载客户端，避免每次缓存下载重建 TLS/连接池。
+fn download_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+                .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+                .redirect(reqwest::redirect::Policy::limited(10))
+                .build()
+                .map_err(|e| e.without_url().to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+const KNOWN_AUDIO_EXTS: [&str; 4] = ["flac", "mp3", "m4a", "ogg"];
+const LRU_FLUSH_INTERVAL_MS: u64 = 5_000;
 
 /// 拒绝过小的响应，避免把错误页 / JSON 当成音频（约 0.5 秒 128k MP3）。
 const MIN_AUDIO_BYTES: u64 = 8 * 1024;
@@ -25,8 +45,8 @@ const CONNECT_TIMEOUT_SECS: u64 = 20;
 const DOWNLOAD_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const DOWNLOAD_REFERER: &str = "https://music.163.com/";
 
-/// 从低到高。查找缓存时只允许等于或高于用户所选音质。
-pub const QUALITY_ORDER: &[&str] = &["standard", "higher", "exhigh", "lossless", "hires"];
+/// 从低到高（复用 settings::QUALITY_LEVELS 单一定义）。查找缓存时只允许等于或高于用户所选音质。
+pub use crate::settings::QUALITY_LEVELS as QUALITY_ORDER;
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -79,11 +99,35 @@ struct DownloadSlot {
 }
 
 #[derive(Clone)]
+struct AudioEntry {
+    rank: usize,
+    name: String,
+    path: PathBuf,
+    size: u64,
+    validated: bool,
+}
+
+struct AudioIndex {
+    dir_mtime: Option<SystemTime>,
+    by_id: HashMap<i64, Vec<AudioEntry>>,
+}
+
+struct LruState {
+    map: HashMap<String, u64>,
+    dirty: bool,
+    last_flush_ms: u64,
+}
+
+#[derive(Clone)]
 pub struct NetCache {
     root: PathBuf,
     slots: Arc<StdMutex<HashMap<String, Arc<DownloadSlot>>>>,
-    /// 文件名 → 最近访问毫秒（不依赖文件系统 atime，Windows / noatime 也可靠）。
-    lru: Arc<StdMutex<HashMap<String, u64>>>,
+    /// 提交/清空串行栅栏（保存 clear_epoch）：防止 clear() 后在途下载把旧文件 rename 写回。
+    commit_lock: Arc<StdMutex<u64>>,
+    /// 音频目录内存索引：把 O(文件数) 的 read_dir 降为 O(1) 哈希查找。
+    audio_index: Arc<StdMutex<AudioIndex>>,
+    /// 文件名 → 最近访问毫秒（不依赖文件系统 atime，Windows / noatime 也可靠），延迟批量刷盘。
+    lru: Arc<StdMutex<LruState>>,
 }
 
 impl NetCache {
@@ -94,12 +138,94 @@ impl NetCache {
         let cache = Self {
             root: root.clone(),
             slots: Arc::new(StdMutex::new(HashMap::new())),
-            lru: Arc::new(StdMutex::new(load_lru_file(
-                &root.join("audio").join(".lru.json"),
-            ))),
+            commit_lock: Arc::new(StdMutex::new(0)),
+            audio_index: Arc::new(StdMutex::new(AudioIndex {
+                dir_mtime: None,
+                by_id: HashMap::new(),
+            })),
+            lru: Arc::new(StdMutex::new(LruState {
+                map: load_lru_file(&root.join("audio").join(".lru.json")),
+                dirty: false,
+                last_flush_ms: now_millis(),
+            })),
         };
         cache.purge_partial_downloads();
+        cache.rebuild_audio_index();
         cache
+    }
+
+    fn dir_mtime(&self) -> Option<SystemTime> {
+        fs::metadata(self.audio_dir()).ok().and_then(|m| m.modified().ok())
+    }
+
+    fn rebuild_audio_index(&self) {
+        let dir = self.audio_dir();
+        let mtime = self.dir_mtime();
+        let mut by_id: HashMap<i64, Vec<AudioEntry>> = HashMap::new();
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.ends_with(".part") || name == ".lru.json" {
+                    continue;
+                }
+                let Some((id, rank)) = parse_any_audio_filename(&name) else {
+                    continue;
+                };
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                by_id.entry(id).or_default().push(AudioEntry {
+                    rank,
+                    name,
+                    path: e.path(),
+                    size,
+                    validated: false,
+                });
+            }
+        }
+        for v in by_id.values_mut() {
+            v.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.name.cmp(&b.name)));
+        }
+        let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.dir_mtime = mtime;
+        idx.by_id = by_id;
+    }
+
+    fn index_upsert(&self, id: i64, rank: usize, name: String, path: PathBuf, size: u64, validated: bool) {
+        let mtime = self.dir_mtime();
+        let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+        let list = idx.by_id.entry(id).or_default();
+        if let Some(existing) = list.iter_mut().find(|e| e.name == name) {
+            existing.size = size;
+            existing.validated = validated;
+        } else {
+            list.push(AudioEntry {
+                rank,
+                name,
+                path,
+                size,
+                validated,
+            });
+            list.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.name.cmp(&b.name)));
+        }
+        idx.dir_mtime = mtime;
+    }
+
+    fn index_remove_names(&self, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let mtime = self.dir_mtime();
+        let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+        for n in names {
+            if let Some((id, _)) = parse_any_audio_filename(n) {
+                if let Some(list) = idx.by_id.get_mut(&id) {
+                    list.retain(|e| e.name != *n);
+                    if list.is_empty() {
+                        idx.by_id.remove(&id);
+                    }
+                }
+            }
+        }
+        idx.dir_mtime = mtime;
     }
 
     /// 启动时清掉残留 *.part，避免半成品干扰下一次播放。
@@ -145,13 +271,6 @@ impl NetCache {
         }
     }
 
-    fn bump_gen(&self, key: &str) {
-        let map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(s) = map.get(key) {
-            s.gen.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
     pub fn read_json<T: DeserializeOwned>(&self, key: &str) -> Option<CacheHit<T>> {
         let path = self.meta_path(key);
         let raw = fs::read_to_string(path).ok()?;
@@ -170,96 +289,96 @@ impl NetCache {
             data,
         };
         let json = serde_json::to_string(&env).map_err(|e| e.to_string())?;
-        fs::write(self.meta_path(key), json).map_err(|e| e.to_string())
+        atomic_write(&self.meta_path(key), json.as_bytes())
     }
 
-    /// 已缓存且可用的音频路径（精确音质，否则可用更高音质；并 touch 访问时间做 LRU）。
-    /// 忽略未下完的 `*.part`；空文件、过小或非音频内容视为损坏并删除。
+    /// 已缓存且可用的音频路径（O(1) 内存索引 + 目录 mtime 校验；精确音质优先，其次按从低到高依次尝试更高音质）。
+    /// 忽略未下完的 `*.part`；若某候选文件损坏则立即删除并继续尝试下一个合法高音质候选。
     pub fn audio_cached_path(&self, id: i64, quality: &str) -> Option<PathBuf> {
-        if let Some(p) = self.find_exact(id, quality) {
-            if self.validate_or_remove(&p) {
-                self.touch_lru(&p);
-                return Some(p);
+        let min_rank = quality_rank(quality)?;
+        let cur_mtime = self.dir_mtime();
+        let need_rebuild = {
+            let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            idx.dir_mtime != cur_mtime
+        };
+        if need_rebuild {
+            self.rebuild_audio_index();
+        }
+
+        let mut cands: Vec<AudioEntry> = {
+            let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            idx.by_id
+                .get(&id)
+                .map(|v| v.iter().filter(|e| e.rank >= min_rank).cloned().collect())
+                .unwrap_or_default()
+        };
+
+        // 仅当目录在 50ms 粗粒度时钟窗口内刚变动过时才做定向 stat 兜底（覆盖同毫秒外部写入）
+        let recent_dir_change = cur_mtime
+            .and_then(|m| SystemTime::now().duration_since(m).ok())
+            .map(|d| d.as_millis() < 50)
+            .unwrap_or(true);
+        if cands.is_empty() && recent_dir_change {
+            let dir = self.audio_dir();
+            for (rank, &q) in QUALITY_ORDER.iter().enumerate().skip(min_rank) {
+                for &ext in &KNOWN_AUDIO_EXTS {
+                    let name = format!("{id}_{q}.{ext}");
+                    let path = dir.join(&name);
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if meta.is_file() {
+                            cands.push(AudioEntry {
+                                rank,
+                                name,
+                                path,
+                                size: meta.len(),
+                                validated: false,
+                            });
+                        }
+                    }
+                }
             }
         }
-        self.find_higher(id, quality).and_then(|p| {
-            if self.validate_or_remove(&p) {
-                self.touch_lru(&p);
-                Some(p)
-            } else {
-                None
-            }
-        })
-    }
 
-    fn find_exact(&self, id: i64, quality: &str) -> Option<PathBuf> {
-        let dir = self.audio_dir();
-        let prefix = format!("{id}_{quality}.");
-        let Ok(rd) = fs::read_dir(&dir) else {
-            return None;
-        };
-        for e in rd.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(&prefix) && !name.ends_with(".part") {
-                return Some(e.path());
+        for entry in cands {
+            if entry.validated {
+                if !recent_dir_change && !need_rebuild {
+                    // 目录 mtime 未变化且已过粗时钟窗口，文件未被外部删除/替换，直接零 syscall 命中
+                    self.touch_lru(&entry.path, false);
+                    return Some(entry.path);
+                }
+                if let Ok(meta) = fs::metadata(&entry.path) {
+                    if meta.is_file() && meta.len() == entry.size {
+                        self.touch_lru(&entry.path, false);
+                        return Some(entry.path);
+                    }
+                }
+            }
+            if self.validate_or_remove_indexed(&entry.name, &entry.path) {
+                let size = fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(entry.size);
+                self.index_upsert(id, entry.rank, entry.name, entry.path.clone(), size, true);
+                self.touch_lru(&entry.path, false);
+                return Some(entry.path);
             }
         }
         None
     }
 
-    /// 在精确音质缺失时，选用「刚好达到或高于」所选音质的最低一档（不用更低的顶替）。
-    fn find_higher(&self, id: i64, quality: &str) -> Option<PathBuf> {
-        let min_rank = quality_rank(quality)?;
-        let dir = self.audio_dir();
-        let Ok(rd) = fs::read_dir(&dir) else {
-            return None;
-        };
-        let mut best: Option<(usize, PathBuf)> = None;
-        for e in rd.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            let Some((q, _)) = parse_audio_filename(&name, id) else {
-                continue;
-            };
-            let Some(rank) = quality_rank(q) else {
-                continue;
-            };
-            if rank < min_rank {
-                continue;
-            }
-            // 精确档已在 find_exact 处理；这里只考虑更高档。
-            if rank == min_rank {
-                continue;
-            }
-            let path = e.path();
-            match &best {
-                None => best = Some((rank, path)),
-                Some((br, _)) if rank < *br => best = Some((rank, path)),
-                _ => {}
-            }
-        }
-        best.map(|(_, p)| p)
-    }
-
-    fn validate_or_remove(&self, path: &Path) -> bool {
+    fn validate_or_remove_indexed(&self, name: &str, path: &Path) -> bool {
         match validate_audio_file(path) {
             Ok(()) => true,
             Err(_) => {
                 let _ = fs::remove_file(path);
+                let removed = [name.to_string()];
+                self.index_remove_names(&removed);
+                self.lru_remove_names(&removed);
                 false
             }
         }
     }
 
-    /// 删除该曲目指定音质的缓存（含残留 `.part`），用于损坏条目或强制重新下载。
-    pub fn invalidate_audio(&self, id: i64, quality: &str) {
-        self.bump_gen(&format!("{id}_{quality}"));
-        self.remove_matching(id, Some(quality));
-    }
-
     /// 删除该曲目全部音质（刷新播放源时用，避免更高音质的损坏文件被反复命中）。
     pub fn invalidate_song_audio(&self, id: i64) {
+        let _commit = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.bump_gen_for_id(id);
         self.remove_matching(id, None);
     }
@@ -284,10 +403,11 @@ impl NetCache {
                 removed.push(name.to_string());
             }
         }
+        self.index_remove_names(&removed);
         self.lru_remove_names(&removed);
     }
 
-    fn touch_lru(&self, path: &Path) {
+    fn touch_lru(&self, path: &Path, force_flush: bool) {
         let Some(name) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -295,12 +415,15 @@ impl NetCache {
         else {
             return;
         };
-        {
-            let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
-            lru.insert(name, now_millis());
-            self.persist_lru(&lru);
+        let now = now_millis();
+        let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
+        lru.map.insert(name, now);
+        lru.dirty = true;
+        if force_flush || now.saturating_sub(lru.last_flush_ms) >= LRU_FLUSH_INTERVAL_MS {
+            self.persist_lru(&lru.map);
+            lru.dirty = false;
+            lru.last_flush_ms = now;
         }
-        touch_accessed(path);
     }
 
     fn lru_remove_names(&self, names: &[String]) {
@@ -309,15 +432,17 @@ impl NetCache {
         }
         let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
         for n in names {
-            lru.remove(n);
+            lru.map.remove(n);
         }
-        self.persist_lru(&lru);
+        self.persist_lru(&lru.map);
+        lru.dirty = false;
+        lru.last_flush_ms = now_millis();
     }
 
     fn persist_lru(&self, lru: &HashMap<String, u64>) {
         let path = self.audio_dir().join(".lru.json");
         if let Ok(json) = serde_json::to_string(lru) {
-            let _ = fs::write(path, json);
+            let _ = atomic_write(&path, json.as_bytes());
         }
     }
 
@@ -332,18 +457,14 @@ impl NetCache {
         let slot = self.slot(&key);
         let _guard = slot.lock.lock().await;
         let start_gen = slot.gen.load(Ordering::SeqCst);
+        let start_epoch = *self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         // 持锁后再查：可能已被并发任务下完，或已有更高音质可复用。
         if let Some(p) = self.audio_cached_path(id, quality) {
             return Ok(p);
         }
 
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
-            .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let client = download_client()?;
         let resp = client
             .get(url)
             .header(reqwest::header::USER_AGENT, DOWNLOAD_UA)
@@ -352,7 +473,7 @@ impl NetCache {
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.without_url().to_string())?;
         if !resp.status().is_success() {
             return Err(format!("下载失败 HTTP {}", resp.status()));
         }
@@ -371,7 +492,8 @@ impl NetCache {
             }
         }
         let ext = ext_from_ctype_or_url(&ctype, url);
-        let dest = self.audio_dir().join(format!("{id}_{quality}.{ext}"));
+        let dest_name = format!("{id}_{quality}.{ext}");
+        let dest = self.audio_dir().join(&dest_name);
         let tmp = self.audio_dir().join(format!(
             "{id}_{quality}.{ext}.{}.{}.part",
             std::process::id(),
@@ -387,7 +509,7 @@ impl NetCache {
         let mut written: u64 = 0;
         let write_result: Result<(), String> = async {
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| e.to_string())?;
+                let chunk = chunk.map_err(|e| e.without_url().to_string())?;
                 written += chunk.len() as u64;
                 file.write_all(&chunk).await.map_err(|e| e.to_string())?;
             }
@@ -400,32 +522,43 @@ impl NetCache {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        if slot.gen.load(Ordering::SeqCst) != start_gen {
-            let _ = fs::remove_file(&tmp);
-            return Err("下载已取消".into());
-        }
         if let Err(e) = validate_downloaded(&tmp, written, expected_len) {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        if dest.exists() {
-            let _ = fs::remove_file(&dest);
+        // 在 commit_lock 保护下原子检查 epoch/gen + rename + touch_lru，杜绝 clear() 后复活。
+        {
+            let epoch = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if *epoch != start_epoch || slot.gen.load(Ordering::SeqCst) != start_gen {
+                let _ = fs::remove_file(&tmp);
+                return Err("下载已取消".into());
+            }
+            if let Err(err) = fs::rename(&tmp, &dest) {
+                let _ = fs::remove_file(&dest);
+                if let Err(err2) = fs::rename(&tmp, &dest) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("{err}; retry: {err2}"));
+                }
+            }
+            if let Some(rank) = quality_rank(quality) {
+                self.index_upsert(id, rank, dest_name.clone(), dest.clone(), written, true);
+            }
+            self.touch_lru(&dest, true);
         }
-        fs::rename(&tmp, &dest).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            e.to_string()
-        })?;
-        self.touch_lru(&dest);
-        self.enforce_audio_limit(max_bytes);
+        self.enforce_audio_limit_except(max_bytes, Some(&dest_name));
         Ok(dest)
     }
 
     pub fn enforce_audio_limit(&self, max_bytes: u64) {
+        self.enforce_audio_limit_except(max_bytes, None);
+    }
+
+    fn enforce_audio_limit_except(&self, max_bytes: u64, keep_name: Option<&str>) {
         if max_bytes == 0 {
             return;
         }
         let dir = self.audio_dir();
-        let lru = self.lru.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let lru = self.lru.lock().unwrap_or_else(|e| e.into_inner()).map.clone();
         let mut files: Vec<(PathBuf, String, u64, u64)> = Vec::new();
         let Ok(rd) = fs::read_dir(&dir) else {
             return;
@@ -462,12 +595,16 @@ impl NetCache {
             if total <= max_bytes {
                 break;
             }
+            if keep_name == Some(name.as_str()) {
+                continue;
+            }
             if fs::remove_file(&path).is_ok() {
                 total = total.saturating_sub(len);
                 removed.push(name);
             }
         }
         drop(lru);
+        self.index_remove_names(&removed);
         self.lru_remove_names(&removed);
     }
 
@@ -483,6 +620,8 @@ impl NetCache {
     }
 
     pub fn clear(&self) -> Result<(), String> {
+        let mut epoch = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+        *epoch += 1;
         // 作废所有在途下载，避免清完后又被 rename 写回。
         {
             let map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
@@ -498,8 +637,15 @@ impl NetCache {
             fs::create_dir_all(&p).map_err(|e| e.to_string())?;
         }
         {
+            let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            idx.by_id.clear();
+            idx.dir_mtime = self.dir_mtime();
+        }
+        {
             let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
-            lru.clear();
+            lru.map.clear();
+            lru.dirty = false;
+            lru.last_flush_ms = now_millis();
         }
         Ok(())
     }
@@ -534,6 +680,21 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// 解析 `{id}_{quality}.{ext}`（不含 `.part`），供构建全目录内存索引。
+fn parse_any_audio_filename(name: &str) -> Option<(i64, usize)> {
+    if name.ends_with(".part") {
+        return None;
+    }
+    let (id_str, rest) = name.split_once('_')?;
+    let id = id_str.parse::<i64>().ok()?;
+    let (quality, ext) = rest.split_once('.')?;
+    if ext.is_empty() {
+        return None;
+    }
+    let rank = quality_rank(quality)?;
+    Some((id, rank))
 }
 
 /// `{id}_{quality}.{ext}`，也接受清扫时的 `{id}_{quality}.{ext}.{pid}.{ts}.part`。
@@ -647,14 +808,6 @@ fn validate_downloaded(tmp: &Path, written: u64, expected_len: Option<u64>) -> R
         }
     }
     validate_audio_file(tmp)
-}
-
-fn touch_accessed(path: &Path) {
-    let Ok(f) = fs::File::open(path) else {
-        return;
-    };
-    let times = fs::FileTimes::new().set_accessed(SystemTime::now());
-    let _ = f.set_times(times);
 }
 
 fn ext_from_ctype_or_url(ctype: &str, url: &str) -> &'static str {

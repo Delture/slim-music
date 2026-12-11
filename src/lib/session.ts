@@ -2,7 +2,10 @@ import { reactive } from 'vue';
 import { api } from './api';
 import type { AccentId, Profile, Settings, ThemeAppearance } from './types';
 import { applyPlaybackPrefs, restorePlaybackSession, setVolume } from './player';
+import { clampVolume } from './playbackCore';
 import { refreshLocalPlaylists } from './localPlaylists';
+import { clearLyricMemory } from './lyrics';
+import { clearPlaylistTrackMemory } from './playlistCache';
 import { applyTheme, normalizeAccent, normalizeAppearance } from './theme';
 import { setNowPlayingTitlebar } from './titlebar';
 
@@ -34,7 +37,7 @@ export async function initSession() {
   session.settings = {
     ...defaultSettings(),
     ...loaded,
-    volume: clampVol(loaded.volume),
+    volume: clampVolume(loaded.volume),
     shuffle: !!loaded.shuffle,
     repeat: normalizeRepeat(loaded.repeat),
     accent: normalizeAccent(loaded.accent) as AccentId,
@@ -46,15 +49,12 @@ export async function initSession() {
   });
   setVolume(session.settings.volume, { persist: false });
   applyPlaybackPrefs(session.settings.shuffle, session.settings.repeat);
-  await restorePlaybackSession().catch(console.warn);
-  await refreshProfile();
-  await refreshLocalPlaylists().catch(() => {});
-}
-
-function clampVol(v: unknown): number {
-  const n = typeof v === 'number' ? v : Number(v);
-  if (!Number.isFinite(n)) return 0.8;
-  return Math.min(1, Math.max(0, n));
+  // 音频元数据预载异步进行，不阻塞首屏挂载；资料与本地播放列表并行拉取
+  void restorePlaybackSession().catch(console.warn);
+  await Promise.all([
+    refreshProfile(),
+    refreshLocalPlaylists().catch(() => {}),
+  ]);
 }
 
 function normalizeRepeat(r: unknown): Settings['repeat'] {
@@ -85,20 +85,43 @@ export function isLiked(ncmId: number | null | undefined): boolean {
   return ncmId != null && session.likedIds.has(ncmId);
 }
 
-/** 乐观更新红心；失败时回滚 */
+const likeOpSeq = new Map<number, number>();
+let likeSeq = 0;
+
+/** 乐观更新红心；按单曲独立回滚，绝不覆盖并发成功的其他歌曲红心状态 */
 export async function toggleLike(ncmId: number): Promise<boolean> {
   const next = !session.likedIds.has(ncmId);
-  const snap = new Set(session.likedIds);
-  if (next) session.likedIds.add(ncmId);
-  else session.likedIds.delete(ncmId);
-  session.likedIds = new Set(session.likedIds);
+  const seq = ++likeSeq;
+  likeOpSeq.set(ncmId, seq);
+  const updated = new Set(session.likedIds);
+  if (next) updated.add(ncmId);
+  else updated.delete(ncmId);
+  session.likedIds = updated;
   try {
     await api.likeTrack(ncmId, next);
     return next;
   } catch (e) {
-    session.likedIds = snap;
+    // 仅当该曲没有更新的并发操作且用户未登出时才回滚该曲
+    if (likeOpSeq.get(ncmId) === seq) {
+      const rolled = new Set(session.likedIds);
+      if (next) rolled.delete(ncmId);
+      else rolled.add(ncmId);
+      session.likedIds = rolled;
+    }
     throw e;
+  } finally {
+    if (likeOpSeq.get(ncmId) === seq) likeOpSeq.delete(ncmId);
   }
+}
+
+/** 退出登录并清空所有用户态内存缓存（红心集合、歌单缓存、歌词内存） */
+export async function logoutSession(): Promise<void> {
+  likeOpSeq.clear();
+  await api.logout();
+  session.profile = null;
+  session.likedIds = new Set();
+  clearPlaylistTrackMemory();
+  clearLyricMemory();
 }
 
 export async function saveSettings() {
@@ -121,7 +144,7 @@ export async function setAppearance(partial: {
 
 /** 把当前播放器音量/随机/循环写回 settings.json（防抖） */
 export function persistPlaybackSettings(delayMs = 250) {
-  session.settings.volume = clampVol(session.settings.volume);
+  session.settings.volume = clampVolume(session.settings.volume);
   if (persistTimer) window.clearTimeout(persistTimer);
   persistTimer = window.setTimeout(() => {
     void saveSettings().catch(() => {});

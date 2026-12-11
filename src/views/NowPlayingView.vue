@@ -19,12 +19,13 @@ import {
   winMinimize,
   winToggleMaximize,
 } from '../lib/titlebar';
-import { setTrayLyricLines, clearTrayLyric } from '../lib/tray';
-import { coverSrc, fmtTime } from '../lib/format';
-import { loadLocalLyricCached, loadLyricCached, peekLyric, peekLyricForTrack } from '../lib/lyrics';
+import { coverSrc } from '../lib/format';
+import { findActiveLyricIndex } from '../lib/playbackCore';
+import { loadLocalLyricCached, loadLyricCached, peekLyric } from '../lib/lyrics';
 import type { LyricLine } from '../lib/types';
 import Icon from '../components/Icon.vue';
 import SourceBadge from '../components/SourceBadge.vue';
+import SeekBar from '../components/SeekBar.vue';
 
 const lines = ref<LyricLine[]>([]);
 const err = ref('');
@@ -37,25 +38,19 @@ const badCover = ref<string | null>(null);
 const repeatLabel = computed(
   () => ({ off: '不循环', all: '列表循环', one: '单曲循环' })[player.repeat],
 );
-const activeIdx = computed(() => {
-  const ms = player.currentTime * 1000;
-  let idx = -1;
-  for (let i = 0; i < lines.value.length; i++) {
-    if (lines.value[i].timeMs <= ms) idx = i;
-    else break;
-  }
-  return idx;
-});
+const activeIdx = computed(() => findActiveLyricIndex(lines.value, player.currentTime * 1000));
+
+let lyricReqSeq = 0;
 
 function applyLyric(payload: { lines: LyricLine[] }) {
   lines.value = payload.lines.filter((l) => l.text.trim());
   err.value = lines.value.length ? '' : '暂无歌词';
-  setTrayLyricLines(lines.value);
 }
 
-async function loadNeteaseLyric(ncmId: number) {
+async function loadTrackLyric(trackId: string, warmKey: string, fetcher: () => Promise<{ lines: LyricLine[] }>) {
+  const seq = ++lyricReqSeq;
   err.value = '';
-  const warm = peekLyric(`ncm:${ncmId}`);
+  const warm = peekLyric(warmKey);
   if (warm) {
     applyLyric(warm);
     loading.value = false;
@@ -64,32 +59,14 @@ async function loadNeteaseLyric(ncmId: number) {
   loading.value = true;
   lines.value = [];
   try {
-    applyLyric(await loadLyricCached(ncmId));
+    const payload = await fetcher();
+    if (seq !== lyricReqSeq || t.value?.id !== trackId) return;
+    applyLyric(payload);
   } catch (e) {
+    if (seq !== lyricReqSeq || t.value?.id !== trackId) return;
     err.value = String(e);
-    clearTrayLyric();
   } finally {
-    loading.value = false;
-  }
-}
-
-async function loadLocalLyric(trackId: string, path: string) {
-  err.value = '';
-  const warm = peekLyric(trackId);
-  if (warm) {
-    applyLyric(warm);
-    loading.value = false;
-    return;
-  }
-  loading.value = true;
-  lines.value = [];
-  try {
-    applyLyric(await loadLocalLyricCached(trackId, path));
-  } catch (e) {
-    err.value = String(e);
-    clearTrayLyric();
-  } finally {
-    loading.value = false;
+    if (seq === lyricReqSeq) loading.value = false;
   }
 }
 
@@ -98,28 +75,26 @@ watch(
   () => {
     const track = t.value;
     if (!track) {
+      lyricReqSeq++;
       lines.value = [];
       err.value = '无歌曲';
-      clearTrayLyric();
+      loading.value = false;
       return;
     }
     if (track.source === 'netease' && track.ncmId != null) {
-      void loadNeteaseLyric(track.ncmId);
+      const id = track.ncmId;
+      void loadTrackLyric(track.id, `ncm:${id}`, () => loadLyricCached(id));
       return;
     }
     if (track.source === 'local' && track.path) {
-      const warm = peekLyricForTrack(track);
-      if (warm) {
-        applyLyric(warm);
-        loading.value = false;
-        return;
-      }
-      void loadLocalLyric(track.id, track.path);
+      const p = track.path;
+      void loadTrackLyric(track.id, track.id, () => loadLocalLyricCached(track.id, p));
       return;
     }
+    lyricReqSeq++;
     lines.value = [];
     err.value = '无歌词';
-    clearTrayLyric();
+    loading.value = false;
   },
   { immediate: true },
 );
@@ -235,12 +210,10 @@ function unbindLyricsObserver() {
 
 function suspendLyricsFollow() {
   lyricsSuspended = true;
-  stopAnim();
 }
 
 function resumeLyricsFollow(force = false) {
   if (isDocHidden()) return;
-  startAnim();
   if (!force && !lyricsSuspended) return;
   lyricsSuspended = false;
   // 隐藏期间 activeIdx 可能已走过很多行，立刻跳到当前行，而不是等下一句
@@ -272,58 +245,6 @@ async function onLike() {
   }
 }
 
-/* ---- seek UI (rAF, same approach as PlayerBar) ---- */
-const trackEl = ref<HTMLElement | null>(null);
-const fillEl = ref<HTMLElement | null>(null);
-const thumbEl = ref<HTMLElement | null>(null);
-const timeCurEl = ref<HTMLElement | null>(null);
-const timeDurEl = ref<HTMLElement | null>(null);
-let seeking = false;
-let seekRatio = 0;
-let raf = 0;
-let lastCur = '';
-let lastDur = '';
-
-function ratioNow() {
-  if (seeking) return seekRatio;
-  const d = player.duration;
-  if (!d || !isFinite(d) || d <= 0) return 0;
-  return Math.min(1, Math.max(0, player.currentTime / d));
-}
-function paint(r: number) {
-  if (fillEl.value) fillEl.value.style.transform = `scaleX(${r})`;
-  if (thumbEl.value) thumbEl.value.style.left = `${r * 100}%`;
-  const cur = seeking ? r * (player.duration || 0) : player.currentTime;
-  const curT = fmtTime(cur);
-  const durT = fmtTime(player.duration);
-  if (timeCurEl.value && curT !== lastCur) {
-    timeCurEl.value.textContent = curT;
-    lastCur = curT;
-  }
-  if (timeDurEl.value && durT !== lastDur) {
-    timeDurEl.value.textContent = durT;
-    lastDur = durT;
-  }
-}
-let animRunning = false;
-function stopAnim() {
-  animRunning = false;
-  if (raf) {
-    cancelAnimationFrame(raf);
-    raf = 0;
-  }
-}
-function startAnim() {
-  if (animRunning) return;
-  if (typeof document !== 'undefined' && document.hidden) return;
-  animRunning = true;
-  raf = requestAnimationFrame(tick);
-}
-function tick() {
-  if (!animRunning) return;
-  paint(ratioNow());
-  raf = requestAnimationFrame(tick);
-}
 function onVisibility() {
   if (isDocHidden()) suspendLyricsFollow();
   else resumeLyricsFollow(true);
@@ -351,31 +272,6 @@ function onWindowBlur() {
       }
     })();
   }, 80);
-}
-function ratioFromEvent(e: PointerEvent) {
-  const el = trackEl.value;
-  if (!el) return 0;
-  const rect = el.getBoundingClientRect();
-  if (rect.width <= 0) return 0;
-  return Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-}
-function onPointerDown(e: PointerEvent) {
-  trackEl.value?.setPointerCapture(e.pointerId);
-  seeking = true;
-  seekRatio = ratioFromEvent(e);
-  paint(seekRatio);
-}
-function onPointerMove(e: PointerEvent) {
-  if (!seeking) return;
-  seekRatio = ratioFromEvent(e);
-  paint(seekRatio);
-}
-function onPointerUp(e: PointerEvent) {
-  if (!seeking) return;
-  seekRatio = ratioFromEvent(e);
-  seek(seekRatio * (player.duration || 0));
-  seeking = false;
-  paint(ratioNow());
 }
 
 /* ---- swipe down / Escape to exit ---- */
@@ -419,18 +315,6 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') closeNowPlaying();
 }
 
-function onSeekKey(e: KeyboardEvent) {
-  const dur = player.duration || 0;
-  if (dur <= 0) return;
-  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-    e.preventDefault();
-    seek(Math.min(dur, player.currentTime + 5));
-  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-    e.preventDefault();
-    seek(Math.max(0, player.currentTime - 5));
-  }
-}
-
 const showWinChrome = isWinNowPlayingChrome();
 
 function onTitleDblClick() {
@@ -450,8 +334,12 @@ function onLocalLyrics(e: Event) {
   const track = t.value;
   if (!track || track.source !== 'local' || !track.path) return;
   if (path && path !== track.path) return;
-  void loadLocalLyricCached(track.id, track.path, { force: true })
-    .then(applyLyric)
+  const seq = ++lyricReqSeq;
+  const tid = track.id;
+  void loadLocalLyricCached(tid, track.path, { force: true })
+    .then((payload) => {
+      if (seq === lyricReqSeq && t.value?.id === tid) applyLyric(payload);
+    })
     .catch(() => {});
 }
 
@@ -460,7 +348,6 @@ onMounted(() => {
   npMounted = true;
   lyricsFollowSettled = false;
   void setNowPlayingTitlebar(true);
-  startAnim();
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('focus', onWindowFocus);
   window.addEventListener('blur', onWindowBlur);
@@ -493,7 +380,6 @@ onUnmounted(() => {
   lyricsFollowSettled = false;
   clearAlignTimer();
   unbindLyricsObserver();
-  stopAnim();
   if (blurCheckTimer) {
     window.clearTimeout(blurCheckTimer);
     blurCheckTimer = 0;
@@ -606,29 +492,7 @@ onUnmounted(() => {
     </div>
 
     <div class="dock">
-      <div class="progress">
-        <span ref="timeCurEl" class="time">0:00</span>
-        <div
-          ref="trackEl"
-          class="seek"
-          role="slider"
-          aria-label="播放进度"
-          :aria-valuenow="Math.round(player.currentTime)"
-          aria-valuemin="0"
-          :aria-valuemax="Math.round(player.duration || 0)"
-          tabindex="0"
-          @keydown="onSeekKey"
-          @pointerdown.prevent="onPointerDown"
-          @pointermove="onPointerMove"
-          @pointerup="onPointerUp"
-          @pointercancel="onPointerUp"
-        >
-          <div class="seek-rail"></div>
-          <div ref="fillEl" class="seek-fill"></div>
-          <div ref="thumbEl" class="seek-thumb"></div>
-        </div>
-        <span ref="timeDurEl" class="time">0:00</span>
-      </div>
+      <SeekBar mode="progress" variant="dock" />
       <div class="ctrls">
         <button class="opt" :class="{ on: player.shuffle }" title="随机" @click="toggleShuffle">
           <Icon name="shuffle" :size="18" />
@@ -876,67 +740,6 @@ onUnmounted(() => {
   position: relative;
   z-index: 1;
 }
-.progress {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-.time {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum' 1;
-  min-width: 36px;
-  text-align: center;
-  opacity: 0.7;
-}
-.seek {
-  position: relative;
-  flex: 1;
-  height: 22px;
-  cursor: pointer;
-  touch-action: none;
-}
-.seek-rail,
-.seek-fill {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 4px;
-  margin-top: -2px;
-  border-radius: 2px;
-  pointer-events: none;
-}
-.seek-rail {
-  background: var(--border-strong);
-  opacity: 0.5;
-}
-.seek-fill {
-  right: auto;
-  width: 100%;
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left center;
-}
-.seek-thumb {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--surface-1);
-  left: 0%;
-  pointer-events: none;
-  transition: transform var(--dur-fast) var(--ease-swift);
-}
-.seek:hover .seek-thumb,
-.seek:active .seek-thumb,
-.seek:focus-visible .seek-thumb {
-  transform: scale(1.16);
-}
 .ctrls {
   display: flex;
   align-items: center;
@@ -970,11 +773,6 @@ onUnmounted(() => {
 }
 .ctrls button:active :deep(.icon) {
   animation: icon-pop var(--dur-fast) var(--ease-swift);
-}
-@keyframes icon-pop {
-  0% { transform: scale(1); }
-  45% { transform: scale(0.82); }
-  100% { transform: scale(1); }
 }
 .ctrls button.on {
   opacity: 1;
@@ -1057,9 +855,6 @@ onUnmounted(() => {
     min-width: 48px;
     min-height: 48px;
   }
-  .seek {
-    height: 28px;
-  }
 }
 
 @media (min-width: 901px) {
@@ -1075,38 +870,12 @@ onUnmounted(() => {
  * Desktop Now Playing immersive chrome — MUST be unscoped.
  * Vue scoped `:global(html.sm-np-*) .child` was compiled away before (0.11.5).
  */
-.np-title-drag {
-  display: none;
-  pointer-events: none;
-}
-.np-win-controls {
-  display: none;
-}
-html.sm-np-overlay {
-  --np-mac-titlebar: 56px;
-}
-html.sm-np-overlay .np-title-drag {
-  display: block;
-  pointer-events: auto;
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--np-mac-titlebar);
-  z-index: 5;
-}
-html.sm-np-overlay .np {
-  padding-top: calc(var(--np-mac-titlebar) + env(safe-area-inset-top, 0px));
-}
-html.sm-np-overlay .np > .top {
-  position: relative;
-  z-index: 6;
-}
+.np-title-drag { display: none; pointer-events: none; }
+.np-win-controls { display: none; }
+html.sm-np-overlay { --np-titlebar: 56px; }
+html.sm-np-win { --np-titlebar: 36px; }
 
-/* Windows：去系统标题栏后自绘拖拽条 + 最小/最大/关闭 */
-html.sm-np-win {
-  --np-win-titlebar: 36px;
-}
+html.sm-np-overlay .np-title-drag,
 html.sm-np-win .np-title-drag {
   display: block;
   pointer-events: auto;
@@ -1114,15 +883,24 @@ html.sm-np-win .np-title-drag {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--np-win-titlebar);
+  height: var(--np-titlebar);
   z-index: 5;
+}
+html.sm-np-overlay .np,
+html.sm-np-win .np {
+  padding-top: calc(var(--np-titlebar) + env(safe-area-inset-top, 0px));
+}
+html.sm-np-overlay .np > .top,
+html.sm-np-win .np > .top {
+  position: relative;
+  z-index: 6;
 }
 html.sm-np-win .np-win-controls {
   display: flex;
   position: absolute;
   top: 0;
   right: 0;
-  height: var(--np-win-titlebar);
+  height: var(--np-titlebar);
   z-index: 7;
   align-items: stretch;
 }
@@ -1148,12 +926,5 @@ html.sm-np-win .np-win-btn:hover {
 html.sm-np-win .np-win-btn.close:hover {
   background: #c42b1c;
   color: #fff;
-}
-html.sm-np-win .np {
-  padding-top: calc(var(--np-win-titlebar) + env(safe-area-inset-top, 0px));
-}
-html.sm-np-win .np > .top {
-  position: relative;
-  z-index: 6;
 }
 </style>

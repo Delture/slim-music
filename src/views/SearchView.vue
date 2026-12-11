@@ -6,7 +6,7 @@ import {
   localLibraryError,
   localLibraryReady,
   localLibraryTracks,
-  refreshLocalLibrary,
+  scanLocalLibrary,
 } from '../lib/localLibrary';
 import { playList } from '../lib/player';
 import { filterTracks } from '../lib/trackFilter';
@@ -144,7 +144,7 @@ onMounted(() => {
   void bootLocal();
 });
 onActivated(() => {
-  if (localLibraryReady.value) void refreshLocalLibrary();
+  if (localLibraryReady.value) void scanLocalLibrary({ fullScan: false });
 });
 </script>
 

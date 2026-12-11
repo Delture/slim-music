@@ -1,6 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 export function fmtTime(sec: number): string {
-  if (!isFinite(sec) || sec < 0) sec = 0;
+  if (!Number.isFinite(sec) || sec < 0) sec = 0;
+  else if (sec > 359_999_999) sec = 359_999_999;
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;

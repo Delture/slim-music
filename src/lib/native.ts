@@ -29,7 +29,10 @@ export async function nativeListen(cb: (e: NativeEvent) => void): Promise<() => 
         for (const fn of [...nativeListeners]) fn(e);
       };
       await invoke('native_listen', { onEvent: ch });
-    })();
+    })().catch((e) => {
+      nativeListenStarted = null;
+      throw e;
+    });
   }
   await nativeListenStarted;
   return () => {

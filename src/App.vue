@@ -71,8 +71,10 @@ function onGlobalKey(e: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKey);
-  await initSession().catch(console.error);
-  await bindTrayBridge().catch(console.error);
+  await Promise.all([
+    initSession().catch(console.error),
+    bindTrayBridge().catch(console.error),
+  ]);
   chromeSplit.value = isSplitKey(page.value);
   ready.value = true;
   setTimeout(() => checkUpdate(true), 3000);

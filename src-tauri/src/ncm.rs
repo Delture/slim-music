@@ -82,6 +82,7 @@ fn join_set_cookie(list: &[String]) -> String {
         .join("; ")
 }
 
+#[derive(serde::Serialize)]
 pub struct QrKey {
     pub key: String,
     pub svg: String,
@@ -211,7 +212,7 @@ pub async fn playlist_tracks(cookie: &Option<String>, id: i64) -> R<Vec<Track>> 
 }
 
 /// 音质 level → 旧版 song/url 的 br（v1 挂掉时的兜底）。
-fn level_to_br(level: &str) -> &'static str {
+pub(crate) fn level_to_br(level: &str) -> &'static str {
     match level {
         "standard" => "128000",
         "higher" => "192000",
@@ -301,14 +302,14 @@ pub async fn song_url(cookie: &Option<String>, id: i64, level: &str) -> R<Option
     ))
 }
 
-fn json_i64(v: &Value) -> Option<i64> {
+pub(crate) fn json_i64(v: &Value) -> Option<i64> {
     v.as_i64()
         .or_else(|| v.as_u64().and_then(|n| i64::try_from(n).ok()))
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
 /// 从 playlist/detail 取出 (id, 收藏时间 at)。优先 trackIds；CDN 偶发只给 tracks。
-fn liked_track_entries(playlist: &Value) -> Vec<(i64, i64)> {
+pub(crate) fn liked_track_entries(playlist: &Value) -> Vec<(i64, i64)> {
     let from_ids = playlist["trackIds"].as_array().map(|a| {
         a.iter()
             .filter_map(|t| Some((json_i64(&t["id"])?, json_i64(&t["at"]).unwrap_or(0))))
@@ -330,26 +331,42 @@ fn liked_track_entries(playlist: &Value) -> Vec<(i64, i64)> {
 }
 
 /// 合并 playlist/detail 的 (id, at) 与 likelist 的 id 列表。
-/// 优先保留 trackIds 收藏时间倒序；playlist_detail 失败时允许用 likelist 兜底。
-fn merge_liked_order(
+/// 优先保留 trackIds 收藏时间倒序；playlist_detail 失败时允许用 likelist 兜底；结果严格去重。
+pub(crate) fn merge_liked_order(
     mut entries: Vec<(i64, i64)>,
     detail_track_count: i64,
     detail_err: Option<String>,
     uid: i64,
     likes_res: Option<R<Vec<i64>>>,
 ) -> R<Vec<i64>> {
-    if !entries.is_empty() && entries.iter().all(|e| e.1 > 0) {
-        entries.sort_by(|x, y| y.1.cmp(&x.1)); // stable; 收藏时间倒序
+    // 只要存在有效的收藏时间戳（at > 0），即按收藏时间倒序（at == 0 的旧条目排在后面保持原序）
+    if entries.iter().any(|e| e.1 > 0) {
+        entries.sort_by(|x, y| match (x.1 > 0, y.1 > 0) {
+            (true, true) => y.1.cmp(&x.1),
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (false, false) => std::cmp::Ordering::Equal,
+        });
     }
-    let mut order: Vec<i64> = entries.into_iter().map(|e| e.0).collect();
+    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+    let mut order: Vec<i64> = Vec::with_capacity(entries.len());
+    for (id, _) in entries {
+        if seen.insert(id) {
+            order.push(id);
+        }
+    }
     if uid > 0 {
         if let Some(res) = likes_res {
             match res {
                 Ok(likes) if !likes.is_empty() => {
                     let like_set: std::collections::HashSet<i64> = likes.iter().copied().collect();
                     let have: std::collections::HashSet<i64> = order.iter().copied().collect();
-                    let mut fresh: Vec<i64> =
-                        likes.iter().copied().filter(|id| !have.contains(id)).collect();
+                    let mut fresh_seen = std::collections::HashSet::new();
+                    let mut fresh: Vec<i64> = likes
+                        .iter()
+                        .copied()
+                        .filter(|id| !have.contains(id) && fresh_seen.insert(*id))
+                        .collect();
                     order.retain(|id| like_set.contains(id));
                     fresh.extend(order);
                     order = fresh;
@@ -468,46 +485,59 @@ pub async fn playlist_delete(cookie: &Option<String>, id: i64) -> R<()> {
     Ok(())
 }
 
-/// 解析 LRC 时间标签：`mm:ss`、`mm:ss.x(x)(x)`，也接受 `hh:mm:ss`。
+/// 解析 LRC 时间标签：`mm:ss`、`mm:ss.x(x)(x)`，也接受 `hh:mm:ss`（零堆分配）。
 /// 分数位按毫秒左对齐：`.5` / `.50` / `.500` 都是 500ms。
 pub fn parse_lrc_time(tag: &str) -> Option<u64> {
     let tag = tag.trim();
-    if tag.is_empty() || !tag.as_bytes().first()?.is_ascii_digit() {
+    let bytes = tag.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() {
         return None;
     }
     let (hms, frac) = match tag.split_once('.') {
         Some((a, b)) => (a, b),
         None => (tag, ""),
     };
-    if frac.chars().any(|c| !c.is_ascii_digit()) {
+    let fb = frac.as_bytes();
+    if !fb.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let ms = if frac.is_empty() {
-        0
-    } else {
-        let t: String = frac.chars().take(3).collect();
-        let n: u64 = t.parse().ok()?;
-        n * 10u64.pow((3 - t.len()) as u32)
+    let ms = match fb.len() {
+        0 => 0u64,
+        1 => (fb[0] - b'0') as u64 * 100,
+        2 => ((fb[0] - b'0') as u64 * 10 + (fb[1] - b'0') as u64) * 10,
+        _ => (fb[0] - b'0') as u64 * 100 + (fb[1] - b'0') as u64 * 10 + (fb[2] - b'0') as u64,
     };
-    let mut parts = Vec::new();
+    let mut parts = [0u64; 3];
+    let mut n = 0usize;
     for p in hms.split(':') {
-        parts.push(p.parse::<u64>().ok()?);
+        if n >= 3 {
+            return None;
+        }
+        parts[n] = p.parse::<u64>().ok()?;
+        n += 1;
     }
-    let (h, m, s) = match parts.as_slice() {
-        [m, s] => (0, *m, *s),
-        [h, m, s] => (*h, *m, *s),
+    let (h, m, s, has_hours) = match n {
+        2 => (0, parts[0], parts[1], false),
+        3 => (parts[0], parts[1], parts[2], true),
         _ => return None,
     };
-    if s >= 60 {
+    if s >= 60 || (has_hours && m >= 60) {
         return None;
     }
-    Some(h * 3_600_000 + m * 60_000 + s * 1000 + ms)
+    h.checked_mul(3_600_000)?
+        .checked_add(m.checked_mul(60_000)?)?
+        .checked_add(s.checked_mul(1000)?)?
+        .checked_add(ms)
 }
 
-/// 去掉逐字歌词 `<mm:ss.xx>` 时间戳，只保留文本。
+/// 去掉逐字歌词 `<mm:ss.xx>` 时间戳，只保留文本（无 `<` 时零额外扫描）。
 fn strip_enhanced_lrc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
+    let trimmed = s.trim();
+    if !trimmed.as_bytes().contains(&b'<') {
+        return trimmed.to_string();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    let mut rest = trimmed;
     while let Some(i) = rest.find('<') {
         out.push_str(&rest[..i]);
         if let Some(rel) = rest[i + 1..].find('>') {
@@ -526,13 +556,14 @@ fn strip_enhanced_lrc(s: &str) -> String {
 
 pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
     let mut lines = Vec::new();
+    let mut times = Vec::with_capacity(2);
     // [mm:ss.xx]text；同一行多个时间戳（副歌复用）各生成一行
     for line in raw.lines() {
         let mut rest = line.trim();
         if !rest.starts_with('[') {
             continue;
         }
-        let mut times = Vec::new();
+        times.clear();
         while rest.starts_with('[') {
             let Some(end) = rest.find(']') else { break };
             let tag = &rest[1..end];
@@ -546,38 +577,70 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
         if times.is_empty() {
             continue;
         }
-        let text = strip_enhanced_lrc(rest.trim());
-        for time_ms in times {
+        let text = strip_enhanced_lrc(rest);
+        if times.len() == 1 {
             lines.push(LyricLine {
-                time_ms,
-                text: text.clone(),
+                time_ms: times[0],
+                text,
                 translation: None,
             });
+        } else {
+            for &time_ms in &times {
+                lines.push(LyricLine {
+                    time_ms,
+                    text: text.clone(),
+                    translation: None,
+                });
+            }
         }
     }
     lines.sort_by_key(|l| l.time_ms);
     lines
 }
 
-/// 把译文 LRC 按时间戳（±50ms）对齐到原文；对不上则按顺序填。
+/// 把译文 LRC 按时间戳（±50ms）双指针 O(N+M) 对齐到原文；只考虑非空译文行，对不上则按顺序填。
 pub fn merge_translations(mut lines: Vec<LyricLine>, tlyric: &str) -> Vec<LyricLine> {
-    let tlines = parse_lrc(tlyric);
-    if tlines.is_empty() {
+    let tlines_all = parse_lrc(tlyric);
+    if tlines_all.is_empty() {
         return lines;
     }
-    // 按时间戳对齐；允许 ±50ms 误差（网易云偶发不一致）
-    for line in &mut lines {
-        let best = tlines.iter().min_by_key(|t| t.time_ms.abs_diff(line.time_ms));
-        if let Some(t) = best {
-            if t.time_ms.abs_diff(line.time_ms) <= 50 && !t.text.is_empty() {
-                line.translation = Some(t.text.clone());
+    let tlines: Vec<&LyricLine> = tlines_all.iter().filter(|t| !t.text.is_empty()).collect();
+    let mut matched = 0usize;
+    if !tlines.is_empty() {
+        let mut j = 0usize;
+        let m = tlines.len();
+        for line in &mut lines {
+            while j < m && tlines[j].time_ms < line.time_ms {
+                j += 1;
+            }
+            let mut best: Option<&LyricLine> = None;
+            let mut best_diff = u64::MAX;
+            if j > 0 {
+                let c = tlines[j - 1];
+                let d = c.time_ms.abs_diff(line.time_ms);
+                if d < best_diff {
+                    best_diff = d;
+                    best = Some(c);
+                }
+            }
+            if j < m {
+                let c = tlines[j];
+                let d = c.time_ms.abs_diff(line.time_ms);
+                if d < best_diff {
+                    best_diff = d;
+                    best = Some(c);
+                }
+            }
+            if let Some(t) = best {
+                if best_diff <= 50 {
+                    line.translation = Some(t.text.clone());
+                    matched += 1;
+                }
             }
         }
     }
-    // 若几乎对不上，退化为按顺序填空行翻译
-    let matched = lines.iter().filter(|l| l.translation.is_some()).count();
     if matched == 0 {
-        for (line, t) in lines.iter_mut().zip(tlines.iter()) {
+        for (line, t) in lines.iter_mut().zip(tlines_all.iter()) {
             if !t.text.is_empty() {
                 line.translation = Some(t.text.clone());
             }
