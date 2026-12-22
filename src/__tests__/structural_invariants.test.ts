@@ -93,10 +93,21 @@ describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
     expect(app).toContain('closeNowPlaying');
   });
 
-  it('TLA+ PlaybackCurrent 反例: mediaSession pause 不应绑定 togglePlay 导致暂停态误开播', () => {
+  it('TLA+ PlaybackCurrent 反例: mediaSession play/pause 必须带播放态守卫且不得裸绑定 togglePlay', () => {
     const player = read('src/lib/player.ts');
-    expect(player).not.toMatch(/setActionHandler\(\s*['"]pause['"]\s*,\s*togglePlay\s*\)/);
-    expect(player).not.toMatch(/setActionHandler\(\s*['"]play['"]\s*,\s*togglePlay\s*\)/);
+    for (const src of [player, read('src/lib/mediaSession.ts')]) {
+      expect(src).not.toMatch(/setActionHandler\(\s*['"]pause['"]\s*,\s*togglePlay\s*\)/);
+      expect(src).not.toMatch(/setActionHandler\(\s*['"]play['"]\s*,\s*togglePlay\s*\)/);
+      expect(src).not.toMatch(/\b(?:play|pause)\s*:\s*(?:\(\s*\)\s*=>\s*)?togglePlay\b/);
+    }
+
+    const initBlock = player.match(/initMediaSession\(\s*\{([\s\S]*?)\}\s*\)/)?.[1] ?? '';
+    expect(initBlock).not.toBe('');
+    const playCallback = initBlock.match(/\bplay\s*:\s*\(\s*\)\s*=>\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+    const pauseCallback = initBlock.match(/\bpause\s*:\s*\(\s*\)\s*=>\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+    expect(playCallback).toMatch(/if\s*\(\s*!player\.playing\s*\)\s*(?:\{\s*)?togglePlay\s*\(\s*\)/);
+    expect(pauseCallback).toMatch(/if\s*\(\s*player\.playing\s*\)\s*(?:\{\s*)?togglePlay\s*\(\s*\)/);
+    expect(pauseCallback).not.toContain('!player.playing');
   });
 
   it('TLA+ SessionLikeAndLogout 反例: logout 必须清空 likedIds 与歌单内存缓存', () => {

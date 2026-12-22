@@ -10,6 +10,13 @@ import type { PlaybackSession, Track } from './types';
 import { coverSrc } from './format';
 import { playLog, playLogError } from './playLog';
 import {
+  clearMediaSession,
+  initMediaSession,
+  syncMediaMetadata,
+  syncMediaPlaybackState,
+  syncMediaPosition,
+} from './mediaSession';
+import {
   buildSessionSnapshot,
   clampVolume,
   computeMoveQueue,
@@ -265,6 +272,12 @@ async function promoteToCacheIfPaused(token: number) {
     playingFromUrl = false;
     recoverAttempts = 0;
     noteProgress();
+    syncMediaMetadata(t);
+    syncMediaPosition(
+      audio.duration || (t.durationMs ? t.durationMs / 1000 : 0),
+      audio.currentTime || player.currentTime || 0,
+      audio.playbackRate,
+    );
   } catch {
     /* 下次暂停再试 */
   }
@@ -289,6 +302,7 @@ async function checkStallAndRecover() {
 
   if (recoverAttempts >= MAX_RECOVER) {
     player.playing = false;
+    syncMediaPlaybackState(false);
     safeAudioPause();
     setVisibleError(`播放卡住：${t.title}`, { reason: 'stall_max' });
     return;
@@ -450,6 +464,9 @@ async function loadCurrent(
       // 恢复会话（autoplay=false）或单曲循环无源：停播报错，绝不偷跑播放或重播旧音频
       if (!autoplay || player.repeat === 'one' || autoSkipCount + 1 >= player.order.length) {
         player.playing = false;
+        syncMediaMetadata(t);
+        syncMediaPlaybackState(false);
+        syncMediaPosition(0, 0);
         if (!NATIVE) safeAudioPause();
         setVisibleError(`无法播放「${t.title}」（无版权或需要 VIP）`, {
           reason: 'no_url_stop',
@@ -494,9 +511,17 @@ async function loadCurrent(
       return;
     }
     const target = seekTo != null && seekTo > 0 ? seekTo : 0;
+    syncMediaMetadata(t);
     await applyDesktopSrc(resolved.src, autoplay, target, token);
     if (token !== loadToken) return;
     loadedId = t.id;
+    syncMediaMetadata(t);
+    syncMediaPlaybackState(!audio.paused);
+    syncMediaPosition(
+      audio.duration || (t.durationMs ? t.durationMs / 1000 : 0),
+      audio.currentTime || player.currentTime || 0,
+      audio.playbackRate,
+    );
     noteProgress();
     // 切歌/进队后立刻预取下一首（已缓存则跳过）
     maybePrefetchNext(true);
@@ -516,6 +541,9 @@ async function loadCurrent(
     if (token === loadToken) {
       loadedId = null;
       player.playing = false;
+      syncMediaMetadata(t);
+      syncMediaPlaybackState(false);
+      syncMediaPosition(0, 0);
       safeAudioPause();
     }
     setVisibleError(friendlyPlayError(e, current()?.title), {
@@ -538,6 +566,11 @@ function advanceAutoSkip() {
     player.pos = 0;
   } else {
     player.playing = false;
+    if (!NATIVE) safeAudioPause();
+    const cur = current();
+    if (cur) syncMediaMetadata(cur);
+    syncMediaPlaybackState(false);
+    syncMediaPosition(0, 0);
     schedulePersist(300);
     return;
   }
@@ -596,6 +629,7 @@ function haltPlayback() {
   player.duration = 0;
   clearStallWatch();
   clearSeekWatch();
+  clearMediaSession();
   if (skipLoadTimer != null) {
     window.clearTimeout(skipLoadTimer);
     skipLoadTimer = undefined;
@@ -704,6 +738,7 @@ export function next(auto = false) {
   else if (player.repeat !== 'off' || !auto) player.pos = 0;
   else {
     player.playing = false;
+    syncMediaPlaybackState(false);
     schedulePersist(300);
     return;
   }
@@ -741,6 +776,7 @@ export function seek(sec: number) {
   const wantPlay = player.playing || !audio.paused;
   try {
     audio.currentTime = sec;
+    syncMediaPosition(audio.duration || player.duration, sec, audio.playbackRate);
   } catch {
     void recoverPlayback(true, sec);
     schedulePersist(400);
@@ -828,6 +864,14 @@ export async function restorePlaybackSession() {
 audio.addEventListener('play', () => {
   player.playing = true;
   player.error = '';
+  const cur = current();
+  if (cur) syncMediaMetadata(cur);
+  syncMediaPlaybackState(true);
+  syncMediaPosition(
+    audio.duration || player.duration,
+    audio.currentTime,
+    audio.playbackRate,
+  );
   noteProgress();
   schedulePersist(500);
   playLog('playing', snapshotCtx());
@@ -836,11 +880,24 @@ audio.addEventListener('playing', () => {
   player.error = '';
   noteProgress();
   clearStallWatch();
+  syncMediaPosition(
+    audio.duration || player.duration,
+    audio.currentTime,
+    audio.playbackRate,
+  );
 });
 audio.addEventListener('pause', () => {
   player.playing = false;
   clearStallWatch();
   schedulePersist(300);
+  syncMediaPlaybackState(false);
+  if (swappingCount === 0 && !loadInFlight && loadedId === current()?.id) {
+    syncMediaPosition(
+      audio.duration || player.duration,
+      audio.currentTime,
+      audio.playbackRate,
+    );
+  }
   // 换源 / 加载中 / 恢复中的 pause 不 promote
   if (swappingCount > 0 || recovering || loadInFlight) return;
   playLog('pause', snapshotCtx({ nearEnd: nearEnd() }));
@@ -859,7 +916,21 @@ audio.addEventListener('timeupdate', () => {
     schedulePersist(1500);
   }
 });
-audio.addEventListener('durationchange', () => (player.duration = audio.duration || 0));
+audio.addEventListener('durationchange', () => {
+  player.duration = audio.duration || 0;
+  if (!loadInFlight && swappingCount === 0 && loadedId === current()?.id) {
+    syncMediaPosition(audio.duration, audio.currentTime, audio.playbackRate);
+  }
+});
+audio.addEventListener('seeked', () => {
+  if (!loadInFlight && swappingCount === 0 && loadedId === current()?.id) {
+    syncMediaPosition(
+      audio.duration || player.duration,
+      audio.currentTime,
+      audio.playbackRate,
+    );
+  }
+});
 audio.addEventListener('ended', () => advanceFromEnd());
 audio.addEventListener('waiting', () => {
   if (!player.playing && audio.paused) return;
@@ -902,6 +973,7 @@ audio.addEventListener('error', () => {
     return;
   }
   player.playing = false;
+  syncMediaPlaybackState(false);
   setVisibleError(friendlyPlayError('playback error', current()?.title), {
     reason: 'media_error_max',
     code,
@@ -955,15 +1027,18 @@ if (NATIVE) {
         break;
     }
   }).catch((e) => console.warn('native player listen failed', e));
-} else if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('play', () => {
-    if (!player.playing) togglePlay();
+} else {
+  initMediaSession({
+    play: () => {
+      if (!player.playing) togglePlay();
+    },
+    pause: () => {
+      if (player.playing) togglePlay();
+    },
+    nextTrack: () => next(),
+    previousTrack: prev,
+    seekTo: (sec) => seek(sec),
   });
-  navigator.mediaSession.setActionHandler('pause', () => {
-    if (player.playing) togglePlay();
-  });
-  navigator.mediaSession.setActionHandler('nexttrack', () => next());
-  navigator.mediaSession.setActionHandler('previoustrack', prev);
 }
 
 /** 回到前台：清掉过期红字；若仍在播且媒体已坏，静默重挂（不中途换源逻辑：仅 recover）。 */
