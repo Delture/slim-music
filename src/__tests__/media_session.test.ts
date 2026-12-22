@@ -55,7 +55,9 @@ class FakeFileReader {
 
 function setupSession(throwActions: string[] = []) {
   const handlers = new Map<string, ActionHandler>();
+  const events: string[] = [];
   let currentMetadata: FakeMediaMetadata | null = null;
+  let currentPlaybackState: MediaSessionPlaybackState = 'none';
 
   const session = {
     get metadata(): FakeMediaMetadata | null {
@@ -64,10 +66,17 @@ function setupSession(throwActions: string[] = []) {
     set metadata(value: FakeMediaMetadata | null) {
       currentMetadata = value;
     },
-    playbackState: 'none' as MediaSessionPlaybackState,
+    get playbackState(): MediaSessionPlaybackState {
+      return currentPlaybackState;
+    },
+    set playbackState(value: MediaSessionPlaybackState) {
+      currentPlaybackState = value;
+      events.push(`playbackState:${value}`);
+    },
     setActionHandler: vi.fn((action: string, handler: ActionHandler) => {
       if (throwActions.includes(action)) throw new Error(`unsupported: ${action}`);
       handlers.set(action, handler);
+      events.push(`handler:${action}:${handler ? 'set' : 'null'}`);
     }),
     setPositionState: vi.fn(),
   };
@@ -81,7 +90,7 @@ function setupSession(throwActions: string[] = []) {
     },
   });
 
-  return { session, handlers };
+  return { session, handlers, events };
 }
 
 function makeActions(): MediaSessionActions {
@@ -186,6 +195,78 @@ describe('mediaSession 桌面媒体信息同步', () => {
     seekto({ action: 'seekto', seekTime: Number.NaN });
     seekto({ action: 'seekto', seekTime: Number.POSITIVE_INFINITY });
     expect(actions.seekTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('syncMediaPlaybackState(true) 设置播放态后强制重绑切歌 handler 且回调正常', () => {
+    const { session, handlers, events } = setupSession();
+    const actions = makeActions();
+    initMediaSession(actions);
+    events.length = 0;
+
+    syncMediaPlaybackState(true);
+
+    expect(session.playbackState).toBe('playing');
+    expect(events).toEqual([
+      'playbackState:playing',
+      'handler:play:set',
+      'handler:pause:set',
+      'handler:nexttrack:null',
+      'handler:nexttrack:set',
+      'handler:previoustrack:null',
+      'handler:previoustrack:set',
+      'handler:seekto:set',
+      'handler:seekbackward:null',
+      'handler:seekforward:null',
+    ]);
+
+    handlers.get('nexttrack')?.();
+    handlers.get('previoustrack')?.();
+    expect(actions.nextTrack).toHaveBeenCalledTimes(1);
+    expect(actions.previousTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it('clearMediaSession 后再次 syncMediaPlaybackState(true) 仍能重绑切歌 handler', () => {
+    const { session, handlers, events } = setupSession();
+    const actions = makeActions();
+    initMediaSession(actions);
+    syncMediaPlaybackState(true);
+    clearMediaSession();
+    events.length = 0;
+
+    syncMediaPlaybackState(true);
+
+    expect(session.playbackState).toBe('playing');
+    expect(events).toEqual([
+      'playbackState:playing',
+      'handler:play:set',
+      'handler:pause:set',
+      'handler:nexttrack:null',
+      'handler:nexttrack:set',
+      'handler:previoustrack:null',
+      'handler:previoustrack:set',
+      'handler:seekto:set',
+      'handler:seekbackward:null',
+      'handler:seekforward:null',
+    ]);
+
+    handlers.get('nexttrack')?.();
+    handlers.get('previoustrack')?.();
+    expect(actions.nextTrack).toHaveBeenCalledTimes(1);
+    expect(actions.previousTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncMediaPlaybackState(false) 不重绑 action handlers', () => {
+    const { session, events } = setupSession();
+    initMediaSession(makeActions());
+    syncMediaPlaybackState(true);
+    session.setActionHandler.mockClear();
+    events.length = 0;
+
+    syncMediaPlaybackState(false);
+
+    expect(session.playbackState).toBe('paused');
+    expect(events).toEqual(['playbackState:paused']);
+    expect(session.setActionHandler).not.toHaveBeenCalled();
   });
 
   it('某个 action 注册抛错时仍继续注册后续 action', () => {

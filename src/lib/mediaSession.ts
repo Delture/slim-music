@@ -15,6 +15,13 @@ const MAX_LOCAL_COVER_BYTES = 1024 * 1024;
 let enabled = false;
 let active = false;
 let coverSeq = 0;
+let boundHandlers: {
+  play: MediaSessionActionHandler;
+  pause: MediaSessionActionHandler;
+  nexttrack: MediaSessionActionHandler;
+  previoustrack: MediaSessionActionHandler;
+  seekto: MediaSessionActionHandler;
+} | null = null;
 
 const localCoverCache = new Map<string, string>();
 const localCoverInFlight = new Map<string, Promise<string | null>>();
@@ -115,39 +122,59 @@ function dataArtwork(src: string): MediaImage[] {
   return type ? [{ src, type }] : [{ src }];
 }
 
+function setActionHandlerSafe(
+  action: MediaSessionAction,
+  handler: MediaSessionActionHandler | null,
+): void {
+  try {
+    navigator.mediaSession.setActionHandler(action, handler);
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyActionHandlers(resetTrackHandlers = false): void {
+  if (!enabled || !boundHandlers) return;
+  const handlers = boundHandlers;
+
+  setActionHandlerSafe('play', handlers.play);
+  setActionHandlerSafe('pause', handlers.pause);
+  if (resetTrackHandlers) {
+    setActionHandlerSafe('nexttrack', null);
+    setActionHandlerSafe('nexttrack', handlers.nexttrack);
+    setActionHandlerSafe('previoustrack', null);
+    setActionHandlerSafe('previoustrack', handlers.previoustrack);
+  } else {
+    setActionHandlerSafe('nexttrack', handlers.nexttrack);
+    setActionHandlerSafe('previoustrack', handlers.previoustrack);
+  }
+  setActionHandlerSafe('seekto', handlers.seekto);
+  setActionHandlerSafe('seekbackward', null);
+  setActionHandlerSafe('seekforward', null);
+}
+
 export function initMediaSession(actions: MediaSessionActions): void {
   if (typeof navigator === 'undefined' || !navigator.mediaSession) {
     enabled = false;
     return;
   }
   enabled = true;
-
-  const setHandler = (
-    action: MediaSessionAction,
-    handler: MediaSessionActionHandler | null,
-  ) => {
-    try {
-      navigator.mediaSession.setActionHandler(action, handler);
-    } catch {
-      /* ignore */
-    }
+  boundHandlers = {
+    play: () => actions.play(),
+    pause: () => actions.pause(),
+    nexttrack: () => actions.nextTrack(),
+    previoustrack: () => actions.previousTrack(),
+    seekto: (details) => {
+      if (
+        details?.seekTime != null &&
+        Number.isFinite(details.seekTime) &&
+        details.seekTime >= 0
+      ) {
+        actions.seekTo(details.seekTime);
+      }
+    },
   };
-
-  setHandler('play', () => actions.play());
-  setHandler('pause', () => actions.pause());
-  setHandler('nexttrack', () => actions.nextTrack());
-  setHandler('previoustrack', () => actions.previousTrack());
-  setHandler('seekto', (details) => {
-    if (
-      details?.seekTime != null &&
-      Number.isFinite(details.seekTime) &&
-      details.seekTime >= 0
-    ) {
-      actions.seekTo(details.seekTime);
-    }
-  });
-  setHandler('seekbackward', null);
-  setHandler('seekforward', null);
+  applyActionHandlers(false);
 }
 
 export function syncMediaMetadata(track: Track): void {
@@ -213,6 +240,9 @@ export function syncMediaPlaybackState(playing: boolean): void {
   } catch {
     /* ignore */
   }
+  if (playing) {
+    applyActionHandlers(true);
+  }
 }
 
 export function syncMediaPosition(
@@ -275,6 +305,7 @@ export function __resetMediaSessionForTest(): void {
   enabled = false;
   active = false;
   coverSeq = 0;
+  boundHandlers = null;
   localCoverCache.clear();
   localCoverInFlight.clear();
 }

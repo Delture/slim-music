@@ -880,6 +880,9 @@ audio.addEventListener('playing', () => {
   player.error = '';
   noteProgress();
   clearStallWatch();
+  if (!audio.paused) {
+    syncMediaPlaybackState(true);
+  }
   syncMediaPosition(
     audio.duration || player.duration,
     audio.currentTime,
