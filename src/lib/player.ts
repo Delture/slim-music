@@ -74,6 +74,10 @@ let swappingCount = 0;
 let loadedId: string | null = null;
 /** loadCurrent 进行中：禁止 promote 用 autoplay:false 打断切歌 */
 let loadInFlight = false;
+/** 当前在途加载是否意图自动播放 */
+let loadAutoplay = false;
+/** 桌面 audio 仍指向旧源：屏蔽旧源迟到事件 */
+let audioStale = false;
 /** 连续无源自动跳过计数：达到队列长度立刻停播，杜绝 repeat='all' 全不可播死循环 */
 let autoSkipCount = 0;
 /** 最近一次取源结果，供红字日志 */
@@ -210,6 +214,30 @@ function safeAudioPause() {
   } catch {
     /* ignore */
   }
+}
+
+function stopCurrentBeforeTrackSwitch(target: Track) {
+  loadInFlight = true;
+  loadedId = null;
+  clearStallWatch();
+  clearSeekWatch();
+  player.playing = false;
+  player.error = '';
+  player.currentTime = 0;
+  player.duration = target.durationMs ? target.durationMs / 1000 : 0;
+  if (NATIVE) {
+    nat.hasSrc = false;
+    nat.paused = true;
+    nat.time = 0;
+    void nativeCall('pause').catch(() => {});
+  } else {
+    audioStale = true;
+    safeAudioPause();
+  }
+  // 桌面 MediaSession 立即切到新曲元数据与 0 进度（Android 上未 initMediaSession，自动 no-op）
+  syncMediaMetadata(target);
+  syncMediaPlaybackState(false);
+  syncMediaPosition(player.duration, 0);
 }
 
 function persistPref(patch: { volume?: number; shuffle?: boolean; repeat?: Repeat }) {
@@ -374,6 +402,7 @@ async function applyDesktopSrc(
     audio.src = src;
     // 显式 load，避免沿用上一曲缓冲状态
     audio.load();
+    audioStale = false;
     if (target > 0) {
       await new Promise<void>((resolve) => {
         let settled = false;
@@ -436,6 +465,7 @@ async function loadCurrent(
   }
   clearSeekWatch();
   const token = ++loadToken;
+  loadAutoplay = autoplay;
   player.error = '';
   clearStallWatch();
   loadInFlight = true;
@@ -553,6 +583,7 @@ async function loadCurrent(
   } finally {
     if (token === loadToken) {
       loadInFlight = false;
+      loadAutoplay = false;
       schedulePersist(400);
     }
   }
@@ -588,7 +619,8 @@ export function playList(list: Track[], startIndex = 0) {
   }
   player.queue = [...list];
   buildOrder(startIndex);
-  loadedId = null; // 切队后旧 audio 源失效，等 loadCurrent 成功再对齐
+  const target = current();
+  if (target) stopCurrentBeforeTrackSwitch(target);
   playLog('play_list', { len: list.length, startIndex, shuffle: player.shuffle });
   void loadCurrent();
 }
@@ -621,6 +653,7 @@ function applyDisplayedQueue(list: Track[], pos: number) {
 function haltPlayback() {
   loadToken++;
   loadInFlight = false;
+  loadAutoplay = false;
   loadedId = null;
   autoSkipCount = 0;
   player.playing = false;
@@ -639,6 +672,7 @@ function haltPlayback() {
     nat.time = 0;
     void nativeCall('pause').catch(() => {});
   } else {
+    audioStale = true;
     safeAudioPause();
   }
 }
@@ -673,6 +707,8 @@ export function removeQueueTrack(displayIndex: number) {
   }
   applyDisplayedQueue(res.list, res.pos);
   if (res.shouldReload) {
+    const target = current();
+    if (target) stopCurrentBeforeTrackSwitch(target);
     void loadCurrent(res.autoplayNext && wasPlaying);
     return;
   }
@@ -682,6 +718,7 @@ export function removeQueueTrack(displayIndex: number) {
 
 export function togglePlay() {
   const cur = current();
+  if (!player.playing && loadInFlight && skipLoadTimer == null && loadAutoplay) return;
   if (NATIVE) {
     if (!nat.hasSrc || !cur || loadedId !== cur.id) return void loadCurrent(true);
     void nativeCall(player.playing ? 'pause' : 'play').catch((e) => {
@@ -715,6 +752,7 @@ export function togglePlay() {
 function scheduleUserSkipLoad() {
   loadToken++;
   loadInFlight = true;
+  loadAutoplay = true;
   player.error = '';
   clearStallWatch();
   if (skipLoadTimer != null) window.clearTimeout(skipLoadTimer);
@@ -742,6 +780,8 @@ export function next(auto = false) {
     schedulePersist(300);
     return;
   }
+  const target = current();
+  if (target) stopCurrentBeforeTrackSwitch(target);
   // 曲末自动切歌立即加载；手动连点合并，减少 Invalid parameter
   if (auto) void loadCurrent();
   else scheduleUserSkipLoad();
@@ -755,10 +795,13 @@ export function prev() {
     return;
   }
   player.pos = player.pos > 0 ? player.pos - 1 : player.order.length - 1;
+  const target = current();
+  if (target) stopCurrentBeforeTrackSwitch(target);
   scheduleUserSkipLoad();
 }
 
 function curTime(): number {
+  if (loadedId !== current()?.id) return player.currentTime;
   return NATIVE ? nat.time : audio.currentTime;
 }
 
@@ -862,6 +905,7 @@ export async function restorePlaybackSession() {
 }
 
 audio.addEventListener('play', () => {
+  if (audioStale) return;
   player.playing = true;
   player.error = '';
   const cur = current();
@@ -877,6 +921,7 @@ audio.addEventListener('play', () => {
   playLog('playing', snapshotCtx());
 });
 audio.addEventListener('playing', () => {
+  if (audioStale) return;
   player.error = '';
   noteProgress();
   clearStallWatch();
@@ -908,6 +953,7 @@ audio.addEventListener('pause', () => {
   void promoteToCacheIfPaused(loadToken);
 });
 audio.addEventListener('timeupdate', () => {
+  if (audioStale) return;
   player.currentTime = audio.currentTime;
   noteProgress();
   if (recoverAttempts > 0) recoverAttempts = 0;
@@ -920,7 +966,10 @@ audio.addEventListener('timeupdate', () => {
   }
 });
 audio.addEventListener('durationchange', () => {
-  player.duration = audio.duration || 0;
+  if (audioStale) return;
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    player.duration = audio.duration;
+  }
   if (!loadInFlight && swappingCount === 0 && loadedId === current()?.id) {
     syncMediaPosition(audio.duration, audio.currentTime, audio.playbackRate);
   }
@@ -934,7 +983,10 @@ audio.addEventListener('seeked', () => {
     );
   }
 });
-audio.addEventListener('ended', () => advanceFromEnd());
+audio.addEventListener('ended', () => {
+  if (audioStale) return;
+  advanceFromEnd();
+});
 audio.addEventListener('waiting', () => {
   if (!player.playing && audio.paused) return;
   armStallWatch(STALL_MS);
@@ -989,6 +1041,7 @@ if (NATIVE) {
   void nativeListen((e) => {
     switch (e.type) {
       case 'state':
+        if (loadInFlight || !nat.hasSrc || loadedId !== current()?.id) break;
         nat.time = e.position;
         nat.paused = !e.playWhenReady;
         player.currentTime = e.position;
@@ -1009,9 +1062,11 @@ if (NATIVE) {
         maybePrefetchNext(false);
         break;
       case 'ended':
+        if (loadInFlight || !nat.hasSrc || loadedId !== current()?.id) break;
         advanceFromEnd();
         break;
       case 'error':
+        if (!nat.hasSrc || loadedId !== current()?.id) break;
         console.warn(e.message);
         setVisibleError(friendlyPlayError(e.message || 'playback error', current()?.title), {
           reason: 'native_error',
