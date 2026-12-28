@@ -233,10 +233,10 @@ watch(
 
 <template>
   <section class="pl split-view" :class="{ 'mobile-detail': mobileDetail }">
-    <aside class="side float-panel">
+    <aside class="side">
       <div class="side-head">
         <span>播放列表</span>
-        <button class="btn-icon link" type="button" title="新建" @click="onCreate">
+        <button class="btn-icon link" type="button" title="新建" aria-label="新建播放列表" @click="onCreate">
           <Icon name="plus" :size="16" />
         </button>
       </div>
@@ -249,6 +249,15 @@ watch(
       >
         <span class="name">正在播放</span>
         <small class="muted count">{{ nowPlayingTracks.length }}</small>
+        <button
+          type="button"
+          class="item-more"
+          title="队列操作"
+          aria-label="队列操作"
+          @click.stop="openMenuNow($event)"
+        >
+          <Icon name="more" :size="16" />
+        </button>
       </div>
 
       <div class="sep"></div>
@@ -263,10 +272,19 @@ watch(
       >
         <span class="name" :title="p.name">{{ p.name }}</span>
         <small class="muted count">{{ p.tracks.length }}</small>
+        <button
+          type="button"
+          class="item-more"
+          title="歌单操作"
+          aria-label="歌单操作"
+          @click.stop="openMenuPl($event, p)"
+        >
+          <Icon name="more" :size="16" />
+        </button>
       </div>
     </aside>
 
-    <div class="body float-panel">
+    <div class="body">
       <!-- Mobile only: back. No large title / action buttons — middle selection is enough. -->
       <header v-if="narrow" class="mobile-bar">
         <button class="back btn-ghost" type="button" @click="backToLists">

@@ -41,10 +41,10 @@ function clear() {
 .tf {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 8px;
   height: var(--btn-h);
-  padding: 0 var(--space-3) 0 var(--space-3);
-  border-radius: var(--btn-radius);
+  padding: 0 8px 0 12px;
+  border-radius: 10px;
   background: var(--fill-secondary);
   border: 0.5px solid transparent;
   box-sizing: border-box;
@@ -62,15 +62,14 @@ function clear() {
   margin-bottom: var(--space-2);
 }
 .tf:focus-within {
-  background: var(--surface-3);
-  border-color: var(--border);
+  background: var(--fill-secondary-hover);
+  border-color: var(--border-strong);
 }
 .ico {
   flex-shrink: 0;
   color: var(--muted);
   display: inline-flex;
   line-height: 0;
-  opacity: 0.75;
 }
 .inp {
   flex: 1;
@@ -81,17 +80,15 @@ function clear() {
   padding: 0 !important;
   height: auto !important;
   min-height: 0 !important;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--text);
   outline: none;
 }
 .inp::placeholder {
   color: var(--muted);
-  font-weight: 450;
-  opacity: 0.85;
+  font-weight: 400;
 }
-/* hide native search clear (we provide our own) */
 .inp::-webkit-search-cancel-button,
 .inp::-webkit-search-decoration {
   -webkit-appearance: none;
@@ -99,13 +96,13 @@ function clear() {
 }
 .clr {
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 50%;
   background: var(--hover);
   color: var(--muted);
   display: inline-flex;
@@ -113,12 +110,22 @@ function clear() {
   justify-content: center;
   cursor: pointer;
   line-height: 0;
-  transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift);
 }
-.clr:hover {
-  background: var(--fill-secondary);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .clr:hover {
+    background: var(--selected);
+    color: var(--text);
+  }
+}
+@media (max-width: 700px) {
+  .inp {
+    font-size: 16px;
+  }
+  .clr {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 </style>

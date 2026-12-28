@@ -189,7 +189,7 @@ watch(
 
 <template>
   <section class="lv split-view" :class="{ 'mobile-detail': mobileDetail }">
-    <aside class="side float-panel">
+    <aside class="side">
       <div class="side-head">
         <div class="seg" role="group" aria-label="分组">
           <button
@@ -239,25 +239,29 @@ watch(
       </div>
     </aside>
 
-    <div class="body float-panel">
-      <header class="head">
-        <button v-if="narrow" class="back btn-ghost" type="button" @click="mobileDetail = false">
-          <Icon name="chevron-left" :size="14" /> {{ GROUP_LABELS[grouping] }}
-        </button>
-        <h2 class="head-title">{{ title }}</h2>
-        <input v-model="filter" class="grow" placeholder="筛选（支持拼音 / 首字母）" />
-        <div class="head-actions">
-          <SmSelect
-            class="sort"
-            v-model="sortBy"
-            :options="sorts"
-            :labels="SORT_LABELS"
-            icon="sort"
-          />
-          <button class="btn-primary" :disabled="!shown.length" @click="playList(shown)">播放全部</button>
-          <button class="btn-secondary" :disabled="localLibraryScanning" @click="() => scanLocalLibrary()">
-            {{ localLibraryScanning ? '扫描中…' : isAndroid ? '刷新' : '重新扫描' }}
+    <div class="body">
+      <header class="head lv-head">
+        <div class="lv-head-top">
+          <button v-if="narrow" class="back btn-ghost" type="button" @click="mobileDetail = false">
+            <Icon name="chevron-left" :size="14" /> {{ GROUP_LABELS[grouping] }}
           </button>
+          <h2 class="head-title">{{ title }}</h2>
+        </div>
+        <div class="lv-head-bar">
+          <input v-model="filter" class="grow" placeholder="筛选（支持拼音 / 首字母）" />
+          <div class="head-actions">
+            <SmSelect
+              class="sort"
+              v-model="sortBy"
+              :options="sorts"
+              :labels="SORT_LABELS"
+              icon="sort"
+            />
+            <button class="btn-primary" :disabled="!shown.length" @click="playList(shown)">播放全部</button>
+            <button class="btn-secondary" :disabled="localLibraryScanning" @click="() => scanLocalLibrary()">
+              {{ localLibraryScanning ? '扫描中…' : isAndroid ? '刷新' : '重新扫描' }}
+            </button>
+          </div>
         </div>
       </header>
       <p v-if="!isAndroid && !session.settings.localFolders.length" class="muted note">
@@ -306,6 +310,9 @@ watch(
 .item .name { display: flex; flex-direction: column; line-height: 1.25; }
 .gsub { font-size: 11px; font-weight: 450; overflow: hidden; text-overflow: ellipsis; }
 .head .head-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lv-head { flex-direction: column; align-items: stretch; gap: 8px; }
+.lv-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lv-head-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sort :deep(.sm-select-trigger) { gap: var(--space-1); }
 .note { font-size: 13px; margin: 0 0 var(--space-2); }
 </style>

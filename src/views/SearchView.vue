@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from 'vue';
+import { computed, onActivated, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '../lib/api';
 import {
   ensureLocalLibrary,
@@ -18,6 +18,7 @@ const NCM_PAGE = 50;
 const DEBOUNCE_MS = 350;
 
 const kw = ref('');
+const localKw = ref('');
 const localLoading = ref(false);
 const ncmTracks = ref<Track[]>([]);
 const ncmErr = ref('');
@@ -27,12 +28,14 @@ const ncmQuery = ref('');
 
 let ncmSeq = 0;
 let debounceTimer = 0;
+let localDebounceTimer = 0;
 
 const q = computed(() => kw.value.trim());
 
 const localTracks = computed(() => {
-  if (!q.value) return [];
-  return filterTracks(localLibraryTracks.value, q.value);
+  const k = localKw.value.trim();
+  if (!k) return [];
+  return filterTracks(localLibraryTracks.value, k);
 });
 
 async function bootLocal() {
@@ -56,10 +59,16 @@ function clearNcm() {
 
 function onQueryInput() {
   if (debounceTimer) window.clearTimeout(debounceTimer);
+  if (localDebounceTimer) window.clearTimeout(localDebounceTimer);
   if (!q.value) {
+    localKw.value = '';
     clearNcm();
     return;
   }
+  localDebounceTimer = window.setTimeout(() => {
+    localDebounceTimer = 0;
+    localKw.value = kw.value;
+  }, 120);
   // 查询变了就先收起上一轮网易云结果，避免串到新关键词下面
   if (q.value !== ncmQuery.value) {
     ncmTracks.value = [];
@@ -78,6 +87,11 @@ function run() {
     window.clearTimeout(debounceTimer);
     debounceTimer = 0;
   }
+  if (localDebounceTimer) {
+    window.clearTimeout(localDebounceTimer);
+    localDebounceTimer = 0;
+  }
+  localKw.value = kw.value;
   if (!q.value) {
     clearNcm();
     return;
@@ -87,9 +101,14 @@ function run() {
 
 function clearQuery() {
   kw.value = '';
+  localKw.value = '';
   if (debounceTimer) {
     window.clearTimeout(debounceTimer);
     debounceTimer = 0;
+  }
+  if (localDebounceTimer) {
+    window.clearTimeout(localDebounceTimer);
+    localDebounceTimer = 0;
   }
   clearNcm();
 }
@@ -145,6 +164,10 @@ onMounted(() => {
 });
 onActivated(() => {
   if (localLibraryReady.value) void scanLocalLibrary({ fullScan: false });
+});
+onUnmounted(() => {
+  if (debounceTimer) window.clearTimeout(debounceTimer);
+  if (localDebounceTimer) window.clearTimeout(localDebounceTimer);
 });
 </script>
 
@@ -254,13 +277,13 @@ onActivated(() => {
 .q-clr {
   position: absolute;
   right: 6px;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 50%;
   background: var(--hover);
   color: var(--muted);
   display: inline-flex;
@@ -268,6 +291,14 @@ onActivated(() => {
   justify-content: center;
   cursor: pointer;
   line-height: 0;
+}
+@media (max-width: 700px) {
+  .q-clr {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 .q-clr:hover {
   background: var(--fill-secondary);

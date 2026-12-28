@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { dialog } from '../lib/dialog';
-import { computed, ref } from 'vue';
 import {
   current,
   cycleRepeat,
@@ -13,20 +13,28 @@ import {
 } from '../lib/player';
 import { coverSrc } from '../lib/format';
 import { isLiked, openNowPlaying, session, toggleLike } from '../lib/session';
+import { copyPlayLog } from '../lib/playLog';
+import { bindGlassGlint } from '../lib/glass';
+import { dockCollapsed } from '../lib/uiState';
 import SourceBadge from './SourceBadge.vue';
 import Icon from './Icon.vue';
 import SeekBar from './SeekBar.vue';
-import { copyPlayLog } from '../lib/playLog';
 
 const t = computed(() => current());
-/** 封面加载失败的地址：显示占位图标而不是破图 */
 const badCover = ref<string | null>(null);
 const repeatLabel = computed(
   () => ({ off: '不循环', all: '列表循环', one: '单曲循环' })[player.repeat],
 );
-const volumePct = computed(() => Math.round(player.volume * 100));
 const volumeIcon = computed(() => (player.volume <= 0.001 ? 'volume-mute' : 'volume'));
+const volPopoverOpen = ref(false);
+const volBtnEl = ref<HTMLElement | null>(null);
+const volPopPos = ref({ right: 16, bottom: 90 });
 let lastNonZeroVol = 0.8;
+
+const capsuleEl = ref<HTMLElement | null>(null);
+const mobileProgressEl = ref<HTMLElement | null>(null);
+let unbindGlint: (() => void) | null = null;
+let mobileRaf = 0;
 
 function toggleMute() {
   if (player.volume > 0.001) {
@@ -35,6 +43,25 @@ function toggleMute() {
   } else {
     setVolume(lastNonZeroVol > 0.01 ? lastNonZeroVol : 0.8);
   }
+}
+
+function onVolumeClick() {
+  if (window.innerWidth <= 960) {
+    if (!volPopoverOpen.value && volBtnEl.value) {
+      const r = volBtnEl.value.getBoundingClientRect();
+      volPopPos.value = {
+        right: Math.max(12, Math.round(window.innerWidth - r.right)),
+        bottom: Math.round(window.innerHeight - r.top + 12),
+      };
+    }
+    volPopoverOpen.value = !volPopoverOpen.value;
+    return;
+  }
+  toggleMute();
+}
+
+function closeVolPopover() {
+  volPopoverOpen.value = false;
 }
 
 function openNp() {
@@ -55,314 +82,538 @@ async function onCopyErrorLog() {
   const ok = await copyPlayLog();
   void dialog.info(ok ? '已复制播放诊断日志，可发给开发者' : '暂无日志');
 }
+
+function paintMobileHairline() {
+  const el = mobileProgressEl.value;
+  if (!el) return;
+  const d = player.duration;
+  const r = d > 0 && Number.isFinite(d) ? Math.min(1, Math.max(0, player.currentTime / d)) : 0;
+  el.style.transform = `scaleX(${r})`;
+}
+
+function syncMobileProgressLoop() {
+  paintMobileHairline();
+  const active =
+    player.playing &&
+    !session.nowPlaying &&
+    !dockCollapsed.value &&
+    !(typeof document !== 'undefined' && document.hidden) &&
+    window.innerWidth <= 700;
+  if (active) {
+    if (!mobileRaf) {
+      const step = () => {
+        mobileRaf = 0;
+        paintMobileHairline();
+        if (player.playing && !session.nowPlaying && !dockCollapsed.value && !document.hidden) {
+          mobileRaf = requestAnimationFrame(step);
+        }
+      };
+      mobileRaf = requestAnimationFrame(step);
+    }
+  } else if (mobileRaf) {
+    cancelAnimationFrame(mobileRaf);
+    mobileRaf = 0;
+  }
+}
+
+watch(() => [player.playing, session.nowPlaying, dockCollapsed.value] as const, syncMobileProgressLoop);
+watch(() => [player.currentTime, player.duration] as const, () => {
+  if (!mobileRaf) paintMobileHairline();
+});
+
+onMounted(() => {
+  unbindGlint = bindGlassGlint(capsuleEl.value);
+  window.addEventListener('pointerdown', closeVolPopover);
+  document.addEventListener('visibilitychange', syncMobileProgressLoop);
+  syncMobileProgressLoop();
+});
+
+onUnmounted(() => {
+  unbindGlint?.();
+  if (mobileRaf) cancelAnimationFrame(mobileRaf);
+  window.removeEventListener('pointerdown', closeVolPopover);
+  document.removeEventListener('visibilitychange', syncMobileProgressLoop);
+});
 </script>
 
 <template>
-  <footer class="bar">
-    <div class="now" title="打开播放页" @click="openNp">
-      <img
-        v-if="t?.cover && badCover !== t.cover"
-        :src="coverSrc(t.cover, '80y80')"
-        class="cover"
-        loading="lazy"
-        decoding="async"
-        @error="badCover = t.cover"
-      />
-      <div v-else class="cover ph"><Icon name="music" :size="18" /></div>
-      <div v-if="t" class="info">
-        <div class="title">
-          <span class="title-text">{{ t.title }}</span>
-          <SourceBadge :source="t.source" />
-        </div>
-        <div class="sub">{{ t.artists.join(' / ') || '未知歌手' }}</div>
-      </div>
-      <div v-else class="info"><div class="sub">未在播放</div></div>
-      <button
-        v-if="t?.source === 'netease' && session.profile"
-        class="heart"
-        :class="{ on: isLiked(t.ncmId) }"
-        :title="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
-        @click.stop="onLike"
-      >
-        <Icon :name="isLiked(t.ncmId) ? 'heart-solid' : 'heart'" :size="16" />
-      </button>
-    </div>
-
-    <div class="center">
-      <div class="ctrls">
-        <button class="opt" :class="{ on: player.shuffle }" title="随机" @click="toggleShuffle">
-          <Icon name="shuffle" :size="15" />
-        </button>
-        <button title="上一首" @click="prev"><Icon name="previous" :size="16" /></button>
-        <button class="big" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
-          <Icon
-            :name="player.playing ? 'pause' : 'play'"
-            :size="player.playing ? 20 : 22"
-            :class="{ 'play-icon': !player.playing }"
+  <footer
+    class="sm-player-wrap"
+    :class="{ 'is-collapsed': dockCollapsed }"
+  >
+    <div
+      ref="capsuleEl"
+      class="sm-player-capsule lg-glass lg-glass--desktop"
+      role="region"
+      aria-label="播放控制"
+    >
+      <!-- Left: Cover with 17px corner source mark + Unobstructed Title/Artist -->
+      <div class="dp-now" title="打开播放页" @click="openNp">
+        <div class="dp-cover-wrap">
+          <img
+            v-if="t?.cover && badCover !== t.cover"
+            :src="coverSrc(t.cover, '120y120')"
+            class="dp-cover"
+            loading="lazy"
+            decoding="async"
+            alt=""
+            @error="badCover = t.cover"
           />
-        </button>
-        <button title="下一首" @click="next()"><Icon name="next" :size="16" /></button>
-        <button
-          class="opt"
-          :class="{ on: player.repeat !== 'off' }"
-          :title="repeatLabel"
-          @click="cycleRepeat"
-        >
-          <Icon :name="player.repeat === 'one' ? 'repeat-1' : 'repeat'" :size="15" />
-        </button>
+          <div v-else class="dp-cover dp-cover-ph"><Icon name="music" :size="18" /></div>
+          <SourceBadge v-if="t" :source="t.source" variant="corner" />
+        </div>
+        <div v-if="t" class="dp-info">
+          <div class="dp-title" :title="t.title">{{ t.title }}</div>
+          <div class="dp-sub" :title="t.artists.join(' / ') || '未知歌手'">
+            {{ t.artists.join(' / ') || '未知歌手' }}
+          </div>
+        </div>
+        <div v-else class="dp-info">
+          <div class="dp-title dp-idle">未在播放</div>
+        </div>
       </div>
-      <SeekBar class="bar-progress" mode="progress" variant="bar" />
-      <div v-if="player.error" class="err" title="点击复制诊断日志" role="button" @click="onCopyErrorLog">{{ player.error }}</div>
-    </div>
 
-    <div class="vol">
-      <button
-        type="button"
-        class="mute-btn"
-        :title="player.volume <= 0.001 ? '取消静音' : '静音'"
-        :aria-label="player.volume <= 0.001 ? '取消静音' : '静音'"
-        @click="toggleMute"
-      >
-        <Icon :name="volumeIcon" :size="15" />
-      </button>
-      <SeekBar mode="volume" :show-times="false" />
-      <span class="pct">{{ volumePct }}%</span>
-      <span class="sub queue">{{
-        player.queue.length ? `${player.pos + 1}/${player.queue.length}` : ''
-      }}</span>
+      <!-- Center: Transport & Scrubber (Desktop) / Play + Next (Mobile) -->
+      <div class="dp-center">
+        <div class="dp-ctrls">
+          <button
+            type="button"
+            class="dp-btn dp-opt"
+            :class="{ on: player.shuffle }"
+            title="随机播放"
+            aria-label="随机播放"
+            @click.stop="toggleShuffle"
+          >
+            <Icon name="shuffle" :size="15" />
+          </button>
+          <button
+            type="button"
+            class="dp-btn dp-prev"
+            title="上一首"
+            aria-label="上一首"
+            @click.stop="prev"
+          >
+            <Icon name="previous" :size="16" />
+          </button>
+          <button
+            type="button"
+            class="dp-btn dp-play"
+            :title="player.playing ? '暂停' : '播放'"
+            :aria-label="player.playing ? '暂停' : '播放'"
+            @click.stop="togglePlay"
+          >
+            <Icon
+              :name="player.playing ? 'pause' : 'play'"
+              :size="player.playing ? 17 : 18"
+              :class="{ 'play-icon': !player.playing }"
+            />
+          </button>
+          <button
+            type="button"
+            class="dp-btn dp-next"
+            title="下一首"
+            aria-label="下一首"
+            @click.stop="next()"
+          >
+            <Icon name="next" :size="16" />
+          </button>
+          <button
+            type="button"
+            class="dp-btn dp-opt"
+            :class="{ on: player.repeat !== 'off' }"
+            :title="repeatLabel"
+            :aria-label="repeatLabel"
+            @click.stop="cycleRepeat"
+          >
+            <Icon :name="player.repeat === 'one' ? 'repeat-1' : 'repeat'" :size="15" />
+          </button>
+        </div>
+        <SeekBar class="dp-bar-progress" mode="progress" variant="bar" />
+        <div
+          v-if="player.error"
+          class="dp-err"
+          title="点击复制诊断日志"
+          role="button"
+          @click.stop="onCopyErrorLog"
+        >
+          {{ player.error }}
+        </div>
+      </div>
+
+      <!-- Right (Desktop): Like + Volume + Queue -->
+      <div class="dp-right" @pointerdown.stop>
+        <button
+          v-if="t?.source === 'netease' && session.profile"
+          type="button"
+          class="dp-btn dp-heart"
+          :class="{ on: isLiked(t.ncmId) }"
+          :title="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
+          :aria-label="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
+          @click.stop="onLike"
+        >
+          <Icon :name="isLiked(t.ncmId) ? 'heart-solid' : 'heart'" :size="16" />
+        </button>
+
+        <div class="dp-vol">
+          <button
+            ref="volBtnEl"
+            type="button"
+            class="dp-btn dp-mute"
+            :title="player.volume <= 0.001 ? '取消静音' : '静音'"
+            :aria-label="player.volume <= 0.001 ? '取消静音' : '静音'"
+            @click.stop="onVolumeClick"
+          >
+            <Icon :name="volumeIcon" :size="15" />
+          </button>
+          <SeekBar class="dp-vol-inline" mode="volume" :show-times="false" />
+        </div>
+
+        <span v-if="player.queue.length" class="dp-queue">
+          {{ player.pos + 1 }}/{{ player.queue.length }}
+        </span>
+
+        <!-- Narrow Desktop (<= 960px) Floating Glass Volume Popover (Teleported to avoid nested backdrop-filter) -->
+        <Teleport to="body">
+          <Transition name="sm-pop">
+            <div
+              v-if="volPopoverOpen"
+              class="dp-vol-pop lg-glass lg-glass--strong"
+              :style="{ right: volPopPos.right + 'px', bottom: volPopPos.bottom + 'px' }"
+              @pointerdown.stop
+            >
+              <button
+                type="button"
+                class="dp-btn"
+                :title="player.volume <= 0.001 ? '取消静音' : '静音'"
+                @click.stop="toggleMute"
+              >
+                <Icon :name="volumeIcon" :size="15" />
+              </button>
+              <SeekBar mode="volume" :show-times="false" />
+            </div>
+          </Transition>
+        </Teleport>
+      </div>
+
+      <!-- Mobile 2px GPU Hairline Progress Track -->
+      <div class="dp-mobile-progress" aria-hidden="true">
+        <div ref="mobileProgressEl" class="dp-mobile-progress-fill"></div>
+      </div>
     </div>
   </footer>
 </template>
 
 <style scoped>
-.bar {
-  display: grid;
-  grid-template-columns: 1fr 1.4fr 1fr;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-5);
-  min-height: 72px;
-  /* App mounts <PlayerBar class="player" /> on THIS root. Scoped .bar rules
-     beat global .player, so chrome must live here — otherwise the bar goes
-     flat (transparent / no shadow) and the layout feels top-heavy. */
-  background: var(--panel-bg);
-  background-color: var(--panel-bg);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border: var(--panel-border);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--panel-shadow);
-  overflow: hidden;
-  isolation: isolate;
-  z-index: 20;
-}
-.now {
+/* Desktop: Centered Floating Liquid Glass Capsule hovering above bottom edge */
+.sm-player-wrap {
+  position: fixed;
+  left: 232px;
+  right: 0;
+  bottom: 14px;
+  z-index: 30;
   display: flex;
-  gap: 12px;
+  justify-content: center;
+  padding: 0 20px;
+  pointer-events: none;
+  transition: left 260ms var(--ease-swift);
+}
+
+:global(.app.sidebar-collapsed) .sm-player-wrap {
+  left: 74px;
+}
+
+.sm-player-capsule {
+  pointer-events: auto;
+  position: relative;
+  width: min(760px, 100%);
+  min-height: 64px;
+  border-radius: 999px;
+  padding: 7px 16px 7px 10px;
+  display: grid;
+  grid-template-columns: minmax(175px, 1.05fr) minmax(220px, 1.35fr) auto;
   align-items: center;
+  gap: 14px;
+  overflow: visible;
+}
+
+.dp-now {
+  display: flex;
+  align-items: center;
+  gap: 11px;
   min-width: 0;
   cursor: pointer;
-  border-radius: var(--radius-md);
-  padding: 4px 6px;
-  transition: background var(--dur-fast) var(--ease-swift);
+  border-radius: 999px;
+  padding: 2px 4px 2px 0;
 }
-.now:hover {
-  background: var(--fill-secondary);
+
+.dp-cover-wrap {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
 }
-.cover {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius);
+
+.dp-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
   object-fit: cover;
-  transition: transform var(--dur) var(--ease-swift);
-  box-shadow: var(--shadow-cover);
-  border: 0.5px solid rgba(0, 0, 0, 0.06);
+  display: block;
+  border: 0.5px solid var(--border-strong);
 }
-.now:hover .cover {
-  transform: scale(1.03);
-}
-.ph {
+
+.dp-cover-ph {
   display: grid;
   place-items: center;
   background: var(--fill-secondary);
   color: var(--muted);
-  box-shadow: none;
 }
-.info {
+
+.dp-info {
+  flex: 1 1 0;
   min-width: 0;
-  flex: 1;
 }
-.title,
-.sub {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 15px;
+
+.dp-title {
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.015em;
-  opacity: 0.92;
-}
-.title-text {
-  overflow: hidden;
+  color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
-  min-width: 0;
 }
-.sub {
-  color: var(--text-secondary);
-  font-size: 12px;
-  margin-top: 2px;
-  opacity: 0.85;
-}
-.heart {
-  background: none;
-  border: 0;
+
+.dp-idle {
   color: var(--muted);
-  cursor: pointer;
-  line-height: 0;
-  border-radius: var(--btn-radius);
-  width: var(--icon-btn);
-  min-width: var(--icon-btn);
-  height: var(--icon-btn);
-  min-height: var(--icon-btn);
-  padding: 0;
-  transition: color var(--dur-fast) var(--ease-swift), background var(--dur-fast) var(--ease-swift);
+  font-weight: 500;
 }
-.heart:hover { background: var(--hover); color: var(--text); }
-.heart.on { color: var(--accent); }
-.center {
+
+.dp-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dp-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-}
-.ctrls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-.ctrls button {
-  background: none;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  opacity: 0.72;
-  border-radius: var(--btn-radius);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-  width: var(--icon-btn);
-  min-width: var(--icon-btn);
-  height: var(--icon-btn);
-  min-height: var(--icon-btn);
-  padding: 0;
-  transition: background var(--dur-fast) var(--ease-swift), opacity var(--dur-fast) var(--ease-swift), transform var(--dur-fast) var(--ease-swift), color var(--dur-fast) var(--ease-swift);
-}
-.ctrls button:hover {
-  opacity: 1;
-  background: var(--fill-secondary);
-}
-.ctrls button:active {
-  transform: scale(0.9);
-}
-.ctrls button:active :deep(.icon) {
-  animation: icon-pop var(--dur-fast) var(--ease-swift);
-}
-.ctrls button.on {
-  opacity: 1;
-  color: var(--accent);
-}
-.ctrls .big {
-  opacity: 1;
-  color: var(--text);
-  background: transparent;
-  border-radius: var(--btn-radius);
-}
-.ctrls .big :deep(svg),
-.ctrls .big > * {
-  display: block;
-  color: inherit;
-}
-.ctrls .big .play-icon {
-  transform: translateX(var(--play-optical-x));
-}
-.ctrls .big:hover {
-  background: var(--fill-secondary);
-  opacity: 1;
-}
-.err {
-  color: #c62f2f;
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: underline dotted;
-  text-underline-offset: 2px;
-}
-.err:hover { opacity: 0.85; }
-.vol {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  justify-content: flex-end;
-  color: var(--muted);
+  gap: 2px;
   min-width: 0;
 }
-.mute-btn {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+
+.dp-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dp-btn {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 50%;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   line-height: 0;
-}
-.mute-btn:hover {
-  background: var(--fill-secondary);
-  color: var(--text);
-}
-.pct {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  min-width: 36px;
-  text-align: right;
-  color: var(--muted);
-}
-.queue {
-  min-width: 40px;
-  text-align: right;
-  font-size: 12px;
+  transition:
+    background var(--dur-fast) var(--ease-swift),
+    color var(--dur-fast) var(--ease-swift),
+    transform var(--dur-fast) var(--ease-swift);
 }
 
-/* 手机：底部迷你播放条 */
-@media (max-width: 700px) {
-  .bar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 8px 10px;
-    min-height: 64px;
+@media (hover: hover) and (pointer: fine) {
+  .dp-btn:hover {
+    background: var(--lg-lens-fill);
+    color: var(--text);
   }
-  .vol,
-  .center .bar-progress,
-  .ctrls .opt,
-  .err {
+}
+
+.dp-btn:active {
+  transform: scale(0.9);
+}
+
+.dp-btn.on {
+  color: var(--accent);
+}
+
+.dp-play {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  background: var(--text);
+  color: var(--bg-window);
+}
+@media (hover: hover) and (pointer: fine) {
+  .dp-play:hover {
+    background: var(--text);
+    color: var(--bg-window);
+    opacity: 0.9;
+  }
+}
+
+.dp-err {
+  color: var(--btn-danger-fg);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  text-decoration: underline dotted;
+}
+
+.dp-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dp-vol {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dp-queue {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 30px;
+  text-align: right;
+}
+
+.dp-vol-pop {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 8px 8px;
+  border-radius: 999px;
+  z-index: 9100;
+}
+
+.dp-mobile-progress {
+  display: none;
+}
+
+/* Narrow desktop (701px–960px): fold inline volume bar into popover so title & controls NEVER clip */
+@media (max-width: 960px) and (min-width: 701px) {
+  .sm-player-capsule {
+    grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.15fr) auto;
+    gap: 10px;
+    padding: 7px 12px 7px 9px;
+  }
+  .dp-vol-inline,
+  .dp-queue {
     display: none;
   }
-  .cover { width: 44px; height: 44px; }
-  .heart { padding: 10px; min-width: 44px; min-height: 44px; }
-  .ctrls button,
-  .ctrls .big { min-width: 44px; min-height: 44px; }
+}
+
+/* Mobile (<= 700px): Floating Liquid Glass Mini Player Capsule above 4-Tab Pill */
+@media (max-width: 700px) {
+  .sm-player-wrap {
+    left: calc(12px + env(safe-area-inset-left, 0px)) !important;
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    padding: 0;
+    transition:
+      transform 320ms var(--ease-swift),
+      opacity 220ms ease;
+  }
+
+  .sm-player-wrap.is-collapsed {
+    opacity: 0;
+    transform: translateY(20px) scale(0.93);
+    pointer-events: none;
+  }
+  .sm-player-wrap.is-collapsed .sm-player-capsule {
+    pointer-events: none;
+  }
+
+  .sm-player-capsule {
+    width: 100%;
+    height: 56px;
+    min-height: 56px;
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .dp-now {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    gap: 10px;
+  }
+
+  .dp-cover-wrap {
+    width: 42px;
+    height: 42px;
+  }
+
+  .dp-center {
+    flex-direction: row;
+    flex-shrink: 0;
+  }
+
+  .dp-ctrls {
+    gap: 2px;
+  }
+
+  .dp-opt,
+  .dp-prev,
+  .dp-bar-progress,
+  .dp-err,
+  .dp-right {
+    display: none;
+  }
+
+  .dp-play,
+  .dp-next {
+    width: 40px;
+    min-width: 40px;
+    height: 44px;
+    min-height: 44px;
+    background: transparent;
+    color: var(--text);
+  }
+
+  .dp-mobile-progress {
+    display: block;
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 999px;
+    background: rgba(128, 128, 136, 0.2);
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .dp-mobile-progress-fill {
+    width: 100%;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left center;
+    transform: scaleX(0);
+  }
 }
 </style>

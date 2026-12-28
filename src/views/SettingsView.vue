@@ -13,7 +13,15 @@ import { checkUpdate, updater } from '../lib/updater';
 import { getVersion } from '@tauri-apps/api/app';
 import { QUALITY_LABELS, type AccentId, type CacheStats, type Quality, type ThemeAppearance } from '../lib/types';
 import { ACCENT_COLORS, ACCENT_LABELS, THEME_LABELS } from '../lib/theme';
+import { applyGlassMode, glassMode, type GlassMode } from '../lib/glass';
 import SmSelect from '../components/SmSelect.vue';
+
+const GLASS_LABELS: Record<GlassMode, string> = {
+  auto: '自动',
+  frosted: 'Liquid Glass',
+  solid: '纯色降级',
+};
+const glassModes: GlassMode[] = ['auto', 'frosted', 'solid'];
 
 const qrSvg = ref('');
 const qrUrl = ref('');
@@ -218,14 +226,28 @@ async function saveQr() {
           </button>
         </div>
       </div>
-      <p class="muted tip">浅色为浮动面板 + 系统灰；深色为 ChatGPT 式炭灰分层（非纯黑）。界面字体为 OPPO Sans 4.0。强调色可切换。设置写入 settings.json。</p>
+      <div class="row wrap">
+        <span class="label">材质</span>
+        <div class="seg" role="group" aria-label="玻璃材质">
+          <button
+            v-for="g in glassModes"
+            :key="g"
+            type="button"
+            :class="{ on: glassMode === g }"
+            @click="applyGlassMode(g)"
+          >
+            {{ GLASS_LABELS[g] }}
+          </button>
+        </div>
+      </div>
+      <p class="muted tip">深色采用纯中性灰 #1F1F1F，仅悬浮控制层使用 Liquid Glass 光学折射；支持纯色降级以适配省电模式或软件渲染环境。设置写入 settings.json。</p>
     </div>
 
     <div class="settings-card">
       <h3>网易云账号</h3>
       <div v-if="session.profile" class="row">
         <img v-if="session.profile.avatar" :src="coverSrc(session.profile.avatar)" class="avatar" />
-        <span>{{ session.profile.nickname }}</span>
+        <span class="nick">{{ session.profile.nickname }}</span>
         <button @click="logout">退出登录</button>
       </div>
       <div v-else>
@@ -310,7 +332,7 @@ async function saveQr() {
         <span v-if="updater.error && !updater.prompt" class="muted">{{ updater.error }}</span>
       </div>
       <p class="muted tip">
-        本软件使用 OPPO Sans 4.0 字体（© OPPO，免费可商用嵌入）。图标来自 Phosphor。
+        Windows / Linux 界面字体采用 Inter Variable 与 Noto Sans SC Variable（SIL OFL 1.1 按需切片）；macOS / Android 使用系统原生字体。图标来自 Phosphor。
       </p>
     </div>
   </section>
@@ -335,7 +357,15 @@ async function saveQr() {
   height: 36px;
   border-radius: 50%;
   object-fit: cover;
+  flex-shrink: 0;
   box-shadow: var(--shadow-sm);
+}
+.nick {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .path {
   flex: 1;

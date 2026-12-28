@@ -117,6 +117,6 @@ src-tauri/src/       Rust 命令、网易云、本地扫描、缓存、Android �
 
 ## 字体与许可
 
-界面字体：[OPPO Sans 4.0](https://open.oppomobile.com/new/developmentDoc/info?id=13223)（版权归 OPPO，按官方许可免费嵌入；未改编）。全文见 [`src/assets/fonts/OPPOSans-LICENSE.txt`](src/assets/fonts/OPPOSans-LICENSE.txt)。
+界面字体：Windows / Linux 端异步按需加载 [Inter Variable](https://rsms.me/inter/) 与 [Noto Sans SC Variable](https://fonts.google.com/noto/specimen/Noto+Sans+SC)（SIL Open Font License 1.1，WOFF2 `unicode-range` 切片，来源 `@fontsource-variable/*`）；macOS 与 Android 端使用系统原生字体（Android 构建产物零字体字节）。图标来自 [Phosphor Icons](https://phosphoricons.com/)（MIT）。
 
 代码：**MIT**。依赖 `ncm-api-rs` 0.1.0（WTFPL，SPlayer-Dev，移植自 NeteaseCloudMusicApiEnhanced）。

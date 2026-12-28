@@ -28,15 +28,27 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true));
   <Teleport to="body">
     <Transition name="sm-dlg">
       <div v-if="d.open" class="sm-dlg-backdrop" @pointerdown.self="closeDialog(false)">
-        <div class="sm-dlg" role="dialog" aria-modal="true" :aria-label="d.title">
+        <div class="sm-dlg lg-glass lg-glass--strong" role="dialog" aria-modal="true" :aria-label="d.title">
           <div class="sm-dlg-title">{{ d.title }}</div>
           <div v-if="d.message" class="sm-dlg-msg">{{ d.message }}</div>
-          <input v-if="d.kind === 'prompt'" ref="inputEl" v-model="d.value" class="sm-dlg-input"
-                 type="text" spellcheck="false" autocomplete="off" />
+          <input
+            v-if="d.kind === 'prompt'"
+            ref="inputEl"
+            v-model="d.value"
+            class="sm-dlg-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+          />
           <div class="sm-dlg-actions">
             <button v-if="d.kind !== 'alert'" type="button" @click="closeDialog(false)">取消</button>
-            <button ref="okEl" type="button" :class="d.danger ? 'btn-danger' : 'btn-primary'"
-                    :disabled="d.kind === 'prompt' && !d.value.trim()" @click="closeDialog(true)">
+            <button
+              ref="okEl"
+              type="button"
+              :class="d.danger ? 'btn-danger' : 'btn-primary'"
+              :disabled="d.kind === 'prompt' && !d.value.trim()"
+              @click="closeDialog(true)"
+            >
               {{ d.confirmText }}
             </button>
           </div>
@@ -48,42 +60,50 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true));
 
 <style scoped>
 .sm-dlg-backdrop {
-  position: fixed; inset: 0; z-index: 10000;
-  display: flex; align-items: center; justify-content: center;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--dlg-scrim);
   padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
 }
 .sm-dlg {
-  width: 360px; max-width: 100%;
+  width: 360px;
+  max-width: 100%;
   box-sizing: border-box;
-  background: var(--panel-bg);
-  border: var(--panel-border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--elev-3);
-  padding: var(--space-5);
-  display: flex; flex-direction: column; gap: var(--space-3);
+  border-radius: 22px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   font-family: var(--font-ui);
   color: var(--text);
 }
-.sm-dlg-title { font-size: 15px; font-weight: 600; font-family: var(--font-display); }
+.sm-dlg-title { font-size: 16px; font-weight: 650; }
 .sm-dlg-msg {
-  font-size: 13px; line-height: 1.5; color: var(--text-secondary);
-  white-space: pre-wrap; word-break: break-word;
-  max-height: 40vh; overflow: auto;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 40vh;
+  overflow: auto;
 }
 .sm-dlg-input { width: 100%; box-sizing: border-box; }
-.sm-dlg-actions { display: flex; justify-content: flex-end; gap: var(--btn-gap); margin-top: 4px; }
-.sm-dlg-actions button { min-width: 72px; padding: 0 var(--btn-px); }
+.sm-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.sm-dlg-actions button { min-width: 76px; padding: 0 16px; }
 
 .sm-dlg-enter-active, .sm-dlg-leave-active { transition: opacity 180ms var(--ease-swift, ease); }
 .sm-dlg-enter-active .sm-dlg, .sm-dlg-leave-active .sm-dlg {
-  transition: transform 180ms var(--ease-swift, ease), opacity 180ms var(--ease-swift, ease);
+  transition: transform 200ms var(--ease-swift, ease), opacity 180ms var(--ease-swift, ease);
 }
 .sm-dlg-enter-from, .sm-dlg-leave-to { opacity: 0; }
-.sm-dlg-enter-from .sm-dlg, .sm-dlg-leave-to .sm-dlg { transform: translateY(6px) scale(0.97); opacity: 0; }
+.sm-dlg-enter-from .sm-dlg, .sm-dlg-leave-to .sm-dlg { transform: translateY(8px) scale(0.97); opacity: 0; }
 
 @media (max-width: 700px) {
-  .sm-dlg { width: 100%; max-width: 420px; border-radius: var(--radius-xl); padding: var(--space-5) var(--space-4) var(--space-4); }
+  .sm-dlg { width: 100%; max-width: 420px; padding: 20px 16px 16px; }
   .sm-dlg-actions button { flex: 1; min-height: 44px; height: 44px; }
   .sm-dlg-input { min-height: 44px; font-size: 16px; }
 }

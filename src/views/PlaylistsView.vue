@@ -395,11 +395,11 @@ watch(playlistCacheEpoch, () => {
 
 <template>
   <section class="pl split-view" :class="{ 'mobile-detail': mobileDetail }">
-    <div v-if="!session.profile" class="float-panel login-hint muted">请先在「设置」中扫码登录网易云。</div>
-    <aside v-else class="side float-panel">
+    <div v-if="!session.profile" class="login-hint muted">请先点击头像进入「设置」扫码登录网易云。</div>
+    <aside v-else class="side">
       <div class="side-head">
         <span>我的歌单</span>
-        <button class="btn-icon link" type="button" title="新建歌单" @click="onCreate">
+        <button class="btn-icon link" type="button" title="新建歌单" aria-label="新建歌单" @click="onCreate">
           <Icon name="plus" :size="16" />
         </button>
       </div>
@@ -413,10 +413,19 @@ watch(playlistCacheEpoch, () => {
       >
         <span class="name">{{ p.isLiked ? '我喜欢的音乐' : p.name }}</span>
         <small class="muted count">{{ p.trackCount }}</small>
+        <button
+          type="button"
+          class="item-more"
+          title="歌单操作"
+          aria-label="歌单操作"
+          @click.stop="openMenu($event, p)"
+        >
+          <Icon name="more" :size="16" />
+        </button>
       </div>
     </aside>
     <Transition name="panel-reveal">
-    <div v-if="active" class="body float-panel">
+    <div v-if="active" class="body">
       <!-- Mobile only: back + tiny status. No large title / action buttons — selection in middle panel is enough. -->
       <header v-if="narrow" class="mobile-bar">
         <button class="back btn-ghost" type="button" @click="backToLists">

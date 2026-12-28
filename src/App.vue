@@ -4,7 +4,11 @@ import { closeNowPlaying, initSession, session } from './lib/session';
 import { dialogState } from './lib/dialog';
 import { togglePlay } from './lib/player';
 import { bindTrayBridge } from './lib/tray';
+import { coverSrc } from './lib/format';
+import { bindGlassGlint } from './lib/glass';
+import { handleContentScroll, mobileScrolled, resetScrollChrome, sidebarCollapsed } from './lib/uiState';
 import PlayerBar from './components/PlayerBar.vue';
+import MobileDock from './components/MobileDock.vue';
 import Icon from './components/Icon.vue';
 import DailyView from './views/DailyView.vue';
 import SearchView from './views/SearchView.vue';
@@ -17,42 +21,51 @@ import UpdatePrompt from './components/UpdatePrompt.vue';
 import AppDialog from './components/AppDialog.vue';
 import { checkUpdate } from './lib/updater';
 
-const pages: { key: string; label: string; icon: string; view: Component }[] = [
-  { key: 'daily', label: '每日推荐', icon: 'calendar', view: DailyView },
-  { key: 'search', label: '搜索', icon: 'search', view: SearchView },
-  { key: 'playlists', label: '我的歌单', icon: 'list', view: PlaylistsView },
-  { key: 'localPlaylists', label: '播放列表', icon: 'music', view: LocalPlaylistsView },
-  { key: 'local', label: '本地音乐', icon: 'folder', view: LocalView },
-  { key: 'settings', label: '设置', icon: 'settings', view: SettingsView },
+const pages: { key: string; label: string; icon: string; view: Component; inSidebar?: boolean }[] = [
+  { key: 'daily', label: '每日推荐', icon: 'calendar', view: DailyView, inSidebar: true },
+  { key: 'search', label: '搜索', icon: 'search', view: SearchView, inSidebar: true },
+  { key: 'playlists', label: '我的歌单', icon: 'list', view: PlaylistsView, inSidebar: true },
+  { key: 'localPlaylists', label: '播放列表', icon: 'music', view: LocalPlaylistsView, inSidebar: true },
+  { key: 'local', label: '本地音乐', icon: 'folder', view: LocalView, inSidebar: true },
+  { key: 'settings', label: '设置', icon: 'settings', view: SettingsView, inSidebar: false },
 ];
-const page = ref('daily');
-const ready = ref(false);
-/** Drives split chrome; synced around Transition hooks so leave+gap keep the
- *  leaving page's chrome (solid panel), matching tracks-swap's stable parent. */
-const chromeSplit = ref(false);
 
-const activeView = computed(() => pages.find((p) => p.key === page.value)!.view);
+const sidebarPages = pages.filter((p) => p.inSidebar);
+const page = ref('daily');
+const prevPage = ref('daily');
+const ready = ref(false);
+const desktopNavEl = ref<HTMLElement | null>(null);
+let unbindNavGlint: (() => void) | null = null;
+
+const activeMeta = computed(() => pages.find((p) => p.key === page.value) ?? pages[0]);
+const activeView = computed(() => activeMeta.value.view);
 /** Cache key: page only. Do NOT fold profile id in — that remounts mid-transition and flashes. */
 const viewKey = computed(() => page.value);
 
-function isSplitKey(key: string) {
-  return key === 'playlists' || key === 'localPlaylists' || key === 'local';
-}
+const isSplit = computed(
+  () => page.value === 'playlists' || page.value === 'localPlaylists' || page.value === 'local',
+);
+
+const avatarInitial = computed(() => {
+  const nick = session.profile?.nickname?.trim();
+  return nick ? nick.slice(0, 1).toUpperCase() : 'S';
+});
 
 function go(key: string) {
   if (page.value === key) {
     closeNowPlaying();
     return;
   }
-  // Lock chrome to the page we are leaving for the whole leave + empty gap.
-  chromeSplit.value = isSplitKey(page.value);
+  if (key === 'settings' && page.value !== 'settings') {
+    prevPage.value = page.value;
+  }
   page.value = key;
+  resetScrollChrome();
   closeNowPlaying();
 }
 
-/** After leave empties the stage, flip chrome to the destination before enter. */
-function onPageAfterLeave() {
-  chromeSplit.value = isSplitKey(page.value);
+function exitSettings() {
+  go(prevPage.value === 'settings' ? 'daily' : prevPage.value);
 }
 
 function isEditableTarget(el: EventTarget | null): boolean {
@@ -63,24 +76,47 @@ function isEditableTarget(el: EventTarget | null): boolean {
 }
 
 function onGlobalKey(e: KeyboardEvent) {
+  if (e.isComposing || dialogState.open) return;
+
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'b') {
+      e.preventDefault();
+      sidebarCollapsed.value = !sidebarCollapsed.value;
+      return;
+    }
+    if (k === 'f') {
+      e.preventDefault();
+      go('search');
+      return;
+    }
+    if (k === ',') {
+      e.preventDefault();
+      go('settings');
+      return;
+    }
+  }
+
   if (e.code !== 'Space' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  if (e.isComposing || dialogState.open || isEditableTarget(e.target)) return;
+  if (isEditableTarget(e.target)) return;
   e.preventDefault();
   togglePlay();
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKey);
+  unbindNavGlint = bindGlassGlint(desktopNavEl.value);
   await Promise.all([
     initSession().catch(console.error),
     bindTrayBridge().catch(console.error),
   ]);
-  chromeSplit.value = isSplitKey(page.value);
   ready.value = true;
   setTimeout(() => checkUpdate(true), 3000);
 });
+
 onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey);
+  unbindNavGlint?.();
 });
 </script>
 
@@ -89,42 +125,117 @@ onUnmounted(() => {
     class="app"
     :class="{
       'np-open': session.nowPlaying,
-      'split-main': chromeSplit,
+      'split-main': isSplit,
+      'sidebar-collapsed': sidebarCollapsed,
     }"
   >
-    <nav class="nav">
-      <a
-        v-for="p in pages"
-        :key="p.key"
-        :class="{ on: page === p.key }"
-        @click="go(p.key)"
-      >
-        <Icon :name="p.icon" :size="17" />
-        <span>{{ p.label }}</span>
-      </a>
-      <div class="user muted">{{ session.profile ? session.profile.nickname : '未登录' }}</div>
-    </nav>
-    <div class="main-col">
-      <main class="content">
-        <!-- Same motion as playlist tracks-swap (fade + slight X slide, out-in).
-             Chrome stays on the leaving page through leave+gap so the empty frame
-             sits on a solid panel — no window-bg flash (e.g. 搜索→我的歌单). -->
-        <Transition
-          v-if="ready"
-          name="page-swap"
-          mode="out-in"
-          @after-leave="onPageAfterLeave"
+    <!-- Desktop: Floating Crystal Liquid Glass Sidebar -->
+    <aside
+      ref="desktopNavEl"
+      class="desktop-nav lg-glass lg-glass--sidebar"
+      :class="{ collapsed: sidebarCollapsed }"
+      aria-label="主导航"
+    >
+      <div class="desktop-nav-top">
+        <span class="desktop-nav-brand">SlimMusic</span>
+        <button
+          type="button"
+          class="desktop-nav-collapse"
+          :title="sidebarCollapsed ? '展开侧栏 (Ctrl/⌘+B)' : '收起侧栏 (Ctrl/⌘+B)'"
+          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          @click="sidebarCollapsed = !sidebarCollapsed"
         >
+          <Icon name="sidebar" :size="16" />
+        </button>
+      </div>
+
+      <nav class="desktop-nav-list">
+        <button
+          v-for="p in sidebarPages"
+          :key="p.key"
+          type="button"
+          class="nav-item"
+          :class="{ on: page === p.key }"
+          :title="sidebarCollapsed ? p.label : undefined"
+          @click="go(p.key)"
+        >
+          <Icon :name="p.icon" :size="17" />
+          <span class="nav-label">{{ p.label }}</span>
+        </button>
+      </nav>
+
+      <!-- Desktop Bottom-Left Avatar -> Direct entry to Settings View -->
+      <button
+        type="button"
+        class="nav-user-btn"
+        :class="{ on: page === 'settings' }"
+        title="进入设置"
+        aria-label="进入设置"
+        @click="go('settings')"
+      >
+        <img
+          v-if="session.profile?.avatar"
+          :src="coverSrc(session.profile.avatar, '80y80')"
+          class="nav-avatar"
+          alt=""
+        />
+        <span v-else class="nav-avatar" aria-hidden="true">{{ avatarInitial }}</span>
+        <div class="nav-user-meta">
+          <div class="nav-user-name">{{ session.profile ? session.profile.nickname : '未登录' }}</div>
+          <div class="nav-user-sub">偏好与设置</div>
+        </div>
+      </button>
+    </aside>
+
+    <!-- Mobile: Clean Top Header Bar with Top-Right Avatar -> Direct entry to Settings -->
+    <header class="mobile-topbar" :class="{ scrolled: mobileScrolled }">
+      <div class="mobile-topbar-left">
+        <button
+          v-if="page === 'settings'"
+          type="button"
+          class="mobile-back-pill"
+          @click="exitSettings"
+        >
+          <Icon name="chevron-left" :size="15" />
+          <span>返回</span>
+        </button>
+        <span class="mobile-topbar-title">{{ activeMeta.label }}</span>
+      </div>
+
+      <button
+        type="button"
+        class="mobile-avatar-btn"
+        :class="{ on: page === 'settings' }"
+        aria-label="进入设置"
+        title="进入设置"
+        @click="page === 'settings' ? exitSettings() : go('settings')"
+      >
+        <img
+          v-if="session.profile?.avatar"
+          :src="coverSrc(session.profile.avatar, '80y80')"
+          class="nav-avatar"
+          alt=""
+        />
+        <span v-else class="nav-avatar" aria-hidden="true">{{ avatarInitial }}</span>
+      </button>
+    </header>
+
+    <!-- Full-Bleed Edge-to-Edge Content Stage (Zero nested panel boxes) -->
+    <div class="main-col" @scroll.capture="handleContentScroll">
+      <main class="content">
+        <Transition v-if="ready" name="page-swap" mode="out-in">
           <KeepAlive>
             <component :is="activeView" :key="viewKey" />
           </KeepAlive>
         </Transition>
       </main>
     </div>
+
     <PlayerBar class="player" />
+    <MobileDock class="mobile-dock-mount" :page="page" @navigate="go" />
     <UpdatePrompt />
     <AppDialog />
-    <!-- 全屏沉浸播放页：盖住侧栏 / 底栏 / 内容，三端一致 -->
+
     <Transition name="np">
       <NowPlayingView v-if="session.nowPlaying" />
     </Transition>
@@ -132,7 +243,6 @@ onUnmounted(() => {
 </template>
 
 <style>
-/* 单栏页切换：轻淡入 + 横向微移（out-in）。 */
 .page-swap-enter-active {
   transition:
     opacity var(--dur) var(--ease-enter),
@@ -140,82 +250,16 @@ onUnmounted(() => {
 }
 .page-swap-leave-active {
   transition:
-    opacity 150ms var(--ease-out),
-    transform 150ms var(--ease-out);
+    opacity 120ms var(--ease-out),
+    transform 120ms var(--ease-out);
 }
 .page-swap-enter-from {
   opacity: 0;
-  transform: translateX(10px);
+  transform: translateY(6px);
 }
 .page-swap-leave-to {
   opacity: 0;
-  transform: translateX(-6px);
-}
-
-/* 双栏浮动面板页（我的歌单 / 播放列表 / 本地音乐）：中栏先落位，右栏错峰 65ms 滑入。
-   外层容器只承载总过渡时长，避免两个独立面板焊成一整块同步出现。 */
-.page-swap-enter-active:is(.pl, .lv) {
-  transition: opacity 290ms linear;
-}
-.page-swap-enter-from:is(.pl, .lv) {
-  opacity: 0.999;
-  transform: none;
-}
-.page-swap-enter-active:is(.pl, .lv) > .side.float-panel,
-.page-swap-enter-active:is(.pl, .lv) > .login-hint.float-panel {
-  transition:
-    opacity 210ms var(--ease-enter) 0ms,
-    transform 210ms var(--ease-enter) 0ms;
-}
-.page-swap-enter-active:is(.pl, .lv) > .body.float-panel {
-  transition:
-    opacity 220ms var(--ease-enter) 65ms,
-    transform 220ms var(--ease-enter) 65ms;
-}
-.page-swap-enter-from:is(.pl, .lv) > .side.float-panel,
-.page-swap-enter-from:is(.pl, .lv) > .login-hint.float-panel {
-  opacity: 0;
-  transform: translateX(8px) scale(0.994);
-}
-.page-swap-enter-from:is(.pl, .lv) > .body.float-panel {
-  opacity: 0;
-  transform: translateX(14px) scale(0.994);
-}
-
-/* 双栏退场：右栏先轻退，中栏晚 25ms 收起 */
-.page-swap-leave-active:is(.pl, .lv) {
-  transition: opacity 170ms linear;
-}
-.page-swap-leave-to:is(.pl, .lv) {
-  opacity: 0.999;
-  transform: none;
-}
-.page-swap-leave-active:is(.pl, .lv) > .body.float-panel {
-  transition:
-    opacity 135ms var(--ease-out) 0ms,
-    transform 135ms var(--ease-out) 0ms;
-}
-.page-swap-leave-active:is(.pl, .lv) > .side.float-panel,
-.page-swap-leave-active:is(.pl, .lv) > .login-hint.float-panel {
-  transition:
-    opacity 135ms var(--ease-out) 25ms,
-    transform 135ms var(--ease-out) 25ms;
-}
-.page-swap-leave-to:is(.pl, .lv) > .body.float-panel {
-  opacity: 0;
-  transform: translateX(-8px);
-}
-.page-swap-leave-to:is(.pl, .lv) > .side.float-panel,
-.page-swap-leave-to:is(.pl, .lv) > .login-hint.float-panel {
-  opacity: 0;
-  transform: translateX(-5px);
-}
-
-@media (max-width: 700px) {
-  .page-swap-enter-active:is(.pl, .lv) > .body.float-panel,
-  .page-swap-leave-active:is(.pl, .lv) > .side.float-panel {
-    transition-delay: 0ms;
-  }
+  transform: translateY(-4px);
 }
 
 .np-enter-active {

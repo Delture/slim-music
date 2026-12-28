@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { dialog } from '../lib/dialog';
 import { isMobile } from '../lib/native';
-// 通用歌曲列表。播放：把当前列表设为「播放队列」从该曲开始（不影响本机播放列表内容）。
-// 虚拟列表：只渲染视口附近行，消除长歌单上下滚动卡顿。
+// 通用歌曲列表（高性能虚拟列表 + 零行级模糊/零逐行 will-change + 触屏底部操作表）
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useAppMenuDismiss } from '../lib/appMenu';
@@ -26,10 +25,10 @@ const PLAY_ON_SINGLE_CLICK = isMobile;
 const props = withDefaults(
   defineProps<{
     tracks: Track[];
-    /** 当前若在某本机播放列表内，右键可「从本列表删除」 */
+    /** 当前若在某本机播放列表内，菜单可「从本列表删除」 */
     localPlaylistId?: string | null;
     showReorder?: boolean;
-    /** 当前若为正在播放队列，右键可「从播放队列删除」 */
+    /** 当前若为正在播放队列，菜单可「从播放队列删除」 */
     queueEditable?: boolean;
   }>(),
   { localPlaylistId: null, showReorder: false, queueEditable: false },
@@ -45,6 +44,7 @@ const menu = reactive({
   x: 0,
   y: 0,
   index: -1,
+  sheet: false,
   /** add | remove | null */
   sub: null as null | 'add' | 'remove',
 });
@@ -53,6 +53,7 @@ const { openMenuAt, closeMenu: hideMenu } = useAppMenuDismiss(menu, menuEl);
 function closeMenu() {
   hideMenu();
   menu.sub = null;
+  menu.sheet = false;
 }
 
 const busy = ref(false);
@@ -63,10 +64,8 @@ const menuTrack = computed(() =>
   menu.index >= 0 ? props.tracks[menu.index] ?? null : null,
 );
 
-/** 只依赖当前曲 id，避免对每行调用 current() */
 const playingId = computed(() => current()?.id ?? null);
 
-/** 当前播放曲在本列表（筛选后）中的下标；不在列表里为 -1 */
 const playingIndex = computed(() => {
   const id = playingId.value;
   if (id == null) return -1;
@@ -81,7 +80,6 @@ const playingIndex = computed(() => {
 const viewH = ref(0);
 const scrollMargin = ref(0);
 const scrollPaddingBottom = ref(0);
-/** 当前播放行是否已完整落在可见区内（在的话隐藏按钮） */
 const playingInView = ref(true);
 
 const LOCATE_PAD = 72;
@@ -97,7 +95,6 @@ function updatePlayingInView() {
   const top = scrollMargin.value + idx * size;
   const viewTop = el.scrollTop;
   const viewBottom = viewTop + viewH.value;
-  // offsetTop 和 clientHeight 按整数像素取值，留 1px 给布局舍入。
   playingInView.value = top >= viewTop - 1 && top + size <= viewBottom + 1;
 }
 
@@ -121,7 +118,6 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-// 使用布局坐标，避免页面过渡动画的缩放和滚动位置影响列表偏移。
 function layoutTop(el: HTMLElement): number {
   let top = el.offsetTop;
   for (let parent = el.offsetParent; parent instanceof HTMLElement; parent = parent.offsetParent) {
@@ -130,18 +126,17 @@ function layoutTop(el: HTMLElement): number {
   return top;
 }
 
-useNarrow();
+const narrow = useNarrow();
 function estimateRowSize() {
-  /* cover + equal vertical padding — cover must not touch row bg edges */
-  return isNarrowViewport() ? 64 : 60;
+  return isNarrowViewport() ? 64 : 58;
 }
 
-/** KeepAlive 失活时暂停虚拟列表，激活后重新绑定滚动容器并同步视口与偏移 */
 const active = ref(true);
 let deactivated = false;
 let savedScrollTop = 0;
 let ownsScrollEl = false;
 let layoutRaf: number | null = null;
+let scrollTickRaf = 0;
 
 const virtualizer = useVirtualizer(
   computed(() => ({
@@ -149,7 +144,7 @@ const virtualizer = useVirtualizer(
     getScrollElement: () => scrollEl.value,
     initialOffset: () => scrollEl.value?.scrollTop ?? 0,
     estimateSize: estimateRowSize,
-    overscan: 12,
+    overscan: narrow.value ? 6 : 10,
     paddingEnd: LOCATE_PAD,
     scrollMargin: scrollMargin.value,
     enabled: active.value && scrollEl.value !== null,
@@ -158,7 +153,6 @@ const virtualizer = useVirtualizer(
 );
 
 const virtualRows = computed(() => virtualizer.value.getVirtualItems());
-// 失活时停止渲染行，保留占位高度供双栏页恢复滚动位置。
 const totalSize = computed<number>((previous) =>
   scrollEl.value ? virtualizer.value.getTotalSize() : previous ?? 0,
 );
@@ -171,10 +165,18 @@ function cancelLayoutSync() {
     window.cancelAnimationFrame(layoutRaf);
     layoutRaf = null;
   }
+  if (scrollTickRaf) {
+    window.cancelAnimationFrame(scrollTickRaf);
+    scrollTickRaf = 0;
+  }
 }
 
 function onListScroll() {
-  updatePlayingInView();
+  if (scrollTickRaf) return;
+  scrollTickRaf = window.requestAnimationFrame(() => {
+    scrollTickRaf = 0;
+    updatePlayingInView();
+  });
 }
 
 function syncScrollLayout() {
@@ -183,7 +185,7 @@ function syncScrollLayout() {
   if (!el || !root) return;
   viewH.value = el.clientHeight;
   scrollMargin.value = layoutTop(root) - layoutTop(el) - el.clientTop;
-  scrollPaddingBottom.value = parseFloat(getComputedStyle(el).paddingBottom);
+  scrollPaddingBottom.value = parseFloat(getComputedStyle(el).paddingBottom) || 0;
   updatePlayingInView();
 }
 
@@ -198,7 +200,6 @@ function bindScrollEl(el: HTMLElement | null) {
     if (typeof ResizeObserver !== 'undefined') {
       scrollRo = new ResizeObserver(syncScrollLayout);
       scrollRo.observe(el);
-      // 搜索前一段的结果增减时，共享视口的大小不变，后一段的起点仍会移动。
       for (let node = rootEl.value; node && node !== el; node = node.parentElement) {
         scrollRo.observe(node);
       }
@@ -242,7 +243,6 @@ onDeactivated(() => {
   cancelLayoutSync();
   const el = scrollEl.value;
   savedScrollTop = el?.scrollTop ?? 0;
-  // .content 是 App 级共享滚动容器，只恢复页面私有滚动容器（如 .tracks-scroll）的位置
   ownsScrollEl = !!el && !el.classList.contains('content');
   active.value = false;
   scrollEl.value = null;
@@ -278,7 +278,8 @@ watch(playingIndex, () => void nextTick(updatePlayingInView));
 function playAt(i: number) {
   playList(props.tracks, i);
 }
-async function openMenu(e: MouseEvent, i: number) {
+
+async function openMenu(e: MouseEvent, i: number, forceSheet = false) {
   if (!localPl.loaded) {
     try {
       await refreshLocalPlaylists();
@@ -288,12 +289,20 @@ async function openMenu(e: MouseEvent, i: number) {
   }
   menu.index = i;
   menu.sub = null;
+  if (forceSheet || narrow.value) {
+    menu.sheet = true;
+    menu.show = true;
+    return;
+  }
+  menu.sheet = false;
   openMenuAt(e);
 }
+
 function copyName() {
   const t = menuTrack.value;
   if (t) void navigator.clipboard.writeText(`${t.title} - ${t.artists.join('/')}`);
 }
+
 async function onLike(t: Track, e: Event) {
   e.stopPropagation();
   if (t.ncmId == null || !session.profile) return;
@@ -351,7 +360,7 @@ function move(i: number, dir: -1 | 1) {
             v-if="showLocate"
             key="locate"
             type="button"
-            class="locate"
+            class="locate lg-glass"
             title="定位到当前播放"
             aria-label="定位到当前播放"
             @click="locatePlaying"
@@ -361,12 +370,13 @@ function move(i: number, dir: -1 | 1) {
         </Transition>
       </div>
     </Teleport>
+
     <div v-if="tracks.length" class="virt" :style="{ height: totalSize + 'px' }">
       <div
         v-for="vRow in virtualRows"
         :key="String(vRow.key)"
         class="row"
-        :class="{ playing: playingId === tracks[vRow.index]?.id }"
+        :class="{ playing: playingId === tracks[vRow.index]?.id, 'has-ord': showReorder }"
         :data-index="vRow.index"
         :style="{
           position: 'absolute',
@@ -380,36 +390,64 @@ function move(i: number, dir: -1 | 1) {
         @dblclick="playAt(vRow.index)"
         @contextmenu.prevent="openMenu($event, vRow.index)"
       >
-        <button class="no" title="从这首开始播放" @click.stop="playAt(vRow.index)">
-          <span class="n">{{ vRow.index + 1 }}</span
-          ><span class="p"><Icon name="play" :size="12" /></span>
+        <button class="no" type="button" title="从这首开始播放" @click.stop="playAt(vRow.index)">
+          <span class="n">{{ vRow.index + 1 }}</span>
+          <span class="p"><Icon name="play" :size="12" /></span>
         </button>
+
         <CoverThumb
           :src="tracks[vRow.index]?.cover"
+          size="120y120"
           @click="playAt(vRow.index)"
         />
+
         <div class="main">
           <div class="title">{{ tracks[vRow.index].title }}</div>
-          <div class="sub">{{ tracks[vRow.index].artists.join(' / ') || '未知歌手' }}</div>
+          <div class="sub">
+            <span class="artist-text">{{ tracks[vRow.index].artists.join(' / ') || '未知歌手' }}</span>
+            <span class="mobile-src">· {{ tracks[vRow.index].source === 'local' ? '本地' : '网易云' }}</span>
+          </div>
         </div>
+
         <div class="album">{{ tracks[vRow.index].album }}</div>
-        <SourceBadge :source="tracks[vRow.index].source" />
-        <button
-          v-if="tracks[vRow.index].source === 'netease'"
-          class="heart"
-          :class="{ on: isLiked(tracks[vRow.index].ncmId), hide: !session.profile }"
-          title="喜欢"
-          @click="onLike(tracks[vRow.index], $event)"
-        >
-          <Icon :name="isLiked(tracks[vRow.index].ncmId) ? 'heart-solid' : 'heart'" :size="14" />
-        </button>
-        <span v-else class="heart spacer"></span>
+
+        <div class="src-col">
+          <SourceBadge :source="tracks[vRow.index].source" variant="icon" />
+        </div>
+
+        <div class="row-right-btns">
+          <button
+            v-if="tracks[vRow.index].source === 'netease'"
+            type="button"
+            class="heart"
+            :class="{ on: isLiked(tracks[vRow.index].ncmId), hide: !session.profile }"
+            :title="isLiked(tracks[vRow.index].ncmId) ? '取消喜欢' : '喜欢'"
+            :aria-label="isLiked(tracks[vRow.index].ncmId) ? '取消喜欢' : '喜欢'"
+            @click="onLike(tracks[vRow.index], $event)"
+          >
+            <Icon :name="isLiked(tracks[vRow.index].ncmId) ? 'heart-solid' : 'heart'" :size="15" />
+          </button>
+          <span v-else class="heart spacer"></span>
+
+          <button
+            type="button"
+            class="more-btn"
+            title="更多操作"
+            aria-label="更多操作"
+            @click.stop="openMenu($event, vRow.index, narrow)"
+          >
+            <Icon name="more" :size="16" />
+          </button>
+        </div>
+
         <div class="dur">{{ fmtTime(tracks[vRow.index].durationMs / 1000) }}</div>
+
         <div v-if="showReorder" class="ord">
           <button
             type="button"
             :disabled="vRow.index === 0"
             title="上移"
+            aria-label="上移"
             @click.stop="move(vRow.index, -1)"
           >
             <Icon name="chevron-up" :size="12" />
@@ -418,6 +456,7 @@ function move(i: number, dir: -1 | 1) {
             type="button"
             :disabled="vRow.index === tracks.length - 1"
             title="下移"
+            aria-label="下移"
             @click.stop="move(vRow.index, 1)"
           >
             <Icon name="chevron-down" :size="12" />
@@ -427,48 +466,113 @@ function move(i: number, dir: -1 | 1) {
     </div>
     <div v-else class="empty">暂无歌曲</div>
 
+    <!-- Desktop Context Menu / Mobile Liquid Glass Action Sheet -->
     <Teleport to="body">
-    <Transition name="sm-pop">
-    <div
-      v-if="menu.show"
-      ref="menuEl"
-      class="sm-ctx menu"
-      :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
-      @click.stop
-      @pointerdown.stop
-    >
-      <template v-if="!menu.sub">
-        <div @click="playAt(menu.index); closeMenu()">从这首开始播放</div>
-        <div @click="enqueue(tracks[menu.index]); closeMenu()">添加到播放队列末尾</div>
+      <Transition name="sm-pop">
         <div
-          v-if="queueEditable"
-          @click="emit('remove', menu.index); closeMenu()"
-        >从播放队列删除</div>
-        <div
-          v-if="menuTrack?.source === 'netease' && session.profile"
-          @click="onLike(menuTrack!, $event); closeMenu()"
+          v-if="menu.show && menu.sheet"
+          class="sheet-backdrop"
+          @click="closeMenu"
+          @pointerdown.self="closeMenu"
         >
-          {{ isLiked(menuTrack?.ncmId) ? '取消喜欢' : '喜欢' }}
+          <div
+            ref="menuEl"
+            class="touch-sheet lg-glass lg-glass--strong"
+            role="dialog"
+            aria-label="歌曲操作"
+            @click.stop
+            @pointerdown.stop
+          >
+            <div v-if="menuTrack" class="sheet-head">
+              <div class="sheet-title">{{ menuTrack.title }}</div>
+              <div class="sheet-sub">
+                {{ menuTrack.artists.join(' / ') || '未知歌手' }} · {{ menuTrack.source === 'local' ? '本地音乐' : '网易云音乐' }}
+              </div>
+            </div>
+            <template v-if="!menu.sub">
+              <button type="button" class="sheet-item" @click="playAt(menu.index); closeMenu()">从这首开始播放</button>
+              <button type="button" class="sheet-item" @click="enqueue(tracks[menu.index]); closeMenu()">添加到播放队列末尾</button>
+              <button
+                v-if="queueEditable"
+                type="button"
+                class="sheet-item sheet-danger"
+                @click="emit('remove', menu.index); closeMenu()"
+              >从播放队列删除</button>
+              <button
+                v-if="menuTrack?.source === 'netease' && session.profile"
+                type="button"
+                class="sheet-item"
+                @click="onLike(menuTrack!, $event); closeMenu()"
+              >
+                {{ isLiked(menuTrack?.ncmId) ? '取消喜欢' : '喜欢' }}
+              </button>
+              <button type="button" class="sheet-item" @click="menu.sub = 'add'">添加到播放列表 ▸</button>
+              <button type="button" class="sheet-item" @click="menu.sub = 'remove'">从播放列表删除 ▸</button>
+              <button
+                v-if="localPlaylistId"
+                type="button"
+                class="sheet-item sheet-danger"
+                @click="removeFrom(localPlaylistId, true)"
+              >从当前播放列表删除</button>
+              <button type="button" class="sheet-item" @click="copyName(); closeMenu()">复制歌名</button>
+            </template>
+            <template v-else-if="menu.sub === 'add'">
+              <button type="button" class="sheet-item sheet-muted" @click="menu.sub = null">◂ 返回</button>
+              <div v-if="!localPl.lists.length" class="sheet-empty">还没有播放列表，请先在「队列」里新建</div>
+              <button v-for="p in localPl.lists" :key="p.id" type="button" class="sheet-item" @click="addTo(p.id)">
+                {{ p.name }}
+              </button>
+            </template>
+            <template v-else>
+              <button type="button" class="sheet-item sheet-muted" @click="menu.sub = null">◂ 返回</button>
+              <div v-if="!localPl.lists.length" class="sheet-empty">还没有播放列表</div>
+              <button v-for="p in localPl.lists" :key="p.id" type="button" class="sheet-item" @click="removeFrom(p.id, false)">
+                {{ p.name }}
+              </button>
+            </template>
+            <button type="button" class="sheet-item sheet-cancel" @click="closeMenu">取消</button>
+          </div>
         </div>
-        <div class="has-sub" @click="menu.sub = 'add'">添加到播放列表 ▸</div>
-        <div class="has-sub" @click="menu.sub = 'remove'">从播放列表删除 ▸</div>
-        <div v-if="localPlaylistId" @click="removeFrom(localPlaylistId, true)">从当前播放列表删除</div>
-        <div @click="copyName(); closeMenu()">复制歌名</div>
-      </template>
-      <template v-else-if="menu.sub === 'add'">
-        <div class="back" @click="menu.sub = null">◂ 返回</div>
-        <div v-if="!localPl.lists.length" class="muted-item">还没有播放列表，请先在「播放列表」里新建</div>
-        <div v-for="p in localPl.lists" :key="p.id" @click="addTo(p.id)">{{ p.name }}</div>
-      </template>
-      <template v-else>
-        <div class="back" @click="menu.sub = null">◂ 返回</div>
-        <div v-if="!localPl.lists.length" class="muted-item">还没有播放列表</div>
-        <div v-for="p in localPl.lists" :key="p.id" @click="removeFrom(p.id, false)">
-          {{ p.name }}
+      </Transition>
+
+      <Transition name="sm-pop">
+        <div
+          v-if="menu.show && !menu.sheet"
+          ref="menuEl"
+          class="sm-ctx menu"
+          :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+          @click.stop
+          @pointerdown.stop
+        >
+          <template v-if="!menu.sub">
+            <div @click="playAt(menu.index); closeMenu()">从这首开始播放</div>
+            <div @click="enqueue(tracks[menu.index]); closeMenu()">添加到播放队列末尾</div>
+            <div v-if="queueEditable" @click="emit('remove', menu.index); closeMenu()">从播放队列删除</div>
+            <div
+              v-if="menuTrack?.source === 'netease' && session.profile"
+              @click="onLike(menuTrack!, $event); closeMenu()"
+            >
+              {{ isLiked(menuTrack?.ncmId) ? '取消喜欢' : '喜欢' }}
+            </div>
+            <div class="has-sub" @click="menu.sub = 'add'">添加到播放列表 ▸</div>
+            <div class="has-sub" @click="menu.sub = 'remove'">从播放列表删除 ▸</div>
+            <div v-if="localPlaylistId" @click="removeFrom(localPlaylistId, true)">从当前播放列表删除</div>
+            <div @click="copyName(); closeMenu()">复制歌名</div>
+          </template>
+          <template v-else-if="menu.sub === 'add'">
+            <div class="back" @click="menu.sub = null">◂ 返回</div>
+            <div v-if="!localPl.lists.length" class="muted-item">还没有播放列表，请先在「播放列表」里新建</div>
+            <div v-for="p in localPl.lists" :key="p.id" @click="addTo(p.id)">{{ p.name }}</div>
+          </template>
+          <template v-else>
+            <div class="back" @click="menu.sub = null">◂ 返回</div>
+            <div v-if="!localPl.lists.length" class="muted-item">还没有播放列表</div>
+            <div v-for="p in localPl.lists" :key="p.id" @click="removeFrom(p.id, false)">
+              {{ p.name }}
+            </div>
+          </template>
         </div>
-      </template>
-    </div>
-    </Transition>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -480,7 +584,7 @@ function move(i: number, dir: -1 | 1) {
   position: relative;
 }
 .locate-slot {
-  --locate-size: 40px;
+  --locate-size: 42px;
   --locate-inset: 16px;
   position: sticky;
   bottom: 0;
@@ -493,216 +597,195 @@ function move(i: number, dir: -1 | 1) {
   pointer-events: auto;
   position: absolute;
   right: var(--locate-inset);
-  /* 末尾锚点在内容区，扣除容器的下内边距，使按钮距视口底边保持固定。 */
-  bottom: calc(var(--locate-inset) - var(--locate-scroll-padding));
+  bottom: calc(var(--locate-inset) + 84px - var(--locate-scroll-padding));
   width: var(--locate-size);
   height: var(--locate-size);
   min-width: var(--locate-size);
   min-height: var(--locate-size);
   padding: 0;
   border-radius: 50%;
-  border: 0.5px solid var(--border);
-  background: color-mix(in srgb, var(--panel-bg) 88%, transparent);
-  box-shadow: var(--elev-2);
-  color: var(--text-secondary);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   line-height: 0;
-  transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift),
-    box-shadow var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift),
-    opacity var(--dur-fast) var(--ease-swift);
-}
-.locate:hover {
-  color: var(--accent);
-  background: var(--panel-bg);
-  box-shadow: var(--elev-2);
 }
 .locate:active {
-  transform: scale(0.96);
+  transform: scale(0.94);
 }
 .locate-in-enter-active,
 .locate-in-leave-active {
-  transition:
-    opacity var(--dur) var(--ease-swift),
-    transform var(--dur) var(--ease-swift);
+  transition: opacity var(--dur) var(--ease-swift), transform var(--dur) var(--ease-swift);
 }
 .locate-in-enter-from,
 .locate-in-leave-to {
   opacity: 0;
   transform: scale(0.92);
 }
-@media (max-width: 700px) {
-  .locate-slot {
-    --locate-size: 44px;
-    --locate-inset: 12px;
-  }
-}
+
 .virt {
   width: 100%;
   position: relative;
   contain: layout style;
 }
+
+/* Content Layer Track Row: 0 backdrop-filter, 0 per-row will-change, strict containment */
 .row {
   display: grid;
-  grid-template-columns: 40px 44px minmax(0, 1fr) minmax(0, 22%) 56px 32px 52px;
-  gap: var(--row-gap);
+  grid-template-columns: 34px 42px minmax(0, 1fr) minmax(0, 22%) 28px 68px 48px;
+  gap: 10px;
   align-items: center;
-  /* Equal top/bottom padding so cover is optically centered and never clips row bg */
-  padding: var(--space-3) var(--row-px);
-  border-radius: var(--row-radius);
+  padding: 0 10px;
+  border-radius: 10px;
   user-select: none;
   min-width: 0;
   box-sizing: border-box;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
-  /* Avoid paint storms while scrolling long lists; never transition transform on virtualized rows */
-  will-change: transform;
-  transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift);
+  contain: layout paint style;
+  transition: background-color var(--dur-fast) var(--ease-swift);
 }
-.row:has(.ord) {
-  grid-template-columns: 40px 48px minmax(0, 1fr) minmax(0, 20%) 56px 32px 52px 22px;
-  padding-right: calc(var(--row-px) + var(--scrollbar-size, 10px));
+.row.has-ord {
+  grid-template-columns: 34px 42px minmax(0, 1fr) minmax(0, 18%) 28px 68px 48px 24px;
 }
-.row:hover {
-  background: var(--fill-secondary);
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover {
+    background: var(--hover);
+  }
 }
 .row.playing {
-  background: var(--selected);
-  box-shadow: none;
-}
-.row.playing::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 14px;
-  bottom: 14px;
-  width: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  pointer-events: none;
+  background: var(--accent-soft);
 }
 .row.playing .title {
-  color: var(--text);
-  font-weight: 650;
-  transition: color var(--dur-fast) var(--ease-swift), font-weight var(--dur-fast) var(--ease-swift);
+  color: var(--accent);
+  font-weight: 600;
 }
+
 .no {
   background: none;
   border: 0;
   color: var(--muted);
   cursor: pointer;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius);
+  border-radius: 8px;
   line-height: 0;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  opacity: 0.7;
+  font-size: 12.5px;
 }
 .no .p {
   display: none;
   color: var(--accent);
 }
-.row:hover .no .n {
-  display: none;
+@media (hover: hover) and (pointer: fine) {
+  .row:hover .no .n { display: none; }
+  .row:hover .no .p { display: inline-flex; }
 }
-.row:hover .no .p {
-  display: inline-flex;
-}
-.row:hover .no {
-  background: var(--hover);
-  opacity: 1;
-}
-/* cover via CoverThumb */
+
 .main {
   min-width: 0;
   overflow: hidden;
 }
 .title {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-.title,
-.sub,
-.album {
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  min-width: 0;
-}
-.sub,
-.album,
-.dur {
-  color: var(--text-secondary);
-  font-size: 13px;
-  opacity: 0.85;
 }
 .sub {
   margin-top: 2px;
   font-size: 12px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
+.artist-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mobile-src {
+  display: none;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .album {
   min-width: 0;
-  font-size: 14px;
-  opacity: 0.78;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.heart {
+
+.src-col {
+  display: grid;
+  place-items: center;
+}
+
+.row-right-btns {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.heart,
+.more-btn {
   background: none;
   border: 0;
   color: var(--muted);
   cursor: pointer;
   padding: 0;
   line-height: 0;
-  opacity: 0;
   border-radius: 50%;
-  width: var(--icon-btn);
-  min-width: var(--icon-btn);
-  height: var(--icon-btn);
-  min-height: var(--icon-btn);
-  transition:
-    opacity var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift),
-    background var(--dur-fast) var(--ease-swift);
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.row:hover .heart,
-.heart.on {
-  opacity: 1;
+.heart { opacity: 0; }
+.more-btn { opacity: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .row:hover .heart,
+  .row:hover .more-btn { opacity: 1; }
+  .heart:hover,
+  .more-btn:hover { background: var(--hover); color: var(--text); }
 }
-.heart.on {
-  color: var(--accent);
-}
-.heart.hide {
-  visibility: hidden;
-}
-.heart.spacer {
-  visibility: hidden;
-  pointer-events: none;
-}
+.heart.on { opacity: 1; color: var(--accent); }
+.heart.hide,
+.heart.spacer { visibility: hidden; pointer-events: none; }
+
 .dur {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--muted);
 }
+
 .ord {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  align-self: center;
   gap: 0;
   width: 100%;
-  height: auto;
   line-height: 0;
 }
 .ord button {
@@ -715,9 +798,6 @@ function move(i: number, dir: -1 | 1) {
   line-height: 0;
   width: 22px;
   height: 16px;
-  /* Defeat global `button { min-height: var(--btn-h); height: var(--btn-h) }`
-     (32px, 44px on mobile). Without min-height: 0 the two controls fill the
-     60px row, overflow into neighbors, and make the track look off-center. */
   min-width: 0;
   min-height: 0;
   max-height: 16px;
@@ -726,77 +806,173 @@ function move(i: number, dir: -1 | 1) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius);
+  border-radius: 6px;
   opacity: 0.8;
   transform: none;
-}
-.ord button:active:not(:disabled) {
-  transform: none;
-}
-.ord button :deep(.icon) {
-  vertical-align: 0;
-}
-.ord button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--hover);
-  opacity: 1;
 }
 .ord button:disabled {
   opacity: 0.28;
   cursor: default;
 }
+
 .empty {
   color: var(--muted);
   padding: var(--empty-pad);
   text-align: center;
-  font-size: 15px;
+  font-size: 14px;
 }
+
 .menu {
   min-width: 200px;
   max-height: 70vh;
   overflow: auto;
 }
-.menu .back {
-  color: var(--muted);
-  font-size: 13px;
+.menu .back { color: var(--muted); font-size: 13px; }
+.menu .muted-item { color: var(--muted); cursor: default; font-size: 13px; }
+
+/* Touch Action Sheet */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px calc(14px + env(safe-area-inset-bottom, 0px));
 }
-.menu .muted-item {
-  color: var(--muted);
-  cursor: default;
-  font-size: 13px;
+.touch-sheet {
+  width: 100%;
+  max-width: 420px;
+  max-height: 75dvh;
+  overflow-y: auto;
+  border-radius: 24px;
+  padding: 14px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.menu .muted-item:hover {
+.sheet-head {
+  padding: 4px 12px 12px;
+  border-bottom: 0.5px solid var(--border);
+  margin-bottom: 4px;
+}
+.sheet-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet-item {
+  width: 100%;
+  min-height: 46px;
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 12px;
   background: transparent;
+  justify-content: flex-start;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+.sheet-item:active { background: var(--lg-lens-fill); }
+.sheet-danger { color: var(--btn-danger-fg); }
+.sheet-muted { color: var(--muted); }
+.sheet-cancel {
+  justify-content: center;
+  margin-top: 4px;
+  border-top: 0.5px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-secondary);
+}
+.sheet-empty {
+  padding: 14px 12px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
-@media (max-width: 700px) {
+/* Narrow Desktop (<= 960px): Hide album column so 800px window & split panes NEVER crush titles */
+@media (max-width: 960px) and (min-width: 701px) {
   .row {
-    grid-template-columns: 48px minmax(0, 1fr) 44px;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-1);
-    contain-intrinsic-size: auto 64px;
+    grid-template-columns: 30px 42px minmax(0, 1fr) 26px 68px 46px;
+  }
+  .row.has-ord {
+    grid-template-columns: 30px 42px minmax(0, 1fr) 26px 68px 46px 24px;
+  }
+  .album {
+    display: none;
+  }
+}
+
+/* Mobile (<= 700px): Full-bleed edge-to-edge rows + touch-friendly actions */
+@media (max-width: 700px) {
+  .locate-slot {
+    --locate-size: 44px;
+    --locate-inset: 12px;
+  }
+  .locate {
+    bottom: calc(144px + env(safe-area-inset-bottom, 0px) - var(--locate-scroll-padding));
+  }
+  .row {
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 0 2px 0 4px;
+    border-radius: 0;
+  }
+  .row::after {
+    content: '';
+    position: absolute;
+    left: 62px;
+    right: 6px;
+    bottom: 0;
+    height: 0.5px;
+    background: var(--border);
+    pointer-events: none;
+  }
+  .row.playing {
+    background: var(--selected);
+    border-radius: 10px;
+  }
+  .row.has-ord {
+    grid-template-columns: 46px minmax(0, 1fr) auto 26px;
   }
   .row .no,
   .row .album,
   .row .dur,
-  .row > .badge {
+  .row .src-col {
     display: none;
   }
-  .row:has(.ord) {
-    grid-template-columns: 48px minmax(0, 1fr) 44px 22px;
-    padding-right: calc(var(--space-1) + var(--scrollbar-size, 10px));
+  .mobile-src {
+    display: inline;
   }
   :deep(.cover-thumb) {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
+    border-radius: 9px;
   }
-  .heart {
-    min-width: 44px;
+  .title {
+    font-size: 15.5px;
+  }
+  .heart,
+  .more-btn {
+    width: 40px;
+    min-width: 40px;
+    height: 44px;
     min-height: 44px;
     opacity: 1;
   }
-  .title {
-    font-size: 16px;
+  .heart.spacer {
+    display: none;
   }
 }
 </style>

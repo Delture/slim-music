@@ -127,7 +127,7 @@ describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
 
   it('v0.12.14 回归: Vue scoped 样式不可通过子组件根节点类名透传误命中', () => {
     // 已知有意通过父级样式定制的子组件根类名白名单
-    const ALLOWED = new Set(['TrackList->CoverThumb:.cover-thumb', 'TrackList->SourceBadge:.badge']);
+    const ALLOWED = new Set(['TrackList->CoverThumb:.cover-thumb']);
     const files = walkVue(resolve(ROOT, 'src'));
     const info = new Map<
       string,
@@ -183,5 +183,29 @@ describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
       }
     }
     expect(collisions).toEqual([]);
+  });
+
+  it('Liquid Glass 与 60fps 性能门禁: 禁止列表行模糊/逐行 will-change、全屏 blur(64px)、SeekBar 写 style.left 及播放条标题行塞来源药丸', () => {
+    const trackList = read('src/components/TrackList.vue');
+    expect(trackList).not.toMatch(/\.row\s*\{[^}]*will-change:/);
+    expect(trackList).not.toMatch(/\.row\s*\{[^}]*backdrop-filter:/);
+    expect(trackList).not.toMatch(/\.row\s*\{[^}]*content-visibility:\s*auto/);
+
+    const nowPlaying = read('src/views/NowPlayingView.vue');
+    expect(nowPlaying).not.toContain('blur(64px)');
+    expect(nowPlaying).not.toMatch(/\.np\s*\{[^}]*will-change:/);
+
+    const seekBar = read('src/components/SeekBar.vue')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    expect(seekBar).not.toContain('style.left');
+
+    const playerBar = read('src/components/PlayerBar.vue');
+    expect(playerBar).toContain('variant="corner"');
+    expect(playerBar).not.toMatch(/<div[^>]*class="dp-title"[^>]*>[\s\S]*?<SourceBadge/);
+
+    const styleCss = read('src/style.css');
+    expect(styleCss).toContain('--bg-window: #1f1f1f');
+    expect(styleCss).toContain('prefers-reduced-transparency');
   });
 });

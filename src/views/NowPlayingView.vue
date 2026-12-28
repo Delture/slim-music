@@ -24,7 +24,6 @@ import { findActiveLyricIndex } from '../lib/playbackCore';
 import { loadLocalLyricCached, loadLyricCached, peekLyric } from '../lib/lyrics';
 import type { LyricLine } from '../lib/types';
 import Icon from '../components/Icon.vue';
-import SourceBadge from '../components/SourceBadge.vue';
 import SeekBar from '../components/SeekBar.vue';
 
 const lines = ref<LyricLine[]>([]);
@@ -407,12 +406,6 @@ onUnmounted(() => {
     @touchend="onTouchEnd"
     @touchcancel="onTouchEnd"
   >
-    <div
-      v-if="t?.cover && badCover !== t.cover"
-      class="np-bg"
-      :style="{ backgroundImage: `url(${coverSrc(t.cover, '500y500')})` }"
-      aria-hidden="true"
-    ></div>
     <!-- 桌面沉浸：顶栏全宽拖拽条（返回键在其下方，保持可点） -->
     <div
       class="np-title-drag"
@@ -438,7 +431,7 @@ onUnmounted(() => {
       </button>
     </div>
     <div class="top">
-      <button class="back" type="button" aria-label="返回" title="返回" @click="closeNowPlaying">
+      <button class="back lg-glass" type="button" aria-label="返回" title="返回" @click="closeNowPlaying">
         <Icon name="chevron-left" :size="18" />
       </button>
       <div class="grab" data-tauri-drag-region aria-hidden="true"></div>
@@ -453,6 +446,7 @@ onUnmounted(() => {
             :key="t.cover"
             :src="coverSrc(t.cover, '500y500')"
             class="cover"
+            decoding="async"
             @error="badCover = t.cover"
           />
           <div v-else key="ph" class="cover ph"><Icon name="music" :size="56" /></div>
@@ -461,14 +455,15 @@ onUnmounted(() => {
           <div class="meta-info">
             <div class="title">
               <span class="title-text" :title="t?.title ?? '未在播放'">{{ t?.title ?? '未在播放' }}</span>
-              <SourceBadge v-if="t" :source="t.source" />
             </div>
-            <div class="sub" :title="(t?.artists ?? []).join(' / ')">{{ (t?.artists ?? []).join(' / ') }}</div>
+            <div class="sub" :title="(t?.artists ?? []).join(' / ')">
+              {{ (t?.artists ?? []).join(' / ') || '未知歌手' }}<template v-if="t"> · {{ t.source === 'local' ? '本地音乐' : '网易云音乐' }}</template>
+            </div>
           </div>
           <button
             v-if="t?.source === 'netease' && session.profile"
             type="button"
-            class="like"
+            class="like lg-glass"
             :class="{ on: isLiked(t.ncmId) }"
             :aria-pressed="isLiked(t.ncmId)"
             :aria-label="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
@@ -502,10 +497,10 @@ onUnmounted(() => {
             <Icon name="shuffle" :size="18" />
           </button>
           <button title="上一首" @click="prev"><Icon name="previous" :size="22" /></button>
-          <button class="play-toggle" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
+          <button class="play-toggle lg-glass" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
             <Icon
               :name="player.playing ? 'pause' : 'play'"
-              :size="26"
+              :size="24"
               :class="{ 'play-icon': !player.playing }"
             />
           </button>
@@ -534,49 +529,38 @@ onUnmounted(() => {
   background: var(--bg-window);
   display: flex;
   flex-direction: column;
-  padding: calc(20px + env(safe-area-inset-top)) 36px calc(24px + env(safe-area-inset-bottom));
+  padding: calc(18px + env(safe-area-inset-top, 0px)) max(36px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(36px, env(safe-area-inset-left, 0px));
   overflow: hidden;
   box-sizing: border-box;
   transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
-  will-change: transform, opacity;
 }
 .top {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
   flex-shrink: 0;
   position: relative;
   z-index: 2;
 }
-/* Back: bare icon like play/pause — no gray square/pill fill */
 .back {
   justify-self: start;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
-  gap: 0;
-  background: transparent;
-  border: 0;
-  color: var(--text-secondary);
-  cursor: pointer;
-  border-radius: var(--btn-radius);
-  font-weight: 550;
-  line-height: 0;
-  transition: background var(--dur-fast) var(--ease-swift), color var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift);
-}
-.back:hover {
   color: var(--text);
-  background: var(--fill-secondary);
+  cursor: pointer;
+  border-radius: 50%;
+  line-height: 0;
+  transition: transform var(--dur-fast) var(--ease-swift);
 }
 .back:active {
-  transform: scale(0.97);
+  transform: scale(0.92);
 }
 .grab {
   width: 36px;
@@ -686,17 +670,16 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: 44px;
   height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   margin: 0;
   padding: 0;
   line-height: 0;
-  background: none;
-  border: 0;
   color: var(--text-secondary);
   cursor: pointer;
-  border-radius: var(--btn-radius);
-  transition: color var(--dur-fast) var(--ease-swift), transform var(--dur-fast) var(--ease-swift), background var(--dur-fast) var(--ease-swift);
+  border-radius: 50%;
+  transition: color var(--dur-fast) var(--ease-swift), transform var(--dur-fast) var(--ease-swift);
 }
-.like:hover { background: var(--fill-secondary); color: var(--text); }
 .like:active {
   transform: scale(0.9);
 }
@@ -775,18 +758,6 @@ onUnmounted(() => {
   color: var(--muted);
   text-align: center;
 }
-.np-bg {
-  position: absolute;
-  inset: -72px;
-  background-size: cover;
-  background-position: center;
-  filter: blur(64px) saturate(1.3);
-  opacity: 0.28;
-  transform: scale(1.08);
-  pointer-events: none;
-  z-index: 0;
-}
-[data-theme='light'] .np-bg { opacity: 0.18; }
 .np > .top,
 .np > .stage {
   position: relative;
@@ -842,15 +813,14 @@ onUnmounted(() => {
   opacity: 1;
   color: var(--accent);
 }
-/* Play/pause: same chrome as prev/next — no filled disc/circle behind the icon */
 .ctrls .play-toggle {
   opacity: 1;
   color: var(--text);
-  background: transparent;
-}
-.ctrls .play-toggle:hover {
-  background: var(--fill-secondary);
-  opacity: 1;
+  width: 58px;
+  min-width: 58px;
+  height: 58px;
+  min-height: 58px;
+  border-radius: 50%;
 }
 .ctrls .play-toggle .play-icon {
   transform: translateX(var(--play-optical-x));
@@ -873,28 +843,30 @@ onUnmounted(() => {
 
 @media (max-width: 700px) {
   .np {
-    padding: calc(10px + env(safe-area-inset-top)) 18px calc(14px + env(safe-area-inset-bottom));
+    padding: calc(10px + env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
   }
   .back {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-    min-height: 40px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
   .top {
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   .cover {
-    width: 96px;
-    height: 96px;
-    max-height: 96px;
+    width: 80px;
+    height: 80px;
+    max-height: 80px;
   }
   .ctrls {
-    gap: 24px;
+    gap: 20px;
   }
   .ctrls .play-toggle {
-    min-width: 48px;
-    min-height: 48px;
+    width: 58px;
+    min-width: 58px;
+    height: 58px;
+    min-height: 58px;
   }
 }
 
