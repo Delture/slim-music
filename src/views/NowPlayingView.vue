@@ -458,15 +458,20 @@ onUnmounted(() => {
           <div v-else key="ph" class="cover ph"><Icon name="music" :size="56" /></div>
         </Transition>
         <div class="meta">
-          <div class="title">
-            {{ t?.title ?? '未在播放' }}
-            <SourceBadge v-if="t" :source="t.source" />
+          <div class="meta-info">
+            <div class="title">
+              <span class="title-text" :title="t?.title ?? '未在播放'">{{ t?.title ?? '未在播放' }}</span>
+              <SourceBadge v-if="t" :source="t.source" />
+            </div>
+            <div class="sub" :title="(t?.artists ?? []).join(' / ')">{{ (t?.artists ?? []).join(' / ') }}</div>
           </div>
-          <div class="sub">{{ (t?.artists ?? []).join(' / ') }}</div>
           <button
             v-if="t?.source === 'netease' && session.profile"
+            type="button"
             class="like"
             :class="{ on: isLiked(t.ncmId) }"
+            :aria-pressed="isLiked(t.ncmId)"
+            :aria-label="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
             @click="onLike"
           >
             <Icon :name="isLiked(t?.ncmId) ? 'heart-solid' : 'heart'" :size="20" />
@@ -474,7 +479,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="lyrics" ref="listEl">
+      <div class="lyrics" ref="listEl" :class="{ empty: !lines.length }">
         <p v-if="loading" class="muted">加载歌词…</p>
         <p v-else-if="err" class="muted">{{ err }}</p>
         <div
@@ -482,40 +487,40 @@ onUnmounted(() => {
           :key="i"
           class="line"
           :data-i="i"
-          :class="{ on: i === activeIdx }"
+          :class="{ on: i === activeIdx, past: i < activeIdx }"
           @click="seek(l.timeMs / 1000)"
         >
           <div class="orig">{{ l.text }}</div>
           <div v-if="l.translation" class="trans">{{ l.translation }}</div>
         </div>
       </div>
-    </div>
 
-    <div class="dock">
-      <SeekBar mode="progress" variant="dock" />
-      <div class="ctrls">
-        <button class="opt" :class="{ on: player.shuffle }" title="随机" @click="toggleShuffle">
-          <Icon name="shuffle" :size="18" />
-        </button>
-        <button title="上一首" @click="prev"><Icon name="previous" :size="22" /></button>
-        <button class="play-toggle" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
-          <Icon
-            :name="player.playing ? 'pause' : 'play'"
-            :size="26"
-            :class="{ 'play-icon': !player.playing }"
-          />
-        </button>
-        <button title="下一首" @click="next()"><Icon name="next" :size="22" /></button>
-        <button
-          class="opt"
-          :class="{ on: player.repeat !== 'off' }"
-          :title="repeatLabel"
-          @click="cycleRepeat"
-        >
-          <Icon :name="player.repeat === 'one' ? 'repeat-1' : 'repeat'" :size="18" />
-        </button>
+      <div class="dock">
+        <SeekBar mode="progress" variant="dock" />
+        <div class="ctrls">
+          <button class="opt" :class="{ on: player.shuffle }" title="随机" @click="toggleShuffle">
+            <Icon name="shuffle" :size="18" />
+          </button>
+          <button title="上一首" @click="prev"><Icon name="previous" :size="22" /></button>
+          <button class="play-toggle" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
+            <Icon
+              :name="player.playing ? 'pause' : 'play'"
+              :size="26"
+              :class="{ 'play-icon': !player.playing }"
+            />
+          </button>
+          <button title="下一首" @click="next()"><Icon name="next" :size="22" /></button>
+          <button
+            class="opt"
+            :class="{ on: player.repeat !== 'off' }"
+            :title="repeatLabel"
+            @click="cycleRepeat"
+          >
+            <Icon :name="player.repeat === 'one' ? 'repeat-1' : 'repeat'" :size="18" />
+          </button>
+        </div>
+        <p v-if="player.error" class="err">{{ player.error }}</p>
       </div>
-      <p v-if="player.error" class="err">{{ player.error }}</p>
     </div>
   </div>
 </template>
@@ -587,26 +592,27 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(280px, 40%) 1fr;
-  gap: var(--space-6);
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 16px;
   position: relative;
   z-index: 1;
 }
 .art {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-5);
+  justify-content: flex-start;
+  gap: 16px;
   min-height: 0;
-  padding-top: var(--space-1);
 }
 .cover {
-  width: min(100%, 400px);
-  max-height: min(400px, 50vh);
+  width: 120px;
+  height: 120px;
+  max-height: 120px;
+  flex-shrink: 0;
   aspect-ratio: 1;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   object-fit: cover;
   box-shadow: var(--shadow-lg);
   border: 0.5px solid rgba(0, 0, 0, 0.06);
@@ -633,30 +639,60 @@ onUnmounted(() => {
   color: var(--muted);
 }
 .meta {
-  text-align: center;
-  max-width: 400px;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  text-align: left;
+}
+.meta-info {
+  flex: 1;
+  min-width: 0;
 }
 .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 500;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
 }
+.title-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sub {
   color: var(--text-secondary);
-  margin-top: var(--space-2);
+  margin-top: 2px;
   font-size: 15px;
-  opacity: 0.85;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .like {
-  margin-top: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  line-height: 0;
   background: none;
   border: 0;
-  color: var(--muted);
+  color: var(--text-secondary);
   cursor: pointer;
-  padding: 10px;
   border-radius: var(--btn-radius);
   transition: color var(--dur-fast) var(--ease-swift), transform var(--dur-fast) var(--ease-swift), background var(--dur-fast) var(--ease-swift);
 }
@@ -668,38 +704,72 @@ onUnmounted(() => {
   color: var(--accent);
 }
 .lyrics {
+  position: relative;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 28% 20px;
-  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
-  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  padding-inline: 12px 14px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+}
+.lyrics::before,
+.lyrics::after {
+  content: '';
+  display: block;
+  height: calc(50% - 24px);
+  pointer-events: none;
+}
+.lyrics.empty {
+  display: flex;
+  padding: 24px;
+  scrollbar-gutter: auto;
+}
+.lyrics.empty::before,
+.lyrics.empty::after {
+  content: none;
+}
+.lyrics.empty > .muted {
+  margin: auto;
+  max-width: 100%;
 }
 .line {
-  padding: var(--space-3);
-  font-size: 18px;
-  color: var(--muted);
-  cursor: pointer;
+  padding: 8px 12px;
+  font-size: clamp(20px, 4.2vw, 24px);
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
   border-radius: var(--radius-md);
-  letter-spacing: -0.01em;
+  cursor: pointer;
+  transform-origin: left center;
+  color: color-mix(in srgb, var(--text) 48%, transparent);
   transition: color var(--dur) var(--ease-swift), transform var(--dur) var(--ease-swift),
-    background var(--dur-fast) var(--ease-swift), font-size var(--dur) var(--ease-swift), font-weight var(--dur) var(--ease-swift);
+    background var(--dur-fast) var(--ease-swift);
 }
-.line.on {
-  color: var(--text);
-  font-weight: 700;
-  font-size: 26px;
-  letter-spacing: -0.025em;
+.line.past {
+  color: color-mix(in srgb, var(--text) 28%, transparent);
 }
 .line:hover {
-  background: var(--fill-secondary);
+  color: color-mix(in srgb, var(--text) 78%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.line:active {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.line.on,
+.line.on:hover {
+  color: var(--text);
+  transform: scale(1.015);
 }
 .trans {
-  font-size: 0.82em;
-  opacity: 0.7;
-  margin-top: 4px;
+  font-size: max(15px, 0.78em);
+  line-height: 1.45;
   font-weight: 500;
+  opacity: 0.62;
+  margin-top: 4px;
+}
+.line.on .trans {
+  opacity: 0.72;
 }
 .muted {
   color: var(--muted);
@@ -707,10 +777,10 @@ onUnmounted(() => {
 }
 .np-bg {
   position: absolute;
-  inset: -40px;
+  inset: -72px;
   background-size: cover;
   background-position: center;
-  filter: blur(48px) saturate(1.15);
+  filter: blur(64px) saturate(1.3);
   opacity: 0.28;
   transform: scale(1.08);
   pointer-events: none;
@@ -718,27 +788,21 @@ onUnmounted(() => {
 }
 [data-theme='light'] .np-bg { opacity: 0.18; }
 .np > .top,
-.np > .stage,
-.np > .dock {
+.np > .stage {
   position: relative;
   z-index: 1;
 }
 .dock {
-  /* Blend into cover/lyrics page — no floating card chrome */
-  margin-top: var(--space-5);
-  padding: var(--space-3) var(--space-2) var(--space-1);
-  max-width: 520px;
   width: 100%;
-  margin-left: auto;
-  margin-right: auto;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 0 8px 4px;
   background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  position: relative;
-  z-index: 1;
 }
 .ctrls {
   display: flex;
@@ -792,41 +856,18 @@ onUnmounted(() => {
   transform: translateX(var(--play-optical-x));
 }
 .err {
-  color: #c62f2f;
+  color: var(--btn-danger-fg);
   font-size: 12px;
   text-align: center;
   margin-top: 6px;
 }
 
 @media (max-width: 900px) {
-  .stage {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 16px;
+  .lyrics {
+    scrollbar-width: none;
   }
-  .art {
-    flex-direction: row;
-    align-items: center;
-    gap: 16px;
-    justify-content: flex-start;
-    padding-top: 0;
-  }
-  .cover {
-    width: 120px;
-    height: 120px;
-    max-height: 120px;
-    flex-shrink: 0;
-    border-radius: var(--radius-lg);
-  }
-  .meta {
-    text-align: left;
-    min-width: 0;
-  }
-  .title {
-    font-size: 20px;
-  }
-  .grab {
-    display: block;
+  .lyrics::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -858,9 +899,149 @@ onUnmounted(() => {
 }
 
 @media (min-width: 901px) {
+  .np {
+    padding-inline: clamp(36px, 4vw, 72px);
+  }
+  .top {
+    margin-bottom: var(--space-2);
+  }
   .grab {
     display: none;
   }
+  .stage {
+    width: 100%;
+    max-width: 1360px;
+    margin-inline: auto;
+    container-type: size;
+    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+    grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    row-gap: 0;
+    column-gap: clamp(32px, 5vw, 80px);
+    --np-panel-w: min(100%, 440px, calc(100cqh - 192px));
+  }
+  .art {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: end;
+    justify-self: center;
+    width: var(--np-panel-w);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .cover {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    border-radius: var(--radius-xl);
+  }
+  .meta {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .title {
+    font-size: clamp(22px, 1.4vw, 26px);
+  }
+  .dock {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
+    justify-self: center;
+    width: var(--np-panel-w);
+    max-width: none;
+    margin: 16px 0 0;
+    padding: 0;
+  }
+  .ctrls {
+    display: grid;
+    grid-template-columns: 1fr auto auto auto 1fr;
+    align-items: center;
+    column-gap: 12px;
+    width: 100%;
+    margin-top: 8px;
+  }
+  .ctrls > :first-child { justify-self: start; }
+  .ctrls > :last-child { justify-self: end; }
+  .ctrls button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+  .lyrics {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    padding-inline: clamp(12px, 2vw, 32px) 20px;
+    scrollbar-gutter: stable;
+  }
+  .lyrics::before,
+  .lyrics::after {
+    height: calc(50% - 32px);
+  }
+  .line {
+    max-width: 700px;
+    padding: 12px 16px;
+    font-size: clamp(24px, 1.95vw, 36px);
+    line-height: 1.3;
+  }
+  .line.on,
+  .line.on:hover {
+    transform: scale(1.025);
+  }
+  .trans {
+    font-size: max(15px, 0.58em);
+  }
+  .lyrics::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: transparent;
+  }
+  .lyrics::-webkit-scrollbar-track {
+    background: transparent;
+    margin-block: 20px;
+  }
+  .lyrics::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: var(--radius-pill);
+    min-height: 32px;
+  }
+}
+
+@media (min-width: 901px) and (hover: hover) {
+  .lyrics:hover::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--text) 28%, transparent);
+  }
+  .lyrics:hover::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--text) 44%, transparent);
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  @media (min-width: 901px) {
+    .lyrics {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+  }
+  @media (min-width: 901px) and (hover: hover) {
+    .lyrics:hover {
+      scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent;
+    }
+  }
+}
+
+@media (min-width: 901px) and (max-height: 600px) {
+  .stage { --np-panel-w: min(100%, 440px, calc(100cqh - 160px)); }
+  .art { gap: 10px; }
+  .title { font-size: 20px; }
+  .sub { font-size: 13px; }
+  .dock { margin-top: 10px; }
+  .ctrls { margin-top: 4px; column-gap: 6px; }
+  .ctrls button { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; }
+  .err { font-size: 11px; margin-top: 2px; }
 }
 
 </style>

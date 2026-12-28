@@ -176,6 +176,7 @@ onUnmounted(() => {
 .sb-progress { display: flex; gap: var(--space-3); align-items: center; width: 100%; font-size: 11px; color: var(--muted); }
 .sb-progress.sb-dock { font-size: 12px; }
 .time { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; min-width: 36px; text-align: center; opacity: 0.7; }
+.sb-progress.sb-dock .time { color: var(--text-secondary); opacity: 1; }
 .seek, .vol-seek { position: relative; cursor: pointer; touch-action: none; transition: none; }
 .seek { flex: 1; height: 18px; }
 .sb-progress.sb-dock .seek { height: 22px; }
@@ -188,7 +189,7 @@ onUnmounted(() => {
 :is(.seek, .vol-seek):is(:hover, :active) :is(.seek-rail, .seek-fill),
 .sb-progress.sb-dock :is(.seek-rail, .seek-fill) { height: 4px; margin-top: -2px; }
 .seek-rail { background: var(--border-strong); opacity: 0.55; }
-.sb-progress.sb-dock .seek-rail { opacity: 0.5; }
+.sb-progress.sb-dock .seek-rail { background: color-mix(in srgb, var(--text) 22%, transparent); opacity: 1; }
 .seek-fill { right: auto; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left center; will-change: transform; }
 .vol-seek .seek-fill { background: var(--text); opacity: 0.55; }
 .seek-thumb {
