@@ -653,11 +653,23 @@ function move(i: number, dir: -1 | 1) {
     background: var(--hover);
   }
 }
+/* 正在播放行：克制中性灰底，不使用强调色铺底 */
 .row.playing {
-  background: var(--accent-soft);
+  background: var(--selected);
+}
+.row.playing::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
 }
 .row.playing .title {
-  color: var(--accent);
+  color: var(--text);
   font-weight: 600;
 }
 

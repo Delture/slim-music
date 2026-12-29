@@ -5,7 +5,6 @@ import { dialogState } from './lib/dialog';
 import { togglePlay } from './lib/player';
 import { bindTrayBridge } from './lib/tray';
 import { coverSrc } from './lib/format';
-import { bindGlassGlint } from './lib/glass';
 import { handleContentScroll, mobileScrolled, resetScrollChrome, sidebarCollapsed } from './lib/uiState';
 import PlayerBar from './components/PlayerBar.vue';
 import MobileDock from './components/MobileDock.vue';
@@ -34,17 +33,16 @@ const sidebarPages = pages.filter((p) => p.inSidebar);
 const page = ref('daily');
 const prevPage = ref('daily');
 const ready = ref(false);
-const desktopNavEl = ref<HTMLElement | null>(null);
 const navLensLifted = ref(false);
 let navLiftTimer = 0;
-let unbindNavGlint: (() => void) | null = null;
 
 const activeSidebarIdx = computed(() => sidebarPages.findIndex((p) => p.key === page.value));
 const navLensStyle = computed(() => {
   const idx = activeSidebarIdx.value;
   if (idx < 0) return { opacity: '0' };
   const y = idx * 40; // 38px item + 2px gap
-  const scale = navLensLifted.value ? ' scale(1.03, 1.09)' : '';
+  // Pure vertical glide without scaleX so it NEVER clips on left/right edges
+  const scale = navLensLifted.value ? ' scaleY(1.04)' : '';
   return {
     opacity: '1',
     transform: `translate3d(0, ${y}px, 0)${scale}`,
@@ -126,7 +124,6 @@ function onGlobalKey(e: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKey);
-  unbindNavGlint = bindGlassGlint(desktopNavEl.value);
   await Promise.all([
     initSession().catch(console.error),
     bindTrayBridge().catch(console.error),
@@ -138,7 +135,6 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey);
   window.clearTimeout(navLiftTimer);
-  unbindNavGlint?.();
 });
 </script>
 
@@ -151,9 +147,8 @@ onUnmounted(() => {
       'sidebar-collapsed': sidebarCollapsed,
     }"
   >
-    <!-- Desktop: Floating Crystal Liquid Glass Sidebar -->
+    <!-- Desktop: Floating Liquid Glass Sidebar -->
     <aside
-      ref="desktopNavEl"
       class="desktop-nav lg-glass lg-glass--sidebar"
       :class="{ collapsed: sidebarCollapsed }"
       aria-label="主导航"

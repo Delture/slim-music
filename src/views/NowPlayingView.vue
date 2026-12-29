@@ -497,10 +497,10 @@ onUnmounted(() => {
             <Icon name="shuffle" :size="18" />
           </button>
           <button title="上一首" @click="prev"><Icon name="previous" :size="22" /></button>
-          <button class="play-toggle lg-glass" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
+          <button class="play-toggle" :title="player.playing ? '暂停' : '播放'" @click="togglePlay">
             <Icon
               :name="player.playing ? 'pause' : 'play'"
-              :size="24"
+              :size="26"
               :class="{ 'play-icon': !player.playing }"
             />
           </button>
@@ -813,14 +813,21 @@ onUnmounted(() => {
   opacity: 1;
   color: var(--accent);
 }
+/* 播放/暂停键无背景填充色，保持简洁原生图标 */
 .ctrls .play-toggle {
   opacity: 1;
   color: var(--text);
-  width: 58px;
-  min-width: 58px;
-  height: 58px;
-  min-height: 58px;
+  background: transparent;
+  width: 52px;
+  min-width: 52px;
+  height: 52px;
+  min-height: 52px;
   border-radius: 50%;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ctrls .play-toggle:hover {
+    background: var(--hover);
+  }
 }
 .ctrls .play-toggle .play-icon {
   transform: translateX(var(--play-optical-x));

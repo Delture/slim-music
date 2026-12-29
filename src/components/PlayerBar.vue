@@ -14,7 +14,6 @@ import {
 import { coverSrc } from '../lib/format';
 import { isLiked, openNowPlaying, session, toggleLike } from '../lib/session';
 import { copyPlayLog } from '../lib/playLog';
-import { bindGlassGlint } from '../lib/glass';
 import { dockCollapsed } from '../lib/uiState';
 import SourceBadge from './SourceBadge.vue';
 import Icon from './Icon.vue';
@@ -31,9 +30,7 @@ const volBtnEl = ref<HTMLElement | null>(null);
 const volPopPos = ref({ right: 16, bottom: 90 });
 let lastNonZeroVol = 0.8;
 
-const capsuleEl = ref<HTMLElement | null>(null);
 const mobileProgressEl = ref<HTMLElement | null>(null);
-let unbindGlint: (() => void) | null = null;
 let mobileRaf = 0;
 
 function toggleMute() {
@@ -122,14 +119,12 @@ watch(() => [player.currentTime, player.duration] as const, () => {
 });
 
 onMounted(() => {
-  unbindGlint = bindGlassGlint(capsuleEl.value);
   window.addEventListener('pointerdown', closeVolPopover);
   document.addEventListener('visibilitychange', syncMobileProgressLoop);
   syncMobileProgressLoop();
 });
 
 onUnmounted(() => {
-  unbindGlint?.();
   if (mobileRaf) cancelAnimationFrame(mobileRaf);
   window.removeEventListener('pointerdown', closeVolPopover);
   document.removeEventListener('visibilitychange', syncMobileProgressLoop);
@@ -142,7 +137,6 @@ onUnmounted(() => {
     :class="{ 'is-collapsed': dockCollapsed }"
   >
     <div
-      ref="capsuleEl"
       class="sm-player-capsule lg-glass lg-glass--desktop"
       role="region"
       aria-label="播放控制"
@@ -204,7 +198,7 @@ onUnmounted(() => {
           >
             <Icon
               :name="player.playing ? 'pause' : 'play'"
-              :size="player.playing ? 17 : 18"
+              :size="player.playing ? 20 : 22"
               :class="{ 'play-icon': !player.playing }"
             />
           </button>
@@ -443,19 +437,19 @@ onUnmounted(() => {
   color: var(--accent);
 }
 
+/* 播放/暂停键无背景填充色，仅保留清晰图标与悬停轻反馈 */
 .dp-play {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  background: var(--text);
-  color: var(--bg-window);
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  background: transparent;
+  color: var(--text);
 }
 @media (hover: hover) and (pointer: fine) {
   .dp-play:hover {
-    background: var(--text);
-    color: var(--bg-window);
-    opacity: 0.9;
+    background: var(--lg-lens-fill);
+    color: var(--text);
   }
 }
 

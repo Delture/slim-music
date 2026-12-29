@@ -48,22 +48,22 @@
   --text-secondary: rgba(0, 0, 0, 0.56);
   --muted: rgba(0, 0, 0, 0.4);
 
-  /* ---- Crystal Optical Liquid Glass (Light — Clean Monochrome at Rest) ---- */
-  --lg-blur: 12px;
-  --lg-blur-desktop: 14px;
-  --lg-sat: 168%;
-  --lg-contrast: 1.04;
-  --lg-bright: 1.02;
-  --lg-fill: rgba(255, 255, 255, 0.58);
-  --lg-fill-sidebar: rgba(255, 255, 255, 0.66);
-  --lg-fill-strong: rgba(255, 255, 255, 0.84);
+  /* ---- Liquid Glass (Light — Calibrated to Glisse / iOS 26.1 Measured Values) ---- */
+  --lg-blur: 14px;
+  --lg-blur-desktop: 16px;
+  --lg-sat: 160%;
+  --lg-contrast: 1;
+  --lg-bright: 1;
+  --lg-fill: rgba(255, 255, 255, 0.6);
+  --lg-fill-sidebar: rgba(235, 235, 238, 0.66);
+  --lg-fill-strong: rgba(250, 250, 252, 0.86);
   --lg-fill-solid: #ffffff;
   --lg-fill-solid-sidebar: #efeff2;
-  --lg-spec-hi: rgba(255, 255, 255, 0.92);
-  --lg-spec-mid: rgba(0, 0, 0, 0.08);
-  --lg-spec-lo: rgba(255, 255, 255, 0.45);
-  --lg-lens-fill: rgba(0, 0, 0, 0.068);
-  --lg-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --lg-edge: rgba(0, 0, 0, 0.08);
+  --lg-rim-hi: rgba(255, 255, 255, 0.34);
+  --lg-rim-lo: rgba(255, 255, 255, 0.18);
+  --lg-lens-fill: rgba(0, 0, 0, 0.08);
+  --lg-shadow: 0 8px 24px -8px rgba(25, 25, 35, 0.14), 0 1px 3px rgba(0, 0, 0, 0.06);
   --source-local-bg: rgba(31, 122, 58, 0.14);
   --source-local-fg: #1f7a3a;
 
@@ -212,20 +212,20 @@
   --text-secondary: rgba(255, 255, 255, 0.56);
   --muted: rgba(255, 255, 255, 0.38);
 
-  /* Crystal Optical Liquid Glass (Dark — Clean Monochrome at Rest, Zero Rainbow Border) */
-  --lg-sat: 165%;
-  --lg-contrast: 1.04;
-  --lg-bright: 1.08;
-  --lg-fill: rgba(38, 38, 40, 0.54);
-  --lg-fill-sidebar: rgba(34, 34, 36, 0.62);
-  --lg-fill-strong: rgba(38, 38, 40, 0.8);
+  /* Liquid Glass (Dark — Calibrated to Glisse / iOS 26.1: rgb(40 40 40 / 0.62), 0.13 rim shine, ZERO cursor glow, ZERO rainbow) */
+  --lg-sat: 160%;
+  --lg-contrast: 1;
+  --lg-bright: 1.05;
+  --lg-fill: rgba(40, 40, 40, 0.62);
+  --lg-fill-sidebar: rgba(26, 26, 26, 0.68);
+  --lg-fill-strong: rgba(34, 34, 36, 0.86);
   --lg-fill-solid: #282828;
   --lg-fill-solid-sidebar: #242424;
-  --lg-spec-hi: rgba(255, 255, 255, 0.24);
-  --lg-spec-mid: rgba(255, 255, 255, 0.1);
-  --lg-spec-lo: rgba(255, 255, 255, 0.09);
-  --lg-lens-fill: rgba(255, 255, 255, 0.11);
-  --lg-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.56), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --lg-edge: rgba(255, 255, 255, 0.08);
+  --lg-rim-hi: rgba(255, 255, 255, 0.14);
+  --lg-rim-lo: rgba(255, 255, 255, 0.07);
+  --lg-lens-fill: rgba(255, 255, 255, 0.13);
+  --lg-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.46), 0 1px 3px rgba(0, 0, 0, 0.24);
   --source-local-bg: rgba(74, 222, 128, 0.16);
   --source-local-fg: #86efac;
 
@@ -260,68 +260,51 @@ html, body {
 #app { height: 100%; }
 
 /* ==========================================================================
-   CRYSTAL OPTICAL LIQUID GLASS PRIMITIVE (Clean Monochrome Specular at Rest)
-   Chromatic dispersion appears ONLY on active/sliding lens interactions!
+   LIQUID GLASS PRIMITIVE — Glisse / iOS 26.1 Measured Specular Rim
+   - Pure monochrome subtle top-left + bottom-right 1.2px rim light (0.14 dark / 0.34 light)
+   - ZERO cursor-tracking flashlight glow
+   - ZERO permanent rainbow border
    ========================================================================== */
 .lg-glass {
   position: relative;
   background: var(--lg-fill);
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
-  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
   box-shadow:
-    inset 0 0.5px 0 0 var(--lg-spec-hi),
-    inset 0 -0.5px 0 0 var(--lg-spec-lo),
-    0 0 0 0.5px var(--lg-spec-mid),
+    inset 0 0 0 0.5px var(--lg-edge),
     var(--lg-shadow);
 }
 
-/* Subtle neutral monochrome grazing specular edge (ZERO permanent rainbow) */
+/* iOS 26.1 / Glisse directional rim: crisp white at upper-left & subtle echo at lower-right */
 .lg-glass::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
+  padding: 1.2px;
   pointer-events: none;
   background: linear-gradient(
-    var(--rim-angle, 145deg),
-    var(--lg-spec-hi) 0%,
-    transparent 36%,
+    135deg,
+    var(--lg-rim-hi) 0%,
+    transparent 34%,
     transparent 68%,
-    var(--lg-spec-lo) 100%
+    var(--lg-rim-lo) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
-  opacity: 0.72;
-}
-
-.lg-glass::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(
-    84px 48px at var(--gx, 24%) var(--gy, 14%),
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.02) 52%,
-    transparent 78%
-  );
-  opacity: var(--glint-op, 0.35);
-  transition: opacity 0.22s ease;
 }
 
 .lg-glass--desktop {
-  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
-  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
 }
 
 .lg-glass--sidebar {
   background: var(--lg-fill-sidebar);
-  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(175%) contrast(1.04) brightness(var(--lg-bright));
-  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(175%) contrast(1.04) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(155%) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(155%) brightness(var(--lg-bright));
 }
 
 .lg-glass--strong {
@@ -491,33 +474,28 @@ html, body {
   gap: 2px;
   flex: 1;
   min-height: 0;
+  padding: 2px 3px;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: visible;
 }
 
-/* Desktop Sidebar Sliding Lens (clean monochrome at rest, subtle lift+dispersion only while sliding) */
+/* Desktop Sidebar Sliding Selection Pill:
+   - Padding inside list guarantees zero horizontal/vertical clipping during slide!
+   - Pure monochrome at rest, clean smooth vertical glide (no horizontal overflow!) */
 .desktop-nav-lens {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  top: 2px;
+  left: 3px;
+  right: 3px;
   height: 38px;
   border-radius: 10px;
   background: var(--lg-lens-fill);
-  box-shadow: inset 0 0.5px 0 var(--lg-spec-lo);
+  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
   pointer-events: none;
   z-index: 0;
   transition:
-    transform 300ms var(--ease-settle),
-    opacity 160ms ease,
-    box-shadow 180ms ease;
-}
-.desktop-nav-lens.lifted {
-  box-shadow:
-    inset 0 0.8px 0 rgba(255, 255, 255, 0.55),
-    inset 2px 0 3px -0.5px rgba(255, 96, 76, 0.55),
-    inset -2px 0 3px -0.5px rgba(72, 200, 255, 0.55),
-    0 6px 16px -4px rgba(0, 0, 0, 0.42);
+    transform 320ms var(--ease-settle),
+    opacity 160ms ease;
 }
 
 .nav-item,
@@ -574,7 +552,7 @@ html, body {
   background: var(--lg-lens-fill);
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0.5px 0 var(--lg-spec-lo);
+  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
 }
 
 .nav-item.on :deep(.icon),
@@ -604,7 +582,7 @@ html, body {
 }
 .nav-user-btn.on {
   background: var(--lg-lens-fill);
-  box-shadow: inset 0 0.5px 0 var(--lg-spec-lo);
+  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
 }
 @media (hover: hover) and (pointer: fine) {
   .nav-user-btn:hover {
@@ -802,14 +780,12 @@ html, body {
 .sm-ctx {
   position: fixed;
   background: var(--lg-fill-strong);
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
-  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
-  border: 0.5px solid var(--lg-spec-mid);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  border: 0.5px solid var(--lg-edge);
   border-radius: 14px;
   padding: var(--menu-pad);
-  box-shadow:
-    inset 0 0.5px 0 var(--lg-spec-hi),
-    var(--lg-shadow);
+  box-shadow: var(--lg-shadow);
   z-index: 9000;
   min-width: 176px;
   transform-origin: top left;
@@ -987,9 +963,9 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   background: var(--lg-fill-strong);
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
-  border: 0.5px solid var(--lg-spec-mid);
+  border: 0.5px solid var(--lg-edge);
   border-radius: 14px;
-  box-shadow: inset 0 0.5px 0 var(--lg-spec-hi), var(--lg-shadow);
+  box-shadow: var(--lg-shadow);
   max-height: 280px;
   overflow: auto;
   transform-origin: top center;
