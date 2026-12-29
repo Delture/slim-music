@@ -240,7 +240,6 @@ async function saveQr() {
           </button>
         </div>
       </div>
-      <p class="muted tip">深色采用纯中性灰 #1F1F1F，仅悬浮控制层使用 Liquid Glass 光学折射；支持纯色降级以适配省电模式或软件渲染环境。设置写入 settings.json。</p>
     </div>
 
     <div class="settings-card">
@@ -257,7 +256,7 @@ async function saveQr() {
           <button @click="openInNcm">在网易云音乐中打开</button>
           <button @click="saveQr">{{ qrSaved ? '已保存到相册' : '保存二维码' }}</button>
         </div>
-        <p class="muted">{{ qrMsg }}</p>
+        <p v-if="qrMsg" class="muted">{{ qrMsg }}</p>
       </div>
     </div>
 
@@ -269,7 +268,6 @@ async function saveQr() {
         :labels="QUALITY_LABELS"
         @change="onQualityChange"
       />
-      <p class="muted tip">无损 / Hi-Res 需要对应会员；拿不到时网易云会返回较低音质或空地址。</p>
     </div>
 
     <div v-if="!isAndroid" class="settings-card">
@@ -285,7 +283,7 @@ async function saveQr() {
       <h3>本地缓存</h3>
       <label class="row">
         <input type="checkbox" v-model="session.settings.cacheEnabled" @change="saveSettings" />
-        启用歌单与音频缓存（默认开）
+        启用歌单与音频缓存
       </label>
       <div class="row">
         <span>音频缓存上限</span>
@@ -299,12 +297,8 @@ async function saveQr() {
         />
         <span>MB</span>
       </div>
-      <p class="muted tip">
-        听过的网易云歌曲会按当前音质把音频存到本机，再次播放直接走本地文件，不依赖会过期的在线地址。调高音质会重新缓存；已有更高或同等音质时可直接复用。默认上限 2048 MB，超出后淘汰最久未听的。清空会同时删除歌单、歌词和音频缓存，不影响本机音乐库。
-      </p>
-      <p class="muted tip" v-if="stats">
-        已用 {{ fmtBytes(stats.totalBytes) }}（元数据 {{ fmtBytes(stats.metaBytes) }} /
-        音频 {{ fmtBytes(stats.audioBytes) }}，{{ stats.audioFiles }} 个文件）
+      <p v-if="stats" class="muted tip">
+        已用 {{ fmtBytes(stats.totalBytes) }}<template v-if="stats.audioFiles"> · {{ stats.audioFiles }} 个音频</template>
       </p>
       <div class="row">
         <button :disabled="cacheBusy" @click="refreshStats">刷新用量</button>
@@ -314,7 +308,6 @@ async function saveQr() {
 
     <div class="settings-card">
       <h3>播放诊断</h3>
-      <p class="muted tip">播放栏出现红字时会自动记录上下文（曲目、音源、loadedId 等），不上传。可复制后发给开发者排查。</p>
       <div class="row">
         <button :disabled="logBusy" @click="onCopyPlayLog">复制播放日志</button>
         <button :disabled="logBusy" @click="onClearPlayLog">清空日志</button>
@@ -331,9 +324,6 @@ async function saveQr() {
         <span v-if="checked && !updater.checking && !updater.error && !updater.available" class="muted">已是最新</span>
         <span v-if="updater.error && !updater.prompt" class="muted">{{ updater.error }}</span>
       </div>
-      <p class="muted tip">
-        Windows / Linux 界面字体采用 Inter Variable 与 Noto Sans SC Variable（SIL OFL 1.1 按需切片）；macOS / Android 使用系统原生字体。图标来自 Phosphor。
-      </p>
     </div>
   </section>
 </template>

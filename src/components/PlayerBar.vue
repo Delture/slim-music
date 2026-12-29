@@ -222,16 +222,6 @@ onUnmounted(() => {
             <Icon :name="player.repeat === 'one' ? 'repeat-1' : 'repeat'" :size="15" />
           </button>
         </div>
-        <SeekBar class="dp-bar-progress" mode="progress" variant="bar" />
-        <div
-          v-if="player.error"
-          class="dp-err"
-          title="点击复制诊断日志"
-          role="button"
-          @click.stop="onCopyErrorLog"
-        >
-          {{ player.error }}
-        </div>
       </div>
 
       <!-- Right (Desktop): Like + Volume + Queue -->
@@ -289,6 +279,18 @@ onUnmounted(() => {
         </Teleport>
       </div>
 
+      <SeekBar class="dp-bar-progress" mode="progress" variant="bar" />
+
+      <div
+        v-if="player.error"
+        class="dp-err"
+        title="点击复制诊断日志"
+        role="button"
+        @click.stop="onCopyErrorLog"
+      >
+        {{ player.error }}
+      </div>
+
       <!-- Mobile 2px GPU Hairline Progress Track -->
       <div class="dp-mobile-progress" aria-hidden="true">
         <div ref="mobileProgressEl" class="dp-mobile-progress-fill"></div>
@@ -307,7 +309,7 @@ onUnmounted(() => {
   z-index: 30;
   display: flex;
   justify-content: center;
-  padding: 0 24px;
+  padding: 0 16px;
   pointer-events: none;
   transition: left 260ms var(--ease-swift);
 }
@@ -315,31 +317,35 @@ onUnmounted(() => {
 .sm-player-capsule {
   pointer-events: auto;
   position: relative;
-  width: min(760px, 100%);
-  min-height: 64px;
-  border-radius: 999px;
-  padding: 7px 16px 7px 10px;
+  width: min(860px, 100%);
+  min-height: 78px;
+  border-radius: 18px;
+  padding: 8px 16px 5px;
   display: grid;
-  grid-template-columns: minmax(175px, 1.05fr) minmax(220px, 1.35fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: 44px 18px;
+  column-gap: 12px;
+  row-gap: 3px;
   align-items: center;
-  gap: 14px;
   overflow: visible;
 }
 
 .dp-now {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   min-width: 0;
   cursor: pointer;
-  border-radius: 999px;
-  padding: 2px 4px 2px 0;
+  border-radius: 12px;
+  padding: 0;
 }
 
 .dp-cover-wrap {
   position: relative;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
 }
 
@@ -389,10 +395,11 @@ onUnmounted(() => {
 }
 
 .dp-center {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
   min-width: 0;
 }
 
@@ -453,7 +460,25 @@ onUnmounted(() => {
   }
 }
 
+.dp-bar-progress {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.dp-bar-progress :deep(.time:first-child) {
+  text-align: left;
+  min-width: 28px;
+}
+
+.dp-bar-progress :deep(.time:last-child) {
+  text-align: right;
+  min-width: 28px;
+}
+
 .dp-err {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  justify-self: center;
   color: var(--btn-danger-fg);
   font-size: 11px;
   cursor: pointer;
@@ -461,15 +486,19 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+  margin-top: 2px;
   text-decoration: underline dotted;
 }
 
 .dp-right {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -483,8 +512,10 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  min-width: 30px;
+  min-width: 34px;
   text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dp-vol-pop {
@@ -504,9 +535,12 @@ onUnmounted(() => {
 /* Narrow desktop (701px–960px): fold inline volume bar into popover so title & controls NEVER clip */
 @media (max-width: 960px) and (min-width: 701px) {
   .sm-player-capsule {
-    grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.15fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 8px 12px 5px;
+  }
+  .dp-now {
     gap: 10px;
-    padding: 7px 12px 7px 9px;
   }
   .dp-vol-inline,
   .dp-queue {
@@ -539,6 +573,7 @@ onUnmounted(() => {
     width: 100%;
     height: 56px;
     min-height: 56px;
+    border-radius: var(--radius-pill);
     padding: 6px 8px;
     display: flex;
     align-items: center;
@@ -549,6 +584,7 @@ onUnmounted(() => {
   .dp-now {
     flex: 1 1 0;
     min-width: 0;
+    border-radius: var(--radius-pill);
     padding: 0;
     gap: 10px;
   }
