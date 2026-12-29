@@ -35,7 +35,21 @@ const page = ref('daily');
 const prevPage = ref('daily');
 const ready = ref(false);
 const desktopNavEl = ref<HTMLElement | null>(null);
+const navLensLifted = ref(false);
+let navLiftTimer = 0;
 let unbindNavGlint: (() => void) | null = null;
+
+const activeSidebarIdx = computed(() => sidebarPages.findIndex((p) => p.key === page.value));
+const navLensStyle = computed(() => {
+  const idx = activeSidebarIdx.value;
+  if (idx < 0) return { opacity: '0' };
+  const y = idx * 40; // 38px item + 2px gap
+  const scale = navLensLifted.value ? ' scale(1.03, 1.09)' : '';
+  return {
+    opacity: '1',
+    transform: `translate3d(0, ${y}px, 0)${scale}`,
+  };
+});
 
 const activeMeta = computed(() => pages.find((p) => p.key === page.value) ?? pages[0]);
 const activeView = computed(() => activeMeta.value.view);
@@ -58,6 +72,13 @@ function go(key: string) {
   }
   if (key === 'settings' && page.value !== 'settings') {
     prevPage.value = page.value;
+  }
+  if (sidebarPages.some((p) => p.key === key)) {
+    navLensLifted.value = true;
+    window.clearTimeout(navLiftTimer);
+    navLiftTimer = window.setTimeout(() => {
+      navLensLifted.value = false;
+    }, 260);
   }
   page.value = key;
   resetScrollChrome();
@@ -116,6 +137,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey);
+  window.clearTimeout(navLiftTimer);
   unbindNavGlint?.();
 });
 </script>
@@ -137,7 +159,6 @@ onUnmounted(() => {
       aria-label="主导航"
     >
       <div class="desktop-nav-top">
-        <span class="desktop-nav-brand">SlimMusic</span>
         <button
           type="button"
           class="desktop-nav-collapse"
@@ -150,6 +171,12 @@ onUnmounted(() => {
       </div>
 
       <nav class="desktop-nav-list">
+        <div
+          class="desktop-nav-lens"
+          :class="{ lifted: navLensLifted }"
+          :style="navLensStyle"
+          aria-hidden="true"
+        ></div>
         <button
           v-for="p in sidebarPages"
           :key="p.key"

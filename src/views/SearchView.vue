@@ -258,6 +258,9 @@ onUnmounted(() => {
 .sv {
   min-width: 0;
 }
+.sv .head-title {
+  flex: 0 0 auto;
+}
 .q {
   flex: 1;
   min-width: 120px;

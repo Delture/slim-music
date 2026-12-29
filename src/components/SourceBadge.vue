@@ -81,15 +81,11 @@ const label = () => (props.source === 'local' ? '本地音乐' : '网易云音�
   white-space: nowrap;
 }
 .sm-src-pill.sm-src-local {
-  background: rgba(31, 122, 58, 0.14);
-  color: #1f7a3a;
+  background: var(--source-local-bg);
+  color: var(--source-local-fg);
 }
 .sm-src-pill.sm-src-netease {
   background: var(--accent-soft);
   color: var(--accent);
-}
-:global([data-theme='dark']) .sm-src-pill.sm-src-local {
-  background: rgba(74, 222, 128, 0.16);
-  color: #86efac;
 }
 </style>

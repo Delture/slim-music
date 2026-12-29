@@ -207,5 +207,14 @@ describe('历史平台 / CSS / 打包结构不变量回归测试', () => {
     const styleCss = read('src/style.css');
     expect(styleCss).toContain('--bg-window: #1f1f1f');
     expect(styleCss).toContain('prefers-reduced-transparency');
+
+    // 防止 Vue scoped `<style>` 中的 `:global(...) .child` 被编译器裁掉后代选择器导致全局样式污染（如 v0.13.0 `.app.sidebar-collapsed { left: 74px }` 事故）
+    for (const f of walkVue(resolve(ROOT, 'src'))) {
+      const src = readFileSync(f, 'utf8');
+      for (const sm of src.matchAll(/<style[^>]*\bscoped\b[^>]*>([\s\S]*?)<\/style>/g)) {
+        const css = sm[1].replace(/\/\*[\s\S]*?\*\//g, '');
+        expect(css, `禁止在 scoped 样式中使用 :global(...) 后代选择器: ${f}`).not.toMatch(/:global\(/);
+      }
+    }
   });
 });

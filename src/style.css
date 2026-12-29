@@ -48,25 +48,24 @@
   --text-secondary: rgba(0, 0, 0, 0.56);
   --muted: rgba(0, 0, 0, 0.4);
 
-  /* ---- Crystal Optical Liquid Glass (Light) ---- */
-  --lg-blur: 10px;
-  --lg-blur-desktop: 12px;
-  --lg-sat: 185%;
-  --lg-contrast: 1.05;
-  --lg-bright: 1.03;
-  --lg-fill: rgba(255, 255, 255, 0.46);
-  --lg-fill-sidebar: rgba(255, 255, 255, 0.56);
-  --lg-fill-strong: rgba(255, 255, 255, 0.78);
+  /* ---- Crystal Optical Liquid Glass (Light — Clean Monochrome at Rest) ---- */
+  --lg-blur: 12px;
+  --lg-blur-desktop: 14px;
+  --lg-sat: 168%;
+  --lg-contrast: 1.04;
+  --lg-bright: 1.02;
+  --lg-fill: rgba(255, 255, 255, 0.58);
+  --lg-fill-sidebar: rgba(255, 255, 255, 0.66);
+  --lg-fill-strong: rgba(255, 255, 255, 0.84);
   --lg-fill-solid: #ffffff;
   --lg-fill-solid-sidebar: #efeff2;
-  --lg-spec-hi: rgba(255, 255, 255, 0.98);
+  --lg-spec-hi: rgba(255, 255, 255, 0.92);
   --lg-spec-mid: rgba(0, 0, 0, 0.08);
-  --lg-spec-lo: rgba(255, 255, 255, 0.65);
-  --lg-disp-warm: rgba(255, 118, 86, 0.46);
-  --lg-disp-cool: rgba(64, 186, 255, 0.46);
-  --lg-disp-violet: rgba(145, 118, 255, 0.3);
-  --lg-lens-fill: rgba(255, 255, 255, 0.54);
-  --lg-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --lg-spec-lo: rgba(255, 255, 255, 0.45);
+  --lg-lens-fill: rgba(0, 0, 0, 0.068);
+  --lg-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --source-local-bg: rgba(31, 122, 58, 0.14);
+  --source-local-fg: #1f7a3a;
 
   /* ---- Elevations (Light) ---- */
   --elev-1: 0 8px 24px -6px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.04);
@@ -213,23 +212,22 @@
   --text-secondary: rgba(255, 255, 255, 0.56);
   --muted: rgba(255, 255, 255, 0.38);
 
-  /* Crystal Optical Liquid Glass (Dark — low haze, never milky plastic) */
-  --lg-sat: 185%;
-  --lg-contrast: 1.08;
-  --lg-bright: 1.12;
-  --lg-fill: rgba(31, 31, 31, 0.34);
-  --lg-fill-sidebar: rgba(31, 31, 31, 0.42);
-  --lg-fill-strong: rgba(31, 31, 31, 0.66);
+  /* Crystal Optical Liquid Glass (Dark — Clean Monochrome at Rest, Zero Rainbow Border) */
+  --lg-sat: 165%;
+  --lg-contrast: 1.04;
+  --lg-bright: 1.08;
+  --lg-fill: rgba(38, 38, 40, 0.54);
+  --lg-fill-sidebar: rgba(34, 34, 36, 0.62);
+  --lg-fill-strong: rgba(38, 38, 40, 0.8);
   --lg-fill-solid: #282828;
   --lg-fill-solid-sidebar: #242424;
-  --lg-spec-hi: rgba(255, 255, 255, 0.56);
-  --lg-spec-mid: rgba(255, 255, 255, 0.13);
-  --lg-spec-lo: rgba(255, 255, 255, 0.22);
-  --lg-disp-warm: rgba(255, 136, 108, 0.44);
-  --lg-disp-cool: rgba(102, 212, 255, 0.44);
-  --lg-disp-violet: rgba(176, 152, 255, 0.3);
-  --lg-lens-fill: rgba(255, 255, 255, 0.095);
-  --lg-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.36);
+  --lg-spec-hi: rgba(255, 255, 255, 0.24);
+  --lg-spec-mid: rgba(255, 255, 255, 0.1);
+  --lg-spec-lo: rgba(255, 255, 255, 0.09);
+  --lg-lens-fill: rgba(255, 255, 255, 0.11);
+  --lg-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.56), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --source-local-bg: rgba(74, 222, 128, 0.16);
+  --source-local-fg: #86efac;
 
   --elev-1: 0 8px 26px rgba(0, 0, 0, 0.42);
   --elev-2: 0 12px 32px rgba(0, 0, 0, 0.5);
@@ -262,7 +260,8 @@ html, body {
 #app { height: 100%; }
 
 /* ==========================================================================
-   CRYSTAL OPTICAL LIQUID GLASS PRIMITIVE (Floating Controls ONLY)
+   CRYSTAL OPTICAL LIQUID GLASS PRIMITIVE (Clean Monochrome Specular at Rest)
+   Chromatic dispersion appears ONLY on active/sliding lens interactions!
    ========================================================================== */
 .lg-glass {
   position: relative;
@@ -270,38 +269,32 @@ html, body {
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast)) brightness(var(--lg-bright));
   box-shadow:
-    inset 0 1px 0.5px 0 var(--lg-spec-hi),
-    inset 0 -1px 0.5px 0 var(--lg-spec-lo),
-    inset 1.2px 0.6px 2px -0.5px var(--lg-disp-warm),
-    inset -1.2px -0.6px 2px -0.5px var(--lg-disp-cool),
+    inset 0 0.5px 0 0 var(--lg-spec-hi),
+    inset 0 -0.5px 0 0 var(--lg-spec-lo),
     0 0 0 0.5px var(--lg-spec-mid),
     var(--lg-shadow);
 }
 
+/* Subtle neutral monochrome grazing specular edge (ZERO permanent rainbow) */
 .lg-glass::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.2px;
+  padding: 1px;
   pointer-events: none;
-  background: conic-gradient(
-    from var(--rim-angle, 130deg) at 50% 50%,
-    var(--lg-spec-hi) 0deg,
-    var(--lg-disp-warm) 36deg,
-    transparent 88deg,
-    transparent 162deg,
-    var(--lg-disp-cool) 208deg,
-    var(--lg-disp-violet) 244deg,
-    var(--lg-spec-lo) 280deg,
-    transparent 325deg,
-    var(--lg-spec-hi) 360deg
+  background: linear-gradient(
+    var(--rim-angle, 145deg),
+    var(--lg-spec-hi) 0%,
+    transparent 36%,
+    transparent 68%,
+    var(--lg-spec-lo) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
-  opacity: 0.9;
+  opacity: 0.72;
 }
 
 .lg-glass::after {
@@ -311,12 +304,12 @@ html, body {
   border-radius: inherit;
   pointer-events: none;
   background: radial-gradient(
-    90px 52px at var(--gx, 24%) var(--gy, 15%),
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0.04) 48%,
-    transparent 76%
+    84px 48px at var(--gx, 24%) var(--gy, 14%),
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.02) 52%,
+    transparent 78%
   );
-  opacity: var(--glint-op, 0.45);
+  opacity: var(--glint-op, 0.35);
   transition: opacity 0.22s ease;
 }
 
@@ -431,6 +424,7 @@ html, body {
    DESKTOP APP SHELL — Floating Liquid Glass Sidebar + Full-Bleed Content Stage
    ========================================================================== */
 .app {
+  --sidebar-offset: 232px;
   position: relative;
   display: flex;
   height: 100vh;
@@ -438,13 +432,16 @@ html, body {
   background: var(--bg-window);
   overflow: hidden;
 }
+.app.sidebar-collapsed {
+  --sidebar-offset: 74px;
+}
 
 .desktop-nav {
   position: relative;
   z-index: 15;
   width: 222px;
   margin: var(--chrome-inset) 0 var(--chrome-inset) var(--chrome-inset);
-  padding: 12px 10px 10px;
+  padding: 10px 10px 10px;
   border-radius: 16px;
   display: flex;
   flex-direction: column;
@@ -456,27 +453,16 @@ html, body {
 
 .desktop-nav.collapsed {
   width: 64px;
-  padding: 12px 8px 10px;
+  padding: 10px 8px 10px;
 }
 
 .desktop-nav-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 2px 4px 10px;
+  justify-content: flex-end;
+  padding: 0 2px 8px;
 }
 
-.desktop-nav-brand {
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  color: var(--text);
-  padding-left: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.desktop-nav.collapsed .desktop-nav-brand,
 .desktop-nav.collapsed .nav-label,
 .desktop-nav.collapsed .nav-user-meta {
   display: none;
@@ -499,6 +485,7 @@ html, body {
 }
 
 .desktop-nav-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -508,8 +495,34 @@ html, body {
   overflow-x: hidden;
 }
 
+/* Desktop Sidebar Sliding Lens (clean monochrome at rest, subtle lift+dispersion only while sliding) */
+.desktop-nav-lens {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--lg-lens-fill);
+  box-shadow: inset 0 0.5px 0 var(--lg-spec-lo);
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform 300ms var(--ease-settle),
+    opacity 160ms ease,
+    box-shadow 180ms ease;
+}
+.desktop-nav-lens.lifted {
+  box-shadow:
+    inset 0 0.8px 0 rgba(255, 255, 255, 0.55),
+    inset 2px 0 3px -0.5px rgba(255, 96, 76, 0.55),
+    inset -2px 0 3px -0.5px rgba(72, 200, 255, 0.55),
+    0 6px 16px -4px rgba(0, 0, 0, 0.42);
+}
+
 .nav-item,
 .list-row {
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -552,7 +565,11 @@ html, body {
   transform: scale(0.97);
 }
 
-.nav-item.on,
+.nav-item.on {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
 .list-row.on {
   background: var(--lg-lens-fill);
   color: var(--text);

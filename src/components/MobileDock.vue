@@ -43,6 +43,7 @@ const searchBtnEl = ref<HTMLElement | null>(null);
 const inlineMiniEl = ref<HTMLElement | null>(null);
 
 const dragging = ref(false);
+const tapLifted = ref(false);
 const hoverIdx = ref(-1);
 
 let pointerId: number | null = null;
@@ -51,7 +52,25 @@ let lastT = 0;
 let vx = 0;
 let currentDragIdx = 0;
 let skipNextClickUntil = 0;
+let tapLiftTimer = 0;
 let cleanups: (() => void)[] = [];
+
+const isLifted = computed(() => dragging.value || tapLifted.value);
+
+function triggerTapLift(targetIdx: number) {
+  const lens = tabLensEl.value;
+  if (!lens || targetIdx < 0) return;
+  tapLifted.value = true;
+  window.clearTimeout(tapLiftTimer);
+  // FlClash / iOS 26 style: tap lifts & swells the lens with brief chromatic dispersion while sliding, then settles to pure monochrome
+  lens.style.opacity = '1';
+  lens.style.setProperty('--lens-angle', `${targetIdx * 60 + 90}deg`);
+  lens.style.transform = `translate3d(${targetIdx * 100}%, -2px, 0) scale(1.16, 1.2)`;
+  tapLiftTimer = window.setTimeout(() => {
+    tapLifted.value = false;
+    if (!dragging.value) applyRestingLens();
+  }, 260);
+}
 
 function applyRestingLens() {
   const lens = tabLensEl.value;
@@ -132,14 +151,20 @@ function finishTabDrag(e: PointerEvent) {
   if (e.type !== 'pointercancel') {
     skipNextClickUntil = performance.now() + 350;
     const target = TABS[currentDragIdx];
-    if (target) emit('navigate', target.key);
+    if (target) {
+      emit('navigate', target.key);
+      triggerTapLift(currentDragIdx);
+      return;
+    }
   }
   requestAnimationFrame(applyRestingLens);
 }
 
 function onTabClick(key: string) {
   if (performance.now() < skipNextClickUntil) return;
+  const idx = TABS.findIndex((item) => item.key === key);
   emit('navigate', key);
+  if (idx >= 0) triggerTapLift(idx);
 }
 
 function expandDock() {
@@ -151,7 +176,7 @@ function openNp() {
 }
 
 watch(activeTabIdx, () => {
-  if (!dragging.value) applyRestingLens();
+  if (!dragging.value && !tapLifted.value) applyRestingLens();
 });
 
 onMounted(() => {
@@ -164,6 +189,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  window.clearTimeout(tapLiftTimer);
   cleanups.forEach((fn) => fn());
   cleanups = [];
 });
@@ -182,7 +208,7 @@ onUnmounted(() => {
         @pointerup="finishTabDrag"
         @pointercancel="finishTabDrag"
       >
-        <div ref="tabLensEl" class="md-lens" :class="{ dragging }"></div>
+        <div ref="tabLensEl" class="md-lens" :class="{ dragging, lifted: isLifted }"></div>
         <button
           v-for="(tab, idx) in TABS"
           :key="tab.key"
@@ -190,7 +216,7 @@ onUnmounted(() => {
           class="md-tab-btn"
           :class="{
             active: page === tab.key,
-            'under-lens': dragging && hoverIdx === idx,
+            'under-lens': (dragging && hoverIdx === idx) || (tapLifted && activeTabIdx === idx),
           }"
           :aria-current="page === tab.key ? 'page' : undefined"
           @click="onTabClick(tab.key)"
@@ -322,7 +348,7 @@ onUnmounted(() => {
     overflow: visible;
   }
 
-  /* Living Liquid Crystal Lens — zero nested backdrop-filter, pure GPU transform + chromatic rim */
+  /* Living Liquid Crystal Lens — PURE MONOCHROME at rest; swells & shows R/B dispersion ONLY while lifted/sliding! */
   .md-lens {
     position: absolute;
     top: 4px;
@@ -331,14 +357,10 @@ onUnmounted(() => {
     height: 48px;
     border-radius: 999px;
     background: var(--lg-lens-fill);
-    box-shadow:
-      inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
-      inset 0 -0.8px 0.5px rgba(255, 255, 255, 0.14),
-      inset 1.2px 0 2px -0.5px var(--lg-disp-warm),
-      inset -1.2px 0 2px -0.5px var(--lg-disp-cool);
+    box-shadow: inset 0 0.5px 0 var(--lg-spec-lo);
     transform-origin: center center;
     transition:
-      transform 360ms var(--ease-settle),
+      transform 340ms var(--ease-settle),
       background 180ms ease,
       box-shadow 200ms ease,
       opacity 180ms ease;
@@ -347,6 +369,7 @@ onUnmounted(() => {
     will-change: transform;
   }
 
+  /* Spectral chromatic rim — opacity 0 at rest, lights up ONLY during lift/slide */
   .md-lens::before {
     content: '';
     position: absolute;
@@ -355,18 +378,18 @@ onUnmounted(() => {
     padding: 1.5px;
     background: conic-gradient(
       from var(--lens-angle, 90deg) at 50% 50%,
-      rgba(255, 255, 255, 0.72) 0deg,
-      rgba(255, 118, 92, 0.84) 48deg,
-      rgba(255, 224, 112, 0.48) 92deg,
-      rgba(88, 224, 255, 0.84) 182deg,
-      rgba(166, 134, 255, 0.74) 240deg,
-      rgba(255, 255, 255, 0.72) 360deg
+      rgba(255, 255, 255, 0.78) 0deg,
+      rgba(255, 102, 76, 0.88) 46deg,
+      rgba(255, 224, 112, 0.45) 90deg,
+      rgba(76, 214, 255, 0.88) 182deg,
+      rgba(156, 128, 255, 0.72) 238deg,
+      rgba(255, 255, 255, 0.78) 360deg
     );
     -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
     mask-composite: exclude;
-    opacity: 0.28;
+    opacity: 0;
     transition: opacity 180ms ease;
   }
 
@@ -375,13 +398,12 @@ onUnmounted(() => {
     position: absolute;
     inset: 2px 10px 55% 10px;
     border-radius: 999px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), transparent);
-    opacity: 0.45;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), transparent);
+    opacity: 0;
     transition: opacity 180ms ease;
   }
 
-  .md-lens.dragging {
-    transition: background 140ms ease, box-shadow 140ms ease;
+  .md-lens.lifted {
     background: radial-gradient(
       ellipse 78% 68% at 50% 45%,
       rgba(255, 255, 255, 0.02) 0%,
@@ -389,16 +411,19 @@ onUnmounted(() => {
       rgba(255, 255, 255, 0.22) 100%
     );
     box-shadow:
-      inset 2.8px 0.8px 4.5px -0.5px rgba(255, 112, 86, 0.78),
-      inset -2.8px -0.8px 4.5px -0.5px rgba(82, 212, 255, 0.78),
-      inset 0 1.6px 1px rgba(255, 255, 255, 0.86),
-      inset 0 -1.4px 1.2px rgba(176, 146, 255, 0.52),
-      -2px 0 8px -2px rgba(255, 112, 86, 0.38),
-      2px 0 8px -2px rgba(82, 212, 255, 0.38),
+      inset 2.6px 0.8px 4.2px -0.5px rgba(255, 102, 76, 0.8),
+      inset -2.6px -0.8px 4.2px -0.5px rgba(76, 214, 255, 0.8),
+      inset 0 1.4px 1px rgba(255, 255, 255, 0.85),
+      inset 0 -1.2px 1px rgba(164, 136, 255, 0.45),
+      -2px 0 8px -2px rgba(255, 102, 76, 0.36),
+      2px 0 8px -2px rgba(76, 214, 255, 0.36),
       0 10px 26px -4px rgba(0, 0, 0, 0.56);
   }
-  .md-lens.dragging::before { opacity: 1; }
-  .md-lens.dragging::after { opacity: 0.92; }
+  .md-lens.dragging {
+    transition: background 120ms ease, box-shadow 120ms ease;
+  }
+  .md-lens.lifted::before { opacity: 1; }
+  .md-lens.lifted::after { opacity: 0.9; }
 
   .md-tab-btn {
     position: relative;

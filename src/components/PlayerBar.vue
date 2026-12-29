@@ -304,22 +304,18 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Desktop: Centered Floating Liquid Glass Capsule hovering above bottom edge */
+/* Desktop: Centered Floating Liquid Glass Capsule strictly centered in main content area */
 .sm-player-wrap {
   position: fixed;
-  left: 232px;
+  left: var(--sidebar-offset, 232px);
   right: 0;
   bottom: 14px;
   z-index: 30;
   display: flex;
   justify-content: center;
-  padding: 0 20px;
+  padding: 0 24px;
   pointer-events: none;
   transition: left 260ms var(--ease-swift);
-}
-
-:global(.app.sidebar-collapsed) .sm-player-wrap {
-  left: 74px;
 }
 
 .sm-player-capsule {
