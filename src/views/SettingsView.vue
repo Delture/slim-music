@@ -331,15 +331,15 @@ async function saveQr() {
 <style scoped>
 .row {
   display: flex;
-  gap: var(--space-2);
+  gap: var(--space-3);
   align-items: center;
-  margin: var(--space-2) 0;
+  margin: 10px 0;
 }
 .row.wrap { flex-wrap: wrap; }
 .label {
-  min-width: 56px;
-  color: var(--muted);
-  font-size: 13px;
+  min-width: 72px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
 }
 .tip { margin: var(--space-2) 0 0; font-size: 12px; }
 .avatar {

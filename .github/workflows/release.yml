@@ -40,8 +40,6 @@ jobs:
     needs: create-release
     strategy:
       fail-fast: false
-      # Avoid Mac/Win racing on latest.json upload (v0.11.5 draft stuck).
-      max-parallel: 1
       matrix:
         include:
           - platform: macos-latest
@@ -74,7 +72,7 @@ jobs:
           releaseName: 'SlimMusic ${{ github.ref_name }}'
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: true
+          includeUpdaterJson: false
           args: ${{ matrix.args }}
 
   android:
@@ -99,6 +97,13 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle*', 'src-tauri/gen/android/**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
       - run: npm ci
       - name: Signing config
         env:
@@ -133,6 +138,55 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Assemble and upload latest.json
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          REPO="$GITHUB_REPOSITORY"
+          mkdir -p "$RUNNER_TEMP/sigs"
+          gh release download "$TAG" -p "*.sig" -D "$RUNNER_TEMP/sigs"
+          ASSETS_JSON=$(gh release view "$TAG" --json assets -q '[.assets[].name]')
+          export TAG VER REPO ASSETS_JSON SIG_DIR="$RUNNER_TEMP/sigs"
+          python3 - <<'PY'
+          import datetime, json, os, pathlib, sys
+
+          tag = os.environ["TAG"]
+          ver = os.environ["VER"]
+          repo = os.environ["REPO"]
+          assets = json.loads(os.environ["ASSETS_JSON"])
+          sig_dir = pathlib.Path(os.environ["SIG_DIR"])
+
+          mac_asset = next((a for a in assets if a.endswith(".app.tar.gz")), None)
+          win_asset = next((a for a in assets if a.endswith("-setup.exe")), None)
+          if not mac_asset or not win_asset:
+              sys.exit(f"Missing updater artifacts in {tag}: mac={mac_asset}, win={win_asset}")
+
+          mac_sig_file = sig_dir / f"{mac_asset}.sig"
+          win_sig_file = sig_dir / f"{win_asset}.sig"
+          if not mac_sig_file.exists() or not win_sig_file.exists():
+              sys.exit(f"Missing .sig files: mac={mac_sig_file.exists()}, win={win_sig_file.exists()}")
+
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          mac_entry = {"signature": mac_sig_file.read_text(encoding="utf-8").strip(), "url": f"{base}/{mac_asset}"}
+          win_entry = {"signature": win_sig_file.read_text(encoding="utf-8").strip(), "url": f"{base}/{win_asset}"}
+
+          payload = {
+              "version": ver,
+              "notes": "",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+              "platforms": {
+                  "darwin-aarch64": mac_entry,
+                  "darwin-aarch64-app": mac_entry,
+                  "windows-x86_64": win_entry,
+                  "windows-x86_64-nsis": win_entry,
+              },
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "latest.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print("Generated latest.json:", list(payload["platforms"].keys()))
+          PY
+          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --clobber
       - name: Publish release (require non-empty notes)
         run: |
           set -euo pipefail

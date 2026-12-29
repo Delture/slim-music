@@ -115,18 +115,18 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* ---- Controls (Unified Capsule Language — Glisse / Liquid Glass UI) ---- */
+  /* ---- Controls (Unified Capsule Shape + Clean Matte Flat Finish) ---- */
   --btn-h: 34px;
   --btn-px: 15px;
   --btn-gap: var(--space-2);
   --btn-radius: var(--radius-pill);
   --btn-font-weight: 550;
-  --btn-secondary-bg: rgba(0, 0, 0, 0.055);
+  --btn-secondary-bg: #e8e8ec;
   --btn-secondary-fg: var(--text);
-  --btn-secondary-hover: rgba(0, 0, 0, 0.095);
+  --btn-secondary-hover: #dedee4;
   --btn-rim-top: rgba(255, 255, 255, 0.72);
   --btn-rim-edge: rgba(0, 0, 0, 0.08);
-  --seg-thumb-bg: rgba(255, 255, 255, 0.92);
+  --seg-thumb-bg: #ffffff;
   --btn-primary-bg: var(--accent);
   --btn-primary-fg: #ffffff;
   --btn-primary-hover: var(--accent-hover);
@@ -234,11 +234,11 @@
   --lg-lens-lifted-bg: rgba(255, 255, 255, 0.08);
   --lg-lens-lifted-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.44);
   --lg-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.28);
-  --btn-secondary-bg: rgba(255, 255, 255, 0.085);
-  --btn-secondary-hover: rgba(255, 255, 255, 0.135);
+  --btn-secondary-bg: #2b2b2d;
+  --btn-secondary-hover: #343437;
   --btn-rim-top: rgba(255, 255, 255, 0.16);
   --btn-rim-edge: rgba(255, 255, 255, 0.1);
-  --seg-thumb-bg: rgba(255, 255, 255, 0.14);
+  --seg-thumb-bg: #363639;
   --source-local-bg: rgba(74, 222, 128, 0.16);
   --source-local-fg: #86efac;
 
@@ -951,9 +951,7 @@ button {
   justify-content: center;
   gap: 6px;
   line-height: 1;
-  box-shadow:
-    inset 0 1px 0 var(--btn-rim-top),
-    inset 0 0 0 0.5px var(--btn-rim-edge);
+  box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) {
@@ -964,29 +962,18 @@ button:active:not(:disabled) { transform: scale(0.965); }
 button:disabled { opacity: 0.42; cursor: default; }
 
 button.primary, button.btn-primary, button.btn-accent {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--btn-primary-bg) 90%, #ffffff 12%) 0%,
-    var(--btn-primary-bg) 100%
-  );
+  background: var(--btn-primary-bg);
   color: var(--btn-primary-fg);
   border-radius: var(--btn-radius);
   padding: 0 16px;
   font-weight: 600;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
-    0 3px 10px -3px color-mix(in srgb, var(--btn-primary-bg) 48%, transparent);
+  box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
   button.primary:hover:not(:disabled),
   button.btn-primary:hover:not(:disabled),
   button.btn-accent:hover:not(:disabled) {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--btn-primary-bg) 86%, #ffffff 18%) 0%,
-      var(--btn-primary-hover) 100%
-    );
+    background: var(--btn-primary-hover);
   }
 }
 button.danger, button.btn-danger {
@@ -994,9 +981,7 @@ button.danger, button.btn-danger {
   color: var(--btn-danger-fg);
   border-radius: var(--btn-radius);
   font-weight: 600;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 160, 160, 0.2),
-    inset 0 0 0 0.5px rgba(255, 107, 107, 0.24);
+  box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
   button.danger:hover:not(:disabled),
@@ -1052,9 +1037,7 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   font-weight: 500;
   border-radius: var(--radius-pill);
   padding: 0 14px;
-  box-shadow:
-    inset 0 1px 0 var(--btn-rim-top),
-    inset 0 0 0 0.5px var(--btn-rim-edge);
+  box-shadow: none;
 }
 .sm-select-trigger .chev { opacity: 0.55; flex-shrink: 0; transition: transform var(--dur-fast) var(--ease-swift); }
 .sm-select.open .sm-select-trigger .chev { transform: rotate(180deg); }
@@ -1128,9 +1111,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
 .seg button.on {
   background: var(--seg-thumb-bg);
   color: var(--text);
-  box-shadow:
-    inset 0 1px 0 var(--btn-rim-top),
-    0 1px 3px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
   font-weight: 600;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -1152,22 +1133,24 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
 }
 .sm-badge.muted-chip { background: var(--fill-secondary); color: var(--muted); }
 
-/* Settings cards: clean quiet matte surface on #1F1F1F, zero drop shadow clutter */
+/* Settings sections: flat full-bleed hairline-divided groups matching all other views */
 .settings-card {
-  background: var(--surface-2);
-  border: 0.5px solid var(--border);
-  border-radius: 14px;
-  padding: 18px 20px;
-  margin-top: 14px;
-  max-width: 720px;
+  background: transparent;
+  border: 0;
+  border-top: 0.5px solid var(--border);
+  border-radius: 0;
+  padding: 20px 0;
+  margin-top: 0;
+  max-width: 680px;
 }
 .settings-card h3 {
-  margin: 0 0 10px;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
 }
-.settings-card + .settings-card { margin-top: 12px; }
+.settings-card + .settings-card { margin-top: 0; }
 
 .swatch {
   width: 12px;

@@ -431,7 +431,7 @@ onUnmounted(() => {
       </button>
     </div>
     <div class="top">
-      <button class="back lg-glass" type="button" aria-label="返回" title="返回" @click="closeNowPlaying">
+      <button class="back" type="button" aria-label="返回" title="返回" @click="closeNowPlaying">
         <Icon name="chevron-left" :size="18" />
       </button>
       <div class="grab" data-tauri-drag-region aria-hidden="true"></div>
@@ -463,7 +463,7 @@ onUnmounted(() => {
           <button
             v-if="t?.source === 'netease' && session.profile"
             type="button"
-            class="like lg-glass"
+            class="like"
             :class="{ on: isLiked(t.ncmId) }"
             :aria-pressed="isLiked(t.ncmId)"
             :aria-label="isLiked(t.ncmId) ? '取消喜欢' : '喜欢'"
@@ -548,16 +548,28 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
   padding: 0;
-  color: var(--text);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
   cursor: pointer;
   border-radius: 50%;
   line-height: 0;
-  transition: transform var(--dur-fast) var(--ease-swift);
+  transition:
+    background var(--dur-fast) var(--ease-swift),
+    color var(--dur-fast) var(--ease-swift),
+    transform var(--dur-fast) var(--ease-swift);
+}
+@media (hover: hover) and (pointer: fine) {
+  .back:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 .back:active {
   transform: scale(0.92);
@@ -668,17 +680,29 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
   margin: 0;
   padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   line-height: 0;
   color: var(--text-secondary);
   cursor: pointer;
   border-radius: 50%;
-  transition: color var(--dur-fast) var(--ease-swift), transform var(--dur-fast) var(--ease-swift);
+  transition:
+    background var(--dur-fast) var(--ease-swift),
+    color var(--dur-fast) var(--ease-swift),
+    transform var(--dur-fast) var(--ease-swift);
+}
+@media (hover: hover) and (pointer: fine) {
+  .like:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 .like:active {
   transform: scale(0.9);

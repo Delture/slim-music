@@ -51,6 +51,8 @@ const currentIcon = computed(() => {
 const tabPillEl = ref<HTMLElement | null>(null);
 const tabPillGlassEl = ref<HTMLElement | null>(null);
 const tabLensEl = ref<HTMLElement | null>(null);
+const lensedClipEl = ref<HTMLElement | null>(null);
+const lensedInnerEl = ref<HTMLElement | null>(null);
 const searchCircleEl = ref<HTMLElement | null>(null);
 const expandCircleEl = ref<HTMLElement | null>(null);
 const inlineMiniEl = ref<HTMLElement | null>(null);
@@ -129,9 +131,15 @@ function paintFrame(
   }
 
   const lens = tabLensEl.value;
+  const clipEl = lensedClipEl.value;
+  const innerEl = lensedInnerEl.value;
   if (!lens) return;
   if (activeTabIdx.value < 0 && !dragging.value && liftVal < 0.01) {
     lens.style.opacity = '0';
+    if (clipEl) {
+      clipEl.style.opacity = '0';
+      clipEl.style.visibility = 'hidden';
+    }
     return;
   }
   const scaleX = (1 + 0.16 * liftVal) * sx;
@@ -140,6 +148,36 @@ function paintFrame(
   lens.style.opacity = '1';
   lens.style.setProperty('--lift', liftVal.toFixed(3));
   lens.style.transform = `translate3d(${x.toFixed(2)}px, ${liftY.toFixed(2)}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
+
+  // Glisse-style dual-layer clip-path optical magnification:
+  // Slices magnified accent-colored icons & labels strictly to the moving crystal lens pill.
+  if (clipEl && innerEl) {
+    if (liftVal <= 0.015) {
+      clipEl.style.opacity = '0';
+      clipEl.style.visibility = 'hidden';
+    } else {
+      const { innerW, slotW, h } = slotMetrics();
+      const padX = 16;
+      const padY = 14;
+      const boxW = innerW + padX * 2;
+      const boxH = h + padY * 2;
+      const cx = x + slotW / 2;
+      const boxCx = padX + cx;
+      const boxCy = padY + h / 2 + liftY;
+      const hw = (slotW * scaleX) / 2;
+      const hh = (h * scaleY) / 2;
+      const cLeft = Math.max(0, boxCx - hw);
+      const cRight = Math.max(0, boxW - (boxCx + hw));
+      const cTop = Math.max(0, boxCy - hh);
+      const cBottom = Math.max(0, boxH - (boxCy + hh));
+
+      clipEl.style.visibility = 'visible';
+      clipEl.style.opacity = Math.min(1, liftVal * 2.6).toFixed(3);
+      clipEl.style.clipPath = `inset(${cTop.toFixed(1)}px ${cRight.toFixed(1)}px ${cBottom.toFixed(1)}px ${cLeft.toFixed(1)}px round 999px)`;
+      innerEl.style.transformOrigin = `${cx.toFixed(1)}px ${(h / 2).toFixed(1)}px`;
+      innerEl.style.transform = `scale(${(1 + 0.16 * liftVal).toFixed(4)})`;
+    }
+  }
 }
 
 function syncLoop() {
@@ -448,7 +486,8 @@ onUnmounted(() => {
           type="button"
           class="md-tab-btn"
           :class="{
-            active: page === tab.key,
+            active: page === tab.key && !lifted,
+            'is-lifted': lifted,
             'under-lens': lifted && (dragging ? hoverIdx === idx : activeTabIdx === idx),
           }"
           :aria-current="page === tab.key ? 'page' : undefined"
@@ -457,6 +496,16 @@ onUnmounted(() => {
           <Icon :name="tab.icon" :size="19" />
           <span>{{ tab.label }}</span>
         </button>
+
+        <!-- Glisse 双层光学放大镜裁切层：严格贴合抬升镜片范围局部切变放大图标与文字 -->
+        <div ref="lensedClipEl" class="md-tabs-lensed-clip" aria-hidden="true">
+          <div ref="lensedInnerEl" class="md-tabs-lensed-inner">
+            <div v-for="tab in TABS" :key="tab.key" class="md-tab-face">
+              <Icon :name="tab.icon" :size="19" />
+              <span>{{ tab.label }}</span>
+            </div>
+          </div>
+        </div>
       </nav>
 
       <button
@@ -645,6 +694,7 @@ onUnmounted(() => {
      - Real Snell RGB dispersion SVG filter on Chromium (WebView2 / Android WebView)
      - Clean elevated shadow without artificial neon CSS border stripes */
   .md-lens.lifted {
+    z-index: 3;
     background: var(--lg-lens-lifted-bg);
     box-shadow:
       0 0 0 0.5px var(--lg-outer-hairline),
@@ -687,15 +737,55 @@ onUnmounted(() => {
   .md-tab-btn.active :deep(.icon) {
     color: var(--accent);
   }
-  /* Crisp 15% optical magnification while under the lifted crystal lens */
-  .md-tab-btn.under-lens {
-    color: var(--text);
-    transform: scale(1.15);
+  .md-tab-btn.is-lifted {
+    color: var(--text-secondary);
+    opacity: 0.78;
+    transition: opacity 90ms ease, color 120ms ease;
   }
-  .md-tab-btn.under-lens :deep(.icon) {
-    color: var(--accent);
+  .md-tab-btn.under-lens {
+    opacity: 0.08;
   }
   .md-tab-btn span {
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  /* Glisse 双层局部切变放大层 */
+  .md-tabs-lensed-clip {
+    position: absolute;
+    inset: -10px -12px;
+    z-index: 4;
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    will-change: clip-path, opacity;
+  }
+  .md-tabs-lensed-inner {
+    position: absolute;
+    top: 14px;
+    bottom: 14px;
+    left: 16px;
+    right: 16px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    will-change: transform;
+  }
+  .md-tab-face {
+    height: 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--text);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .md-tab-face :deep(.icon) {
+    color: var(--accent);
+  }
+  .md-tab-face span {
     line-height: 1.1;
     white-space: nowrap;
   }
