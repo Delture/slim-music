@@ -232,23 +232,23 @@ onUnmounted(() => {
 <style scoped>
 /* 根节点类名均带 sb- 前缀，避免 Vue scoped 样式透传误命中父组件 */
 .sb-vol { display: inline-flex; align-items: center; flex-shrink: 0; }
-.sb-progress { display: flex; gap: 8px; align-items: center; width: 100%; font-size: 11px; color: var(--muted); }
+.sb-progress { display: flex; gap: 7px; align-items: center; width: 100%; font-size: 10.5px; line-height: 1; color: var(--muted); }
 .sb-progress.sb-dock { font-size: 12px; gap: 10px; }
-.time { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; min-width: 34px; text-align: center; }
+.time { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; min-width: 30px; text-align: center; }
 .sb-progress.sb-dock .time { color: var(--text-secondary); }
 
 .seek, .vol-seek { position: relative; cursor: pointer; touch-action: none; }
-.seek { flex: 1; height: 18px; }
+.seek { flex: 1; height: 14px; }
 .sb-progress.sb-dock .seek { height: 24px; }
-.vol-seek { width: 72px; height: 16px; flex-shrink: 0; }
+.vol-seek { width: 68px; height: 14px; flex-shrink: 0; }
 
 .seek-rail, .seek-fill {
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
-  height: 3.5px;
-  margin-top: -1.75px;
+  height: 3px;
+  margin-top: -1.5px;
   border-radius: 999px;
   pointer-events: none;
 }
@@ -307,20 +307,20 @@ onUnmounted(() => {
   transform: translate(-50%, -50%) scale(1);
 }
 
-/* 拖动时：液态玻璃空心膨胀 + 边缘彩虹色散（零嵌套 backdrop-filter） */
+/* 拖动时：透明光学镜片膨胀（克制高光边，无荧光红蓝溢色） */
 :is(.seek, .vol-seek).scrubbing .seek-thumb-lens {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1.75, 1.55);
+  transform: translate(-50%, -50%) scale(1.65, 1.45);
   background: radial-gradient(
-    ellipse 75% 70% at 50% 42%,
-    rgba(255, 255, 255, 0.06) 0%,
-    rgba(255, 255, 255, 0.3) 100%
+    ellipse 80% 75% at 50% 35%,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.38) 100%
   );
   box-shadow:
-    inset 1.8px 0 2.5px rgba(255, 112, 86, 0.88),
-    inset -1.8px 0 2.5px rgba(82, 212, 255, 0.88),
     inset 0 1px 0.5px rgba(255, 255, 255, 0.92),
-    0 4px 12px rgba(0, 0, 0, 0.5);
+    inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.3),
+    0 0 0 0.5px rgba(0, 0, 0, 0.35),
+    0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
 @media (max-width: 700px) {

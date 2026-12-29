@@ -28,7 +28,7 @@ const label = () => (props.source === 'local' ? '本地音乐' : '网易云音�
     <Icon
       v-if="variant === 'corner'"
       :name="source === 'local' ? 'folder' : 'cloud'"
-      :size="10"
+      :size="9"
     />
     <Icon
       v-else-if="variant === 'icon'"
@@ -50,15 +50,15 @@ const label = () => (props.source === 'local' ? '本地音乐' : '网易云音�
 
 .sm-src-corner {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 17px;
-  height: 17px;
+  right: -3px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: var(--source-corner-bg);
   color: var(--source-corner-fg);
   border: 1px solid var(--source-corner-ring);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
   pointer-events: none;
 }
 

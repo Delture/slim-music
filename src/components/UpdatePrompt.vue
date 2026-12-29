@@ -25,7 +25,7 @@ import { dismissUpdate, installUpdate, updater } from '../lib/updater';
 .update-prompt {
   position: fixed;
   right: 16px;
-  bottom: 92px;
+  bottom: 80px;
   z-index: 1000;
   width: 248px;
   padding: 14px 16px;
@@ -64,7 +64,7 @@ import { dismissUpdate, installUpdate, updater } from '../lib/updater';
     left: 12px;
     right: 12px;
     width: auto;
-    bottom: calc(142px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(134px + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

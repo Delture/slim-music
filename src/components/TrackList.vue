@@ -597,7 +597,7 @@ function move(i: number, dir: -1 | 1) {
   pointer-events: auto;
   position: absolute;
   right: var(--locate-inset);
-  bottom: calc(var(--locate-inset) + 84px - var(--locate-scroll-padding));
+  bottom: calc(var(--locate-inset) + 72px - var(--locate-scroll-padding));
   width: var(--locate-size);
   height: var(--locate-size);
   min-width: var(--locate-size);
@@ -676,6 +676,7 @@ function move(i: number, dir: -1 | 1) {
 .no {
   background: none;
   border: 0;
+  box-shadow: none;
   color: var(--muted);
   cursor: pointer;
   width: 30px;
@@ -759,6 +760,7 @@ function move(i: number, dir: -1 | 1) {
 .more-btn {
   background: none;
   border: 0;
+  box-shadow: none;
   color: var(--muted);
   cursor: pointer;
   padding: 0;
@@ -803,6 +805,7 @@ function move(i: number, dir: -1 | 1) {
 .ord button {
   background: none;
   border: 0;
+  box-shadow: none;
   color: var(--text-secondary);
   cursor: pointer;
   padding: 0;
@@ -892,6 +895,7 @@ function move(i: number, dir: -1 | 1) {
   padding: 0 12px;
   border-radius: 12px;
   background: transparent;
+  box-shadow: none;
   justify-content: flex-start;
   font-size: 14.5px;
   font-weight: 500;
@@ -933,7 +937,7 @@ function move(i: number, dir: -1 | 1) {
     --locate-inset: 12px;
   }
   .locate {
-    bottom: calc(144px + env(safe-area-inset-bottom, 0px) - var(--locate-scroll-padding));
+    bottom: calc(134px + env(safe-area-inset-bottom, 0px) - var(--locate-scroll-padding));
   }
   .row {
     grid-template-columns: 46px minmax(0, 1fr) auto;

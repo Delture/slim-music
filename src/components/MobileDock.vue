@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// 移动端 Liquid Glass 底部悬浮导航坞（参照 Glisse / Liquid Glass UI / FlClash）：
-// - 静止态：纯单色克制玻璃胶囊（无常驻彩色边、无光标高光）
-// - 滑动/切换态：物理弹簧 + 加速度果冻形变（createLensJelly）+ 抬升放大 + 瞬态光学色散
-//   （Chromium 内核在抬升态启用真实 Snell 折射 RGB 分离 SVG 滤镜，落位即卸载归零）
+// 移动端 Liquid Glass 底部悬浮导航坞（参照 Glisse + Liquid Glass UI 实测光学与物理）：
+// - 胶囊底板与圆形按钮：像素级 SDF 对角镜面高光边（--lg-rim）+ Chromium 实时 Snell 折射
+// - 按压/拖动：整条胶囊轻度膨胀与越界弹性拉伸（barSwell / barPull）+ 触点柔和内光
+// - 抬升镜片：透明液态晶状体（自带 --lens-rim 镜面边 + 真实 Snell RGB 色散折射 + 加速度果冻形变），落位归零
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { current, player, togglePlay } from '../lib/player';
 import { coverSrc } from '../lib/format';
@@ -10,8 +10,11 @@ import { openNowPlaying } from '../lib/session';
 import { dockCollapsed } from '../lib/uiState';
 import { glassMode } from '../lib/glass';
 import {
+  bindOpticalGlass,
   createLensJelly,
   createOpticalLensFilter,
+  renderOpticalRim,
+  softRubberBand,
   stepDampedSpring,
   type OpticalLensFilter,
   type SpringState,
@@ -46,12 +49,19 @@ const currentIcon = computed(() => {
 });
 
 const tabPillEl = ref<HTMLElement | null>(null);
+const tabPillGlassEl = ref<HTMLElement | null>(null);
 const tabLensEl = ref<HTMLElement | null>(null);
+const searchCircleEl = ref<HTMLElement | null>(null);
+const expandCircleEl = ref<HTMLElement | null>(null);
+const inlineMiniEl = ref<HTMLElement | null>(null);
+const collapsedSearchEl = ref<HTMLElement | null>(null);
 
 const dragging = ref(false);
 const lifted = ref(false);
 const hoverIdx = ref(-1);
 const lensFilterUrl = ref<string>('');
+const lensRimUrl = ref<string>('');
+
 const activeRefractUrl = computed(() =>
   lifted.value && lensFilterUrl.value && glassMode.value !== 'solid' ? lensFilterUrl.value : '',
 );
@@ -60,17 +70,21 @@ let pointerId: number | null = null;
 let currentDragIdx = 0;
 let skipNextClickUntil = 0;
 
-// Real UIKit-traced spring + acceleration jelly state
+// UIKit / Liquid Glass UI traced spring physics
 const posSpring: SpringState = { x: 0, v: 0 };
 const liftSpring: SpringState = { x: 0, v: 0 };
+const barSwellSpring: SpringState = { x: 0, v: 0 };
+const barPullSpring: SpringState = { x: 0, v: 0 };
 const jelly = createLensJelly();
 let goalX = 0;
+let goalBarPull = 0;
 let raised = false;
 let raisedElapsed = 0;
 let lowering = false;
 let raf = 0;
 let lastFrameAt = 0;
 let opticalFilter: OpticalLensFilter | null = null;
+const cleanups: (() => void)[] = [];
 
 function slotMetrics() {
   const pill = tabPillEl.value;
@@ -85,16 +99,44 @@ function centerForIdx(idx: number): number {
   return Math.max(0, idx) * slotW;
 }
 
-function paintLens(x: number, liftVal: number, sx: number, sy: number) {
+function refreshLensOptics() {
+  const { slotW, h } = slotMetrics();
+  const lw = slotW * 1.16;
+  const lh = h * 1.24;
+  opticalFilter?.update(lw, lh, lh / 2);
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const rim = renderOpticalRim(lw, lh, lh / 2, dark, dark ? 1.25 : 1.05);
+  lensRimUrl.value = rim ? `url("${rim}")` : '';
+}
+
+function paintFrame(
+  x: number,
+  liftVal: number,
+  sx: number,
+  sy: number,
+  swellVal: number,
+  pullPx: number,
+) {
+  const pill = tabPillEl.value;
+  if (pill) {
+    const barScale = 1 + 0.022 * swellVal;
+    const pullStretch = 1 + Math.min(0.035, Math.abs(pullPx) * 0.0022);
+    if (Math.abs(swellVal) < 0.001 && Math.abs(pullPx) < 0.02) {
+      pill.style.transform = '';
+    } else {
+      pill.style.transform = `translate3d(${pullPx.toFixed(2)}px, 0, 0) scale(${(barScale * pullStretch).toFixed(4)}, ${barScale.toFixed(4)})`;
+    }
+  }
+
   const lens = tabLensEl.value;
   if (!lens) return;
   if (activeTabIdx.value < 0 && !dragging.value && liftVal < 0.01) {
     lens.style.opacity = '0';
     return;
   }
-  const scaleX = (1 + 0.14 * liftVal) * sx;
-  const scaleY = (1 + 0.2 * liftVal) * sy;
-  const liftY = -2 * liftVal;
+  const scaleX = (1 + 0.16 * liftVal) * sx;
+  const scaleY = (1 + 0.24 * liftVal) * sy;
+  const liftY = -1.5 * liftVal;
   lens.style.opacity = '1';
   lens.style.setProperty('--lift', liftVal.toFixed(3));
   lens.style.transform = `translate3d(${x.toFixed(2)}px, ${liftY.toFixed(2)}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
@@ -128,23 +170,57 @@ function syncLoop() {
     const liftMoving = stepDampedSpring(
       liftSpring,
       raised ? 1 : 0,
-      raised ? 0.22 : 0.32,
+      raised ? 0.22 : 0.34,
       1,
       dt,
     );
 
-    const j = raised || liftSpring.x > 0.02 ? jelly.step(velPx, dt) : { sx: 1, sy: 1, moving: false };
+    const swellTarget = dragging.value || raised ? 1 : 0;
+    const swellMoving = stepDampedSpring(
+      barSwellSpring,
+      swellTarget,
+      swellTarget ? 0.26 : 0.38,
+      swellTarget ? 0.68 : 0.62,
+      dt,
+    );
+
+    const pullMoving = stepDampedSpring(
+      barPullSpring,
+      dragging.value ? goalBarPull : 0,
+      dragging.value ? 0.14 : 0.36,
+      dragging.value ? 0.9 : 0.56,
+      dt,
+    );
+
+    const j =
+      raised || liftSpring.x > 0.02 ? jelly.step(velPx, dt) : { sx: 1, sy: 1, moving: false };
     const isLiftedNow = liftSpring.x > 0.06;
     if (lifted.value !== isLiftedNow) lifted.value = isLiftedNow;
 
-    paintLens(posSpring.x, Math.max(0, Math.min(1, liftSpring.x)), j.sx, j.sy);
+    paintFrame(
+      posSpring.x,
+      Math.max(0, Math.min(1, liftSpring.x)),
+      j.sx,
+      j.sy,
+      Math.max(-0.2, Math.min(1.2, barSwellSpring.x)),
+      barPullSpring.x,
+    );
 
-    if (posMoving || liftMoving || j.moving || dragging.value || raised || lowering) {
+    if (
+      posMoving ||
+      liftMoving ||
+      swellMoving ||
+      pullMoving ||
+      j.moving ||
+      dragging.value ||
+      raised ||
+      lowering
+    ) {
       raf = requestAnimationFrame(step);
     } else {
       jelly.reset();
       lifted.value = false;
-      paintLens(goalX, 0, 1, 1);
+      paintFrame(goalX, 0, 1, 1, 0, 0);
     }
   };
   raf = requestAnimationFrame(step);
@@ -156,16 +232,20 @@ function snapRest() {
     if (tabLensEl.value) tabLensEl.value.style.opacity = '0';
     return;
   }
-  const { slotW, h } = slotMetrics();
-  opticalFilter?.update(slotW * 1.16, h * 1.2);
+  refreshLensOptics();
   goalX = centerForIdx(idx);
+  goalBarPull = 0;
   posSpring.x = goalX;
   posSpring.v = 0;
   liftSpring.x = 0;
   liftSpring.v = 0;
+  barSwellSpring.x = 0;
+  barSwellSpring.v = 0;
+  barPullSpring.x = 0;
+  barPullSpring.v = 0;
   jelly.reset();
   lifted.value = false;
-  paintLens(goalX, 0, 1, 1);
+  paintFrame(goalX, 0, 1, 1, 0, 0);
 }
 
 function updateDragTarget(clientX: number) {
@@ -173,12 +253,25 @@ function updateDragTarget(clientX: number) {
   if (!pill) return;
   const r = pill.getBoundingClientRect();
   const { innerW, slotW } = slotMetrics();
-  let offset = clientX - r.left - 4 - slotW / 2;
+  const rawOffset = clientX - r.left - 4 - slotW / 2;
   const maxOffset = innerW - slotW;
-  if (offset < 0) offset *= 0.22;
-  else if (offset > maxOffset) offset = maxOffset + (offset - maxOffset) * 0.22;
-  goalX = offset;
-  currentDragIdx = Math.max(0, Math.min(3, Math.round(offset / slotW)));
+
+  // Rubber-band both lens & bar when dragged past either edge (matches GlassTabBar motion)
+  const clamped = softRubberBand(rawOffset, 0, maxOffset, 0.35);
+  goalX = clamped;
+  if (rawOffset < 0) {
+    goalBarPull = Math.max(-10, rawOffset * 0.14);
+  } else if (rawOffset > maxOffset) {
+    goalBarPull = Math.min(10, (rawOffset - maxOffset) * 0.14);
+  } else {
+    goalBarPull = 0;
+  }
+
+  // Track touch X for soft internal bar light while lifted
+  const touchPct = Math.max(8, Math.min(92, ((clientX - r.left) / Math.max(1, r.width)) * 100));
+  tabPillGlassEl.value?.style.setProperty('--touch-x', `${touchPct.toFixed(1)}%`);
+
+  currentDragIdx = Math.max(0, Math.min(3, Math.round(rawOffset / slotW)));
   hoverIdx.value = currentDragIdx;
   syncLoop();
 }
@@ -186,8 +279,7 @@ function updateDragTarget(clientX: number) {
 function onTabPointerDown(e: PointerEvent) {
   const pill = tabPillEl.value;
   if (!pill) return;
-  const { slotW, h } = slotMetrics();
-  opticalFilter?.update(slotW * 1.16, h * 1.2);
+  refreshLensOptics();
 
   pointerId = e.pointerId;
   dragging.value = true;
@@ -211,6 +303,7 @@ function finishTabDrag(e: PointerEvent) {
   if (!dragging.value || e.pointerId !== pointerId) return;
   dragging.value = false;
   hoverIdx.value = -1;
+  goalBarPull = 0;
   try {
     tabPillEl.value?.releasePointerCapture(e.pointerId);
   } catch {
@@ -238,9 +331,10 @@ function onTabClick(key: string) {
   if (performance.now() < skipNextClickUntil) return;
   const idx = TABS.findIndex((item) => item.key === key);
   if (idx >= 0) {
-    const { slotW, h } = slotMetrics();
-    opticalFilter?.update(slotW * 1.16, h * 1.2);
+    refreshLensOptics();
     goalX = centerForIdx(idx);
+    const touchPct = ((idx + 0.5) / TABS.length) * 100;
+    tabPillGlassEl.value?.style.setProperty('--touch-x', `${touchPct.toFixed(1)}%`);
     raised = true;
     lowering = true;
     raisedElapsed = 0;
@@ -268,8 +362,42 @@ watch(activeTabIdx, (idx) => {
 });
 
 onMounted(() => {
-  opticalFilter = createOpticalLensFilter(12);
+  opticalFilter = createOpticalLensFilter(14, 0.22);
   if (opticalFilter) lensFilterUrl.value = `url(#${opticalFilter.id})`;
+
+  cleanups.push(
+    bindOpticalGlass(tabPillGlassEl.value, {
+      strength: 12,
+      dispersion: 0.04,
+      rimIntensity: 1.05,
+      interactivePress: false,
+    }),
+    bindOpticalGlass(searchCircleEl.value, {
+      strength: 10,
+      dispersion: 0.04,
+      rimIntensity: 1.05,
+      interactivePress: true,
+    }),
+    bindOpticalGlass(expandCircleEl.value, {
+      strength: 10,
+      dispersion: 0.04,
+      rimIntensity: 1.05,
+      interactivePress: true,
+    }),
+    bindOpticalGlass(inlineMiniEl.value, {
+      strength: 11,
+      dispersion: 0.04,
+      rimIntensity: 1.05,
+      interactivePress: true,
+    }),
+    bindOpticalGlass(collapsedSearchEl.value, {
+      strength: 10,
+      dispersion: 0.04,
+      rimIntensity: 1.05,
+      interactivePress: true,
+    }),
+  );
+
   snapRest();
   window.addEventListener('resize', snapRest);
 });
@@ -277,6 +405,8 @@ onMounted(() => {
 onUnmounted(() => {
   if (raf) cancelAnimationFrame(raf);
   window.removeEventListener('resize', snapRest);
+  for (const fn of cleanups) fn();
+  cleanups.length = 0;
   opticalFilter?.destroy();
   opticalFilter = null;
 });
@@ -289,19 +419,28 @@ onUnmounted(() => {
       <nav
         ref="tabPillEl"
         class="md-tab-pill"
+        :class="{ lifted }"
         aria-label="主导航"
         @pointerdown="onTabPointerDown"
         @pointermove="onTabPointerMove"
         @pointerup="finishTabDrag"
         @pointercancel="finishTabDrag"
       >
-        <!-- Glisse 同构：底板玻璃作为兄弟层，避免 .md-lens 抬升滤镜形成嵌套 backdrop-filter -->
-        <div class="md-tab-pill-glass lg-glass" aria-hidden="true"></div>
+        <!-- 兄弟玻璃底板，避免 .md-lens 抬升折射滤镜形成嵌套 backdrop-filter -->
+        <div
+          ref="tabPillGlassEl"
+          class="md-tab-pill-glass lg-glass"
+          :class="{ lit: lifted || dragging }"
+          aria-hidden="true"
+        ></div>
         <div
           ref="tabLensEl"
           class="md-lens"
           :class="{ lifted, 'has-svg-refract': !!activeRefractUrl }"
-          :style="activeRefractUrl ? { '--lens-refract': activeRefractUrl } : undefined"
+          :style="{
+            ...(activeRefractUrl ? { '--lens-refract': activeRefractUrl } : {}),
+            ...(lensRimUrl ? { '--lens-rim': lensRimUrl } : {}),
+          }"
         ></div>
         <button
           v-for="(tab, idx) in TABS"
@@ -321,6 +460,7 @@ onUnmounted(() => {
       </nav>
 
       <button
+        ref="searchCircleEl"
         type="button"
         class="md-circle lg-glass"
         :class="{ active: page === 'search' }"
@@ -335,6 +475,7 @@ onUnmounted(() => {
     <!-- Scroll-Collapsed Row: [Current Tab Circle] [Inline Mini Player] [Search Circle] -->
     <div v-show="dockCollapsed" class="md-row md-row-collapsed">
       <button
+        ref="expandCircleEl"
         type="button"
         class="md-circle md-circle-sm lg-glass"
         aria-label="展开底部导航"
@@ -345,6 +486,7 @@ onUnmounted(() => {
       </button>
 
       <div
+        ref="inlineMiniEl"
         class="md-inline-mini lg-glass"
         role="region"
         aria-label="正在播放"
@@ -360,7 +502,7 @@ onUnmounted(() => {
             alt=""
             @error="badCover = t.cover"
           />
-          <div v-else class="md-mini-cover md-mini-ph"><Icon name="music" :size="15" /></div>
+          <div v-else class="md-mini-cover md-mini-ph"><Icon name="music" :size="14" /></div>
           <SourceBadge v-if="t" :source="t.source" variant="corner" />
         </div>
         <div class="md-mini-info">
@@ -382,6 +524,7 @@ onUnmounted(() => {
       </div>
 
       <button
+        ref="collapsedSearchEl"
         type="button"
         class="md-circle md-circle-sm lg-glass"
         :class="{ active: page === 'search' }"
@@ -438,6 +581,8 @@ onUnmounted(() => {
     touch-action: none;
     user-select: none;
     overflow: visible;
+    transform-origin: center center;
+    will-change: transform;
   }
 
   .md-tab-pill-glass {
@@ -446,9 +591,26 @@ onUnmounted(() => {
     border-radius: inherit;
     pointer-events: none;
     z-index: 0;
+    overflow: hidden;
   }
 
-  /* Resting Pill: 100% pure monochrome, ZERO rainbow border, ZERO filter */
+  /* Glisse / Liquid Glass UI lifted bar touch-glow (visible ONLY while pressed/sliding) */
+  .md-tab-pill-glass::after {
+    background: radial-gradient(
+      circle 220px at var(--touch-x, 50%) 50%,
+      rgba(255, 255, 255, 0.12),
+      rgba(255, 255, 255, 0.04) 55%,
+      transparent 78%
+    );
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+  .md-tab-pill-glass.lit::after {
+    opacity: 1;
+    transition-duration: 100ms;
+  }
+
+  /* Resting Pill: crisp translucent monochrome lens, ZERO rainbow */
   .md-lens {
     position: absolute;
     top: 4px;
@@ -457,7 +619,9 @@ onUnmounted(() => {
     height: 48px;
     border-radius: 999px;
     background: var(--lg-lens-fill);
-    box-shadow: inset 0 0 0 0.5px var(--lg-edge);
+    box-shadow:
+      inset 0 1px 0 var(--btn-rim-top),
+      inset 0 0 0 0.5px var(--btn-rim-edge);
     transform-origin: center center;
     pointer-events: none;
     z-index: 1;
@@ -465,23 +629,36 @@ onUnmounted(() => {
     transition: background 140ms ease, box-shadow 140ms ease;
   }
 
-  /* Lifted / Sliding Optical Lens:
-     - Clear crystal interior (resting tint fades out as lens lifts, like Glisse/iOS 26.1)
-     - Real Snell RGB dispersion SVG filter on Chromium (WebView2/Android WebView)
-     - Subtle opposing R/B bevel dispersion + top specular lip ONLY while lifted */
+  .md-lens::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--lens-rim, none) 0 0 / 100% 100% no-repeat;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease;
+  }
+
+  /* Lifted / Sliding Crystal Lens:
+     - Clears interior into crystal glass, reveals pixel-accurate oe() specular bevel rim
+     - Real Snell RGB dispersion SVG filter on Chromium (WebView2 / Android WebView)
+     - Clean elevated shadow without artificial neon CSS border stripes */
   .md-lens.lifted {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--lg-lens-lifted-bg);
     box-shadow:
-      inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
-      inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.16),
-      inset 2px 0 3px -0.5px rgba(255, 92, 72, 0.62),
-      inset -2px 0 3px -0.5px rgba(72, 200, 255, 0.62),
-      0 8px 22px -6px rgba(0, 0, 0, 0.42);
+      0 0 0 0.5px var(--lg-outer-hairline),
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.52),
+      var(--lg-lens-lifted-shadow);
+  }
+  .md-lens.lifted::before {
+    opacity: 1;
+    transition-duration: 100ms;
   }
 
   .md-lens.lifted.has-svg-refract {
-    backdrop-filter: var(--lens-refract);
-    -webkit-backdrop-filter: var(--lens-refract);
+    backdrop-filter: var(--lens-refract) brightness(1.08) saturate(1.8);
+    -webkit-backdrop-filter: var(--lens-refract) brightness(1.08) saturate(1.8);
   }
 
   .md-tab-btn {
@@ -493,6 +670,7 @@ onUnmounted(() => {
     border: 0;
     border-radius: 999px;
     background: transparent;
+    box-shadow: none;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -509,14 +687,13 @@ onUnmounted(() => {
   .md-tab-btn.active :deep(.icon) {
     color: var(--accent);
   }
-  /* Optical 14% magnification + subtle chromatic fringe ONLY while lens is lifted over this tab */
+  /* Crisp 15% optical magnification while under the lifted crystal lens */
   .md-tab-btn.under-lens {
     color: var(--text);
-    transform: scale(1.14);
+    transform: scale(1.15);
   }
   .md-tab-btn.under-lens :deep(.icon) {
     color: var(--accent);
-    filter: drop-shadow(-0.8px 0 0 rgba(255, 92, 72, 0.55)) drop-shadow(0.8px 0 0 rgba(72, 200, 255, 0.55));
   }
   .md-tab-btn span {
     line-height: 1.1;
@@ -552,7 +729,8 @@ onUnmounted(() => {
     min-width: 0;
     height: 48px;
     border-radius: 999px;
-    padding: 5px 6px 5px 7px;
+    /* Left inset 12px + 32px cover (r=7px) -> 6.7px radial clearance inside 48px pill (R=24px) */
+    padding: 0 6px 0 12px;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -562,14 +740,14 @@ onUnmounted(() => {
 
   .md-mini-cover-wrap {
     position: relative;
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     flex-shrink: 0;
   }
   .md-mini-cover {
     width: 100%;
     height: 100%;
-    border-radius: 8px;
+    border-radius: 7px;
     object-fit: cover;
     display: block;
     border: 0.5px solid var(--border-strong);
@@ -581,8 +759,8 @@ onUnmounted(() => {
     color: var(--muted);
   }
   .md-mini-cover-wrap :deep(.sm-src-corner) {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
   }
 
   .md-mini-info {
@@ -590,7 +768,7 @@ onUnmounted(() => {
     min-width: 0;
   }
   .md-mini-title {
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--text);
     white-space: nowrap;
@@ -613,6 +791,7 @@ onUnmounted(() => {
     border: 0;
     border-radius: 50%;
     background: transparent;
+    box-shadow: none;
     color: var(--text);
     flex-shrink: 0;
   }

@@ -48,22 +48,25 @@
   --text-secondary: rgba(0, 0, 0, 0.56);
   --muted: rgba(0, 0, 0, 0.4);
 
-  /* ---- Liquid Glass (Light — Calibrated to Glisse / iOS 26.1 Measured Values) ---- */
-  --lg-blur: 14px;
-  --lg-blur-desktop: 16px;
-  --lg-sat: 160%;
+  /* ---- Liquid Glass (Light — Calibrated to Glisse & Liquid Glass UI) ---- */
+  --lg-blur: 10px;
+  --lg-blur-refract: 4px;
+  --lg-blur-desktop: 12px;
+  --lg-sat: 180%;
   --lg-contrast: 1;
-  --lg-bright: 1;
-  --lg-fill: rgba(255, 255, 255, 0.6);
-  --lg-fill-sidebar: rgba(235, 235, 238, 0.66);
-  --lg-fill-strong: rgba(250, 250, 252, 0.86);
+  --lg-bright: 1.02;
+  --lg-fill: rgba(255, 255, 255, 0.56);
+  --lg-fill-strong: rgba(252, 252, 254, 0.84);
   --lg-fill-solid: #ffffff;
-  --lg-fill-solid-sidebar: #efeff2;
-  --lg-edge: rgba(0, 0, 0, 0.08);
-  --lg-rim-hi: rgba(255, 255, 255, 0.34);
-  --lg-rim-lo: rgba(255, 255, 255, 0.18);
-  --lg-lens-fill: rgba(0, 0, 0, 0.08);
-  --lg-shadow: 0 8px 24px -8px rgba(25, 25, 35, 0.14), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --sidebar-bg: #eeeef1;
+  --lg-edge: rgba(255, 255, 255, 0.55);
+  --lg-outer-hairline: rgba(0, 0, 0, 0.085);
+  --lg-rim-hi: rgba(255, 255, 255, 0.72);
+  --lg-rim-lo: rgba(255, 255, 255, 0.34);
+  --lg-lens-fill: rgba(0, 0, 0, 0.075);
+  --lg-lens-lifted-bg: rgba(255, 255, 255, 0.32);
+  --lg-lens-lifted-shadow: 0 8px 20px -6px rgba(18, 22, 32, 0.22);
+  --lg-shadow: 0 10px 28px -8px rgba(18, 22, 32, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
   --source-local-bg: rgba(31, 122, 58, 0.14);
   --source-local-fg: #1f7a3a;
 
@@ -90,8 +93,8 @@
   --panel-shadow: var(--elev-1);
   --panel-divider: 0.5px solid var(--border);
   --side-w: 236px;
-  --desktop-player-clearance: 104px;
-  --mobile-dock-clearance: 154px;
+  --desktop-player-clearance: 86px;
+  --mobile-dock-clearance: 140px;
   --empty-pad: var(--space-6) var(--space-5);
   --menu-pad: 5px;
   --menu-item-py: 10px;
@@ -112,15 +115,18 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* ---- Controls ---- */
+  /* ---- Controls (Unified Capsule Language — Glisse / Liquid Glass UI) ---- */
   --btn-h: 34px;
-  --btn-px: 14px;
+  --btn-px: 15px;
   --btn-gap: var(--space-2);
-  --btn-radius: 10px;
+  --btn-radius: var(--radius-pill);
   --btn-font-weight: 550;
-  --btn-secondary-bg: var(--fill-secondary);
+  --btn-secondary-bg: rgba(0, 0, 0, 0.055);
   --btn-secondary-fg: var(--text);
-  --btn-secondary-hover: var(--fill-secondary-hover);
+  --btn-secondary-hover: rgba(0, 0, 0, 0.095);
+  --btn-rim-top: rgba(255, 255, 255, 0.72);
+  --btn-rim-edge: rgba(0, 0, 0, 0.08);
+  --seg-thumb-bg: rgba(255, 255, 255, 0.92);
   --btn-primary-bg: var(--accent);
   --btn-primary-fg: #ffffff;
   --btn-primary-hover: var(--accent-hover);
@@ -128,7 +134,7 @@
   --btn-danger-bg: rgba(217, 59, 59, 0.12);
   --btn-danger-hover: rgba(217, 59, 59, 0.2);
   --btn-ghost-hover: var(--hover);
-  --icon-btn: 36px;
+  --icon-btn: 34px;
 
   --row-h: 40px;
   --row-px: 12px;
@@ -212,20 +218,27 @@
   --text-secondary: rgba(255, 255, 255, 0.56);
   --muted: rgba(255, 255, 255, 0.38);
 
-  /* Liquid Glass (Dark — Calibrated to Glisse / iOS 26.1: rgb(40 40 40 / 0.62), 0.13 rim shine, ZERO cursor glow, ZERO rainbow) */
-  --lg-sat: 160%;
+  /* Liquid Glass (Dark — Calibrated to Glisse #6e6e6e59 + Liquid Glass UI bright bevel rim) */
+  --lg-sat: 175%;
   --lg-contrast: 1;
-  --lg-bright: 1.05;
-  --lg-fill: rgba(40, 40, 40, 0.62);
-  --lg-fill-sidebar: rgba(26, 26, 26, 0.68);
-  --lg-fill-strong: rgba(34, 34, 36, 0.86);
+  --lg-bright: 1.1;
+  --lg-fill: rgba(68, 68, 72, 0.34);
+  --lg-fill-strong: rgba(38, 38, 40, 0.8);
   --lg-fill-solid: #282828;
-  --lg-fill-solid-sidebar: #242424;
-  --lg-edge: rgba(255, 255, 255, 0.08);
-  --lg-rim-hi: rgba(255, 255, 255, 0.14);
-  --lg-rim-lo: rgba(255, 255, 255, 0.07);
+  --sidebar-bg: #181818;
+  --lg-edge: rgba(255, 255, 255, 0.12);
+  --lg-outer-hairline: rgba(0, 0, 0, 0.45);
+  --lg-rim-hi: rgba(255, 255, 255, 0.36);
+  --lg-rim-lo: rgba(255, 255, 255, 0.16);
   --lg-lens-fill: rgba(255, 255, 255, 0.13);
-  --lg-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.46), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --lg-lens-lifted-bg: rgba(255, 255, 255, 0.08);
+  --lg-lens-lifted-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.44);
+  --lg-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --btn-secondary-bg: rgba(255, 255, 255, 0.085);
+  --btn-secondary-hover: rgba(255, 255, 255, 0.135);
+  --btn-rim-top: rgba(255, 255, 255, 0.16);
+  --btn-rim-edge: rgba(255, 255, 255, 0.1);
+  --seg-thumb-bg: rgba(255, 255, 255, 0.14);
   --source-local-bg: rgba(74, 222, 128, 0.16);
   --source-local-fg: #86efac;
 
@@ -247,6 +260,7 @@
 
 [data-glass='solid'] {
   --lg-blur: 0px;
+  --lg-blur-refract: 0px;
   --lg-blur-desktop: 0px;
 }
 
@@ -260,10 +274,10 @@ html, body {
 #app { height: 100%; }
 
 /* ==========================================================================
-   LIQUID GLASS PRIMITIVE — Glisse / iOS 26.1 Measured Specular Rim
-   - Pure monochrome subtle top-left + bottom-right 1.2px rim light (0.14 dark / 0.34 light)
-   - ZERO cursor-tracking flashlight glow
-   - ZERO permanent rainbow border
+   LIQUID GLASS PRIMITIVE — Glisse + Liquid Glass UI Optical Synthesis
+   - Pixel-accurate opposing-corner specular rim + inner bevel thickness sheen (--lg-rim)
+   - Live Snell's-law bevel refraction (--lg-filter) on Chromium WebViews (low 4px blur)
+   - Press-only localized inner glass flash (ZERO idle cursor flashlight, ZERO static rainbow)
    ========================================================================== */
 .lg-glass {
   position: relative;
@@ -271,23 +285,29 @@ html, body {
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
   box-shadow:
-    inset 0 0 0 0.5px var(--lg-edge),
+    0 0 0 0.5px var(--lg-outer-hairline),
+    inset 0 0.5px 0 var(--lg-edge),
     var(--lg-shadow);
 }
 
-/* iOS 26.1 / Glisse directional rim: crisp white at upper-left & subtle echo at lower-right */
-.lg-glass::before {
+.lg-glass[data-has-refract='true'] {
+  -webkit-backdrop-filter: blur(var(--lg-blur-refract)) var(--lg-filter) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur-refract)) var(--lg-filter) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+}
+
+/* Fallback optical rim for static glass surfaces without bindOpticalGlass */
+.lg-glass:not([data-rim='true'])::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.2px;
+  padding: 1.25px;
   pointer-events: none;
   background: linear-gradient(
     135deg,
     var(--lg-rim-hi) 0%,
-    transparent 34%,
-    transparent 68%,
+    transparent 38%,
+    transparent 64%,
     var(--lg-rim-lo) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -296,15 +316,42 @@ html, body {
   mask-composite: exclude;
 }
 
-.lg-glass--desktop {
-  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
-  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+/* Pixel-accurate Glisse oe() SDF bevel specular rim + inner thickness sheen */
+.lg-glass[data-rim='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--lg-rim) 0 0 / 100% 100% no-repeat;
+  z-index: 4;
 }
 
-.lg-glass--sidebar {
-  background: var(--lg-fill-sidebar);
-  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(155%) brightness(var(--lg-bright));
-  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(155%) brightness(var(--lg-bright));
+/* Press-only localized radial inner light (Glisse [data-pressed], zero idle hover glow) */
+.lg-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle 180px at var(--lg-px, 50%) var(--lg-py, 50%),
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.04) 55%,
+    transparent 75%
+  );
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+  z-index: 3;
+}
+.lg-glass[data-pressed]::after {
+  opacity: 1;
+  transition-duration: 0ms;
+}
+
+.lg-glass--desktop:not([data-has-refract='true']) {
+  -webkit-backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur-desktop)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
 }
 
 .lg-glass--strong {
@@ -312,16 +359,12 @@ html, body {
 }
 
 [data-glass='solid'] .lg-glass,
-[data-glass='solid'] .lg-glass--desktop {
+[data-glass='solid'] .lg-glass--desktop,
+[data-glass='solid'] .lg-glass[data-has-refract='true'] {
   background: var(--lg-fill-solid);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: 0 0 0 0.5px var(--border-strong), var(--lg-shadow);
-}
-[data-glass='solid'] .lg-glass--sidebar {
-  background: var(--lg-fill-solid-sidebar);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 [data-glass='solid'] .lg-glass::before,
 [data-glass='solid'] .lg-glass::after {
@@ -331,7 +374,7 @@ html, body {
 @media (prefers-reduced-transparency: reduce) {
   .lg-glass,
   .lg-glass--desktop,
-  .lg-glass--sidebar,
+  .lg-glass[data-has-refract='true'],
   .sm-ctx,
   .sm-select-menu {
     background: var(--lg-fill-solid) !important;
@@ -347,7 +390,7 @@ html, body {
 @media (prefers-contrast: more) {
   .lg-glass,
   .lg-glass--desktop,
-  .lg-glass--sidebar,
+  .lg-glass[data-has-refract='true'],
   .sm-ctx,
   .sm-select-menu {
     background: var(--lg-fill-solid) !important;
@@ -404,10 +447,11 @@ html, body {
 }
 
 /* ==========================================================================
-   DESKTOP APP SHELL — Floating Liquid Glass Sidebar + Full-Bleed Content Stage
+   DESKTOP APP SHELL — Integrated Edge-to-Edge Sidebar Rail + Full-Bleed Stage
+   (Per Liquid Glass UI layout.md: panels are plain elements, glass is for controls)
    ========================================================================== */
 .app {
-  --sidebar-offset: 232px;
+  --sidebar-offset: 212px;
   position: relative;
   display: flex;
   height: 100vh;
@@ -416,16 +460,19 @@ html, body {
   overflow: hidden;
 }
 .app.sidebar-collapsed {
-  --sidebar-offset: 74px;
+  --sidebar-offset: 60px;
 }
 
 .desktop-nav {
   position: relative;
   z-index: 15;
-  width: 222px;
-  margin: var(--chrome-inset) 0 var(--chrome-inset) var(--chrome-inset);
-  padding: 10px 10px 10px;
-  border-radius: 16px;
+  width: 212px;
+  height: 100%;
+  margin: 0;
+  padding: 12px 10px 12px;
+  border-radius: 0;
+  background: var(--sidebar-bg);
+  border-right: 0.5px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -435,8 +482,8 @@ html, body {
 }
 
 .desktop-nav.collapsed {
-  width: 64px;
-  padding: 10px 8px 10px;
+  width: 60px;
+  padding: 12px 8px 12px;
 }
 
 .desktop-nav-top {
@@ -462,8 +509,9 @@ html, body {
   height: 30px;
   min-height: 30px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-secondary);
 }
 
@@ -474,31 +522,57 @@ html, body {
   gap: 2px;
   flex: 1;
   min-height: 0;
-  padding: 2px 3px;
+  padding: 2px 0;
   overflow-y: auto;
   overflow-x: visible;
 }
 
-/* Desktop Sidebar Sliding Selection Pill:
-   - Padding inside list guarantees zero horizontal/vertical clipping during slide!
-   - Pure monochrome at rest, clean smooth vertical glide (no horizontal overflow!) */
+/* Desktop Sidebar Gliding Capsule Lens */
 .desktop-nav-lens {
   position: absolute;
   top: 2px;
-  left: 3px;
-  right: 3px;
-  height: 38px;
-  border-radius: 10px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  border-radius: 999px;
   background: var(--lg-lens-fill);
-  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
+  box-shadow:
+    inset 0 1px 0 var(--btn-rim-top),
+    inset 0 0 0 0.5px var(--btn-rim-edge);
   pointer-events: none;
   z-index: 0;
   transition:
-    transform 320ms var(--ease-settle),
+    transform 300ms var(--ease-settle),
     opacity 160ms ease;
 }
 
-.nav-item,
+.nav-item {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  min-height: 36px;
+  height: 36px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  position: relative;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  width: 100%;
+  justify-content: flex-start;
+  transition:
+    background var(--dur-fast) var(--ease-swift),
+    color var(--dur-fast) var(--ease-swift),
+    transform var(--dur-fast) var(--ease-swift);
+}
+
 .list-row {
   z-index: 1;
   display: flex;
@@ -517,6 +591,7 @@ html, body {
   position: relative;
   border: 0;
   background: transparent;
+  box-shadow: none;
   width: 100%;
   justify-content: flex-start;
   transition:
@@ -552,7 +627,7 @@ html, body {
   background: var(--lg-lens-fill);
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
+  box-shadow: inset 0 0 0 0.5px var(--btn-rim-edge);
 }
 
 .nav-item.on :deep(.icon),
@@ -563,15 +638,16 @@ html, body {
 /* Desktop bottom-left Avatar -> Direct entry to Settings */
 .nav-user-btn {
   margin-top: auto;
-  padding: 7px 9px;
-  min-height: 46px;
+  padding: 6px 10px;
+  min-height: 44px;
   height: auto;
-  border-radius: 12px;
+  border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 10px;
   background: transparent;
+  box-shadow: none;
   border: 0;
   width: 100%;
   text-align: left;
@@ -582,7 +658,9 @@ html, body {
 }
 .nav-user-btn.on {
   background: var(--lg-lens-fill);
-  box-shadow: inset 0 0 0 0.5px var(--lg-edge);
+  box-shadow:
+    inset 0 1px 0 var(--btn-rim-top),
+    inset 0 0 0 0.5px var(--btn-rim-edge);
 }
 @media (hover: hover) and (pointer: fine) {
   .nav-user-btn:hover {
@@ -755,6 +833,7 @@ html, body {
   padding: 0;
   border-radius: 50%;
   background: transparent;
+  box-shadow: none;
   color: var(--muted);
   flex-shrink: 0;
 }
@@ -872,30 +951,52 @@ button {
   justify-content: center;
   gap: 6px;
   line-height: 1;
+  box-shadow:
+    inset 0 1px 0 var(--btn-rim-top),
+    inset 0 0 0 0.5px var(--btn-rim-edge);
 }
 @media (hover: hover) and (pointer: fine) {
-  button:hover:not(:disabled) { background: var(--btn-secondary-hover); }
+  button:hover:not(:disabled) {
+    background: var(--btn-secondary-hover);
+  }
 }
-button:active:not(:disabled) { transform: scale(0.96); }
+button:active:not(:disabled) { transform: scale(0.965); }
 button:disabled { opacity: 0.42; cursor: default; }
 
 button.primary, button.btn-primary, button.btn-accent {
-  background: var(--btn-primary-bg);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--btn-primary-bg) 90%, #ffffff 12%) 0%,
+    var(--btn-primary-bg) 100%
+  );
   color: var(--btn-primary-fg);
-  border-radius: var(--radius-pill);
+  border-radius: var(--btn-radius);
+  padding: 0 16px;
   font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 3px 10px -3px color-mix(in srgb, var(--btn-primary-bg) 48%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   button.primary:hover:not(:disabled),
   button.btn-primary:hover:not(:disabled),
   button.btn-accent:hover:not(:disabled) {
-    background: var(--btn-primary-hover);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--btn-primary-bg) 86%, #ffffff 18%) 0%,
+      var(--btn-primary-hover) 100%
+    );
   }
 }
 button.danger, button.btn-danger {
   background: var(--btn-danger-bg);
   color: var(--btn-danger-fg);
+  border-radius: var(--btn-radius);
   font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 160, 160, 0.2),
+    inset 0 0 0 0.5px rgba(255, 107, 107, 0.24);
 }
 @media (hover: hover) and (pointer: fine) {
   button.danger:hover:not(:disabled),
@@ -907,6 +1008,7 @@ button.ghost, button.btn-ghost {
   background: transparent;
   color: var(--text-secondary);
   font-weight: 500;
+  box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
   button.ghost:hover:not(:disabled),
@@ -922,11 +1024,13 @@ button.btn-icon, button.icon-btn {
   min-height: var(--icon-btn);
   padding: 0;
   border-radius: var(--radius-pill);
+  box-shadow: none;
 }
 
 input, select, .sm-select-trigger {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--fill-secondary);
+  border: 0.5px solid var(--border);
   min-height: var(--btn-h);
   height: var(--btn-h);
 }
@@ -946,8 +1050,11 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   text-align: left;
   color: var(--text);
   font-weight: 500;
-  border-radius: var(--radius-md);
-  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
+  box-shadow:
+    inset 0 1px 0 var(--btn-rim-top),
+    inset 0 0 0 0.5px var(--btn-rim-edge);
 }
 .sm-select-trigger .chev { opacity: 0.55; flex-shrink: 0; transition: transform var(--dur-fast) var(--ease-swift); }
 .sm-select.open .sm-select-trigger .chev { transform: rotate(180deg); }
@@ -999,16 +1106,18 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  border-radius: var(--btn-radius);
+  border-radius: var(--radius-pill);
   background: var(--fill-secondary);
+  border: 0.5px solid var(--border);
   height: var(--btn-h);
   align-items: stretch;
 }
 .seg button {
   border: 0;
   background: transparent;
-  border-radius: 7px;
-  padding: 0 12px;
+  box-shadow: none;
+  border-radius: var(--radius-pill);
+  padding: 0 13px;
   color: var(--text-secondary);
   font-size: 13px;
   min-height: 0;
@@ -1016,7 +1125,14 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   font-weight: 500;
   gap: 6px;
 }
-.seg button.on { background: var(--surface-2); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 600; }
+.seg button.on {
+  background: var(--seg-thumb-bg);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 var(--btn-rim-top),
+    0 1px 3px rgba(0, 0, 0, 0.16);
+  font-weight: 600;
+}
 @media (hover: hover) and (pointer: fine) {
   .seg button:hover:not(.on):not(:disabled) { color: var(--text); }
 }
@@ -1149,6 +1265,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
     padding: 0;
     border-radius: 50%;
     background: transparent;
+    box-shadow: none;
     position: relative;
     flex-shrink: 0;
   }

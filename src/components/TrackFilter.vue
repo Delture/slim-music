@@ -43,10 +43,10 @@ function clear() {
   align-items: center;
   gap: 8px;
   height: var(--btn-h);
-  padding: 0 8px 0 12px;
-  border-radius: 10px;
+  padding: 0 8px 0 14px;
+  border-radius: var(--radius-pill);
   background: var(--fill-secondary);
-  border: 0.5px solid transparent;
+  border: 0.5px solid var(--border);
   box-sizing: border-box;
   transition:
     background var(--dur-fast) var(--ease-swift),
@@ -96,12 +96,13 @@ function clear() {
 }
 .clr {
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  min-height: 26px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
+  box-shadow: none;
   border-radius: 50%;
   background: var(--hover);
   color: var(--muted);

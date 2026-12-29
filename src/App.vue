@@ -40,8 +40,7 @@ const activeSidebarIdx = computed(() => sidebarPages.findIndex((p) => p.key === 
 const navLensStyle = computed(() => {
   const idx = activeSidebarIdx.value;
   if (idx < 0) return { opacity: '0' };
-  const y = idx * 40; // 38px item + 2px gap
-  // Pure vertical glide without scaleX so it NEVER clips on left/right edges
+  const y = idx * 38; // 36px item + 2px gap
   const scale = navLensLifted.value ? ' scaleY(1.04)' : '';
   return {
     opacity: '1',
@@ -147,9 +146,9 @@ onUnmounted(() => {
       'sidebar-collapsed': sidebarCollapsed,
     }"
   >
-    <!-- Desktop: Floating Liquid Glass Sidebar -->
+    <!-- Desktop: Integrated Edge-to-Edge Sidebar Rail (Plain Panel, Pill Controls) -->
     <aside
-      class="desktop-nav lg-glass lg-glass--sidebar"
+      class="desktop-nav"
       :class="{ collapsed: sidebarCollapsed }"
       aria-label="主导航"
     >

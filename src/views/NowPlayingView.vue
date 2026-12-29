@@ -785,6 +785,7 @@ onUnmounted(() => {
 .ctrls button {
   background: none;
   border: 0;
+  box-shadow: none;
   color: inherit;
   cursor: pointer;
   opacity: 0.78;
@@ -1072,6 +1073,7 @@ html.sm-np-win .np-win-btn {
   padding: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--text, #e8e8e8);
   display: inline-flex;
   align-items: center;
