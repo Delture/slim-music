@@ -70,18 +70,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true));
   padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
 }
 .sm-dlg {
-  width: 360px;
+  width: 332px;
   max-width: 100%;
   box-sizing: border-box;
-  border-radius: 22px;
-  padding: 20px;
+  border-radius: 18px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   font-family: var(--font-ui);
   color: var(--text);
 }
-.sm-dlg-title { font-size: 16px; font-weight: 650; }
+.sm-dlg-title { font-size: 15px; font-weight: 600; }
 .sm-dlg-msg {
   font-size: 13.5px;
   line-height: 1.5;

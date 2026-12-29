@@ -850,7 +850,7 @@ function move(i: number, dir: -1 | 1) {
   position: fixed;
   inset: 0;
   z-index: 9500;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.32);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -858,22 +858,22 @@ function move(i: number, dir: -1 | 1) {
 }
 .touch-sheet {
   width: 100%;
-  max-width: 420px;
+  max-width: 400px;
   max-height: 75dvh;
   overflow-y: auto;
-  border-radius: 24px;
-  padding: 14px 10px 10px;
+  border-radius: 20px;
+  padding: 10px 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .sheet-head {
-  padding: 4px 12px 12px;
-  border-bottom: 0.5px solid var(--border);
+  padding: 4px 10px 10px;
+  border-bottom: 0.5px solid var(--border-subtle);
   margin-bottom: 4px;
 }
 .sheet-title {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -890,15 +890,15 @@ function move(i: number, dir: -1 | 1) {
 }
 .sheet-item {
   width: 100%;
-  min-height: 46px;
-  height: 46px;
-  padding: 0 12px;
-  border-radius: 12px;
+  min-height: 42px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: 10px;
   background: transparent;
   box-shadow: none;
   justify-content: flex-start;
-  font-size: 14.5px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 450;
   color: var(--text);
 }
 .sheet-item:active { background: var(--lg-lens-fill); }

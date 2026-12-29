@@ -43,6 +43,7 @@
   --fill-secondary-hover: #e1e1e7;
 
   --border: rgba(0, 0, 0, 0.075);
+  --border-subtle: rgba(0, 0, 0, 0.055);
   --border-strong: rgba(0, 0, 0, 0.13);
   --text: rgba(0, 0, 0, 0.9);
   --text-secondary: rgba(0, 0, 0, 0.56);
@@ -56,9 +57,10 @@
   --lg-contrast: 1;
   --lg-bright: 1.02;
   --lg-fill: rgba(255, 255, 255, 0.56);
-  --lg-fill-strong: rgba(252, 252, 254, 0.84);
+  --lg-fill-strong: rgba(255, 255, 255, 0.78);
   --lg-fill-solid: #ffffff;
-  --sidebar-bg: #eeeef1;
+  --sidebar-bg: #fbfbfd;
+  --nav-highlight: rgba(0, 0, 0, 0.06);
   --lg-edge: rgba(255, 255, 255, 0.55);
   --lg-outer-hairline: rgba(0, 0, 0, 0.085);
   --lg-rim-hi: rgba(255, 255, 255, 0.72);
@@ -67,6 +69,7 @@
   --lg-lens-lifted-bg: rgba(255, 255, 255, 0.32);
   --lg-lens-lifted-shadow: 0 8px 20px -6px rgba(18, 22, 32, 0.22);
   --lg-shadow: 0 10px 28px -8px rgba(18, 22, 32, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --lg-panel-shadow: 0 8px 20px -6px rgba(18, 22, 32, 0.12), 0 1px 3px rgba(0, 0, 0, 0.05);
   --source-local-bg: rgba(31, 122, 58, 0.14);
   --source-local-fg: #1f7a3a;
 
@@ -92,14 +95,14 @@
   --panel-radius: var(--radius-xl);
   --panel-shadow: var(--elev-1);
   --panel-divider: 0.5px solid var(--border);
-  --side-w: 236px;
+  --side-w: 212px;
   --desktop-player-clearance: 86px;
   --mobile-dock-clearance: 140px;
   --empty-pad: var(--space-6) var(--space-5);
-  --menu-pad: 5px;
-  --menu-item-py: 10px;
-  --menu-item-px: 14px;
-  --dlg-scrim: rgba(0, 0, 0, 0.34);
+  --menu-pad: 4px;
+  --menu-item-py: 7px;
+  --menu-item-px: 11px;
+  --dlg-scrim: rgba(0, 0, 0, 0.22);
 
   /* ---- Scrollbars ---- */
   --scrollbar-size: 8px;
@@ -213,6 +216,7 @@
   --fill-secondary-hover: #323232;
 
   --border: rgba(255, 255, 255, 0.075);
+  --border-subtle: rgba(255, 255, 255, 0.05);
   --border-strong: rgba(255, 255, 255, 0.13);
   --text: rgba(255, 255, 255, 0.94);
   --text-secondary: rgba(255, 255, 255, 0.56);
@@ -223,9 +227,10 @@
   --lg-contrast: 1;
   --lg-bright: 1.1;
   --lg-fill: rgba(68, 68, 72, 0.34);
-  --lg-fill-strong: rgba(38, 38, 40, 0.8);
+  --lg-fill-strong: rgba(34, 34, 36, 0.72);
   --lg-fill-solid: #282828;
-  --sidebar-bg: #181818;
+  --sidebar-bg: #262626;
+  --nav-highlight: rgba(255, 255, 255, 0.08);
   --lg-edge: rgba(255, 255, 255, 0.12);
   --lg-outer-hairline: rgba(0, 0, 0, 0.45);
   --lg-rim-hi: rgba(255, 255, 255, 0.36);
@@ -234,6 +239,7 @@
   --lg-lens-lifted-bg: rgba(255, 255, 255, 0.08);
   --lg-lens-lifted-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.44);
   --lg-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --lg-panel-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.14);
   --btn-secondary-bg: #2b2b2d;
   --btn-secondary-hover: #343437;
   --btn-rim-top: rgba(255, 255, 255, 0.16);
@@ -248,7 +254,7 @@
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
   --shadow-lg: var(--elev-3);
   --shadow-cover: 0 8px 22px rgba(0, 0, 0, 0.48);
-  --dlg-scrim: rgba(0, 0, 0, 0.54);
+  --dlg-scrim: rgba(0, 0, 0, 0.36);
 
   --btn-danger-fg: #ff6b6b;
   --btn-danger-bg: rgba(255, 107, 107, 0.16);
@@ -356,6 +362,9 @@ html, body {
 
 .lg-glass--strong {
   background: var(--lg-fill-strong);
+  box-shadow:
+    0 0 0 0.5px var(--border),
+    var(--lg-panel-shadow);
 }
 
 [data-glass='solid'] .lg-glass,
@@ -527,7 +536,7 @@ html, body {
   overflow-x: visible;
 }
 
-/* Desktop Sidebar Gliding Capsule Lens */
+/* Desktop Sidebar Smooth Linear Highlight (Zero glass, zero bounce, identical to hover) */
 .desktop-nav-lens {
   position: absolute;
   top: 2px;
@@ -535,15 +544,13 @@ html, body {
   right: 0;
   height: 36px;
   border-radius: 999px;
-  background: var(--lg-lens-fill);
-  box-shadow:
-    inset 0 1px 0 var(--btn-rim-top),
-    inset 0 0 0 0.5px var(--btn-rim-edge);
+  background: var(--nav-highlight);
+  box-shadow: none;
   pointer-events: none;
   z-index: 0;
   transition:
-    transform 300ms var(--ease-settle),
-    opacity 160ms ease;
+    transform 170ms linear,
+    opacity 120ms linear;
 }
 
 .nav-item {
@@ -560,6 +567,7 @@ html, body {
   text-decoration: none;
   font-size: 13.5px;
   font-weight: 500;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   position: relative;
   border: 0;
@@ -568,25 +576,25 @@ html, body {
   width: 100%;
   justify-content: flex-start;
   transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift);
+    background 120ms linear,
+    color 120ms linear;
 }
 
 .list-row {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 11px;
-  min-height: 38px;
-  height: 38px;
-  border-radius: 10px;
+  gap: 9px;
+  padding: 0 9px;
+  min-height: 34px;
+  height: 34px;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--text-secondary);
   text-decoration: none;
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   position: relative;
   border: 0;
@@ -595,9 +603,8 @@ html, body {
   width: 100%;
   justify-content: flex-start;
   transition:
-    background var(--dur-fast) var(--ease-swift),
-    color var(--dur-fast) var(--ease-swift),
-    transform var(--dur-fast) var(--ease-swift);
+    background 120ms linear,
+    color 120ms linear;
 }
 
 .desktop-nav.collapsed .nav-item {
@@ -606,16 +613,24 @@ html, body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .nav-item:hover,
-  .list-row:hover {
+  .nav-item:not(.on):hover {
+    background: var(--nav-highlight);
+    color: var(--text);
+  }
+  .nav-item.on:hover {
+    background: transparent;
+  }
+  .list-row:not(.on):hover {
     background: var(--hover);
     color: var(--text);
   }
 }
 
-.nav-item:active,
+.nav-item:active {
+  transform: none;
+}
 .list-row:active {
-  transform: scale(0.97);
+  transform: none;
 }
 
 .nav-item.on {
@@ -624,10 +639,10 @@ html, body {
   font-weight: 600;
 }
 .list-row.on {
-  background: var(--lg-lens-fill);
+  background: var(--nav-highlight);
   color: var(--text);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 0.5px var(--btn-rim-edge);
+  font-weight: 550;
+  box-shadow: none;
 }
 
 .nav-item.on :deep(.icon),
@@ -638,9 +653,10 @@ html, body {
 /* Desktop bottom-left Avatar -> Direct entry to Settings */
 .nav-user-btn {
   margin-top: auto;
-  padding: 6px 10px;
-  min-height: 44px;
+  padding: 7px 10px;
+  min-height: 48px;
   height: auto;
+  line-height: 1.3;
   border-radius: 999px;
   display: flex;
   align-items: center;
@@ -651,20 +667,25 @@ html, body {
   border: 0;
   width: 100%;
   text-align: left;
+  transition: background 120ms linear;
+}
+.nav-user-btn:active {
+  transform: none;
 }
 .desktop-nav.collapsed .nav-user-btn {
   justify-content: center;
   padding: 6px 0;
 }
 .nav-user-btn.on {
-  background: var(--lg-lens-fill);
-  box-shadow:
-    inset 0 1px 0 var(--btn-rim-top),
-    inset 0 0 0 0.5px var(--btn-rim-edge);
+  background: var(--nav-highlight);
+  box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .nav-user-btn:hover {
-    background: var(--hover);
+  .nav-user-btn:not(.on):hover {
+    background: var(--nav-highlight);
+  }
+  .nav-user-btn.on:hover {
+    background: var(--nav-highlight);
   }
 }
 .nav-avatar {
@@ -684,10 +705,14 @@ html, body {
 .nav-user-meta {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 .nav-user-name {
   font-size: 13px;
   font-weight: 550;
+  line-height: 1.3;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -695,6 +720,7 @@ html, body {
 }
 .nav-user-sub {
   font-size: 11px;
+  line-height: 1.25;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -763,10 +789,10 @@ html, body {
 }
 
 .split-view > .side {
-  padding: 20px 12px var(--desktop-player-clearance);
+  padding: 16px 10px var(--desktop-player-clearance);
   overflow-x: hidden;
   overflow-y: auto;
-  border-right: 0.5px solid var(--border);
+  border-right: 0.5px solid var(--border-subtle);
   min-width: 0;
   min-height: 0;
 }
@@ -774,7 +800,7 @@ html, body {
 .split-view > .body {
   display: flex;
   flex-direction: column;
-  padding: 20px 24px 0;
+  padding: 18px 22px 0;
   overflow: hidden;
   min-width: 0;
   min-height: 0;
@@ -785,12 +811,13 @@ html, body {
   justify-content: space-between;
   align-items: center;
   font-family: var(--font-display);
-  font-weight: 650;
-  font-size: 16px;
-  letter-spacing: -0.015em;
-  margin-bottom: 10px;
-  min-height: var(--btn-h);
-  padding: 0 10px;
+  font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  margin-bottom: 6px;
+  min-height: 28px;
+  padding: 0 9px;
 }
 
 .split-view .tracks-scroll {
@@ -801,16 +828,16 @@ html, body {
 }
 
 .split-view .empty-hint { padding: var(--empty-pad); text-align: center; font-size: 14px; }
-.split-view .link { color: var(--accent); background: transparent; }
+.split-view .link { color: var(--text-secondary); background: transparent; }
 @media (hover: hover) and (pointer: fine) {
-  .split-view .link:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
+  .split-view .link:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 }
 .split-view .item {
   justify-content: space-between;
-  min-height: 40px;
+  min-height: 34px;
   height: auto;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 5px;
+  padding-bottom: 5px;
 }
 .split-view .item .name {
   overflow: hidden;
@@ -822,7 +849,8 @@ html, body {
 .split-view .item .count {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11.5px;
+  opacity: 0.72;
 }
 .split-view .item-more {
   display: none;
@@ -854,19 +882,19 @@ html, body {
 }
 
 /* ==========================================================================
-   FLOATING CONTEXT MENU (Liquid Glass)
+   FLOATING CONTEXT MENU (Lightweight Frosted Panel)
    ========================================================================== */
 .sm-ctx {
   position: fixed;
   background: var(--lg-fill-strong);
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
-  border: 0.5px solid var(--lg-edge);
-  border-radius: 14px;
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
   padding: var(--menu-pad);
-  box-shadow: var(--lg-shadow);
+  box-shadow: var(--lg-panel-shadow);
   z-index: 9000;
-  min-width: 176px;
+  min-width: 164px;
   transform-origin: top left;
 }
 [data-glass='solid'] .sm-ctx {
@@ -876,14 +904,14 @@ html, body {
 }
 .sm-ctx > div {
   padding: var(--menu-item-py) var(--menu-item-px);
-  border-radius: 9px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 13.5px;
-  font-weight: 500;
-  transition: background var(--dur-fast) var(--ease-swift);
+  font-size: 13px;
+  font-weight: 450;
+  transition: background 120ms linear;
 }
 @media (hover: hover) and (pointer: fine) {
-  .sm-ctx > div:hover { background: var(--lg-lens-fill); }
+  .sm-ctx > div:hover { background: var(--nav-highlight); }
 }
 .sm-ctx .danger { color: var(--btn-danger-fg); }
 .sm-ctx .disabled { opacity: 0.45; pointer-events: none; }
@@ -1046,16 +1074,16 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   z-index: 40;
   left: 0;
   right: 0;
-  top: calc(100% + 6px);
+  top: calc(100% + 5px);
   margin: 0;
-  padding: 5px;
+  padding: 4px;
   list-style: none;
   background: var(--lg-fill-strong);
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
-  border: 0.5px solid var(--lg-edge);
-  border-radius: 14px;
-  box-shadow: var(--lg-shadow);
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--lg-panel-shadow);
   max-height: 280px;
   overflow: auto;
   transform-origin: top center;
@@ -1067,20 +1095,21 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
 }
 .sm-select-menu.portal { position: fixed; right: auto; z-index: 10050; }
 .sm-select-menu li {
-  padding: 8px 12px;
-  border-radius: 9px;
+  padding: 6px 10px;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--text-secondary);
-  font-weight: 500;
-  min-height: 38px;
+  font-size: 13px;
+  font-weight: 450;
+  min-height: 32px;
   display: flex;
   align-items: center;
-  transition: background var(--dur-fast) var(--ease-swift), color var(--dur-fast) var(--ease-swift);
+  transition: background 120ms linear, color 120ms linear;
 }
 @media (hover: hover) and (pointer: fine) {
-  .sm-select-menu li:hover, .sm-select-menu li:focus { background: var(--lg-lens-fill); color: var(--text); outline: none; }
+  .sm-select-menu li:hover, .sm-select-menu li:focus { background: var(--nav-highlight); color: var(--text); outline: none; }
 }
-.sm-select-menu li.on { background: var(--lg-lens-fill); color: var(--text); font-weight: 600; }
+.sm-select-menu li.on { background: var(--nav-highlight); color: var(--text); font-weight: 550; }
 
 input[type='range'] { padding: 0; border: 0; accent-color: var(--accent); box-shadow: none; min-height: 0; height: auto; background: transparent; }
 input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px; min-height: 0; }
@@ -1166,7 +1195,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
    NARROW DESKTOP (<= 920px): Compact Split Sidebar
    ========================================================================== */
 @media (max-width: 920px) and (min-width: 701px) {
-  :root { --side-w: 204px; }
+  :root { --side-w: 188px; }
   .content { padding: 20px 18px var(--desktop-player-clearance); }
   .split-view > .body { padding: 18px 16px 0; }
 }
@@ -1285,6 +1314,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   }
   .split-view .side-head {
     font-size: 20px;
+    color: var(--text);
     padding: 0 4px;
   }
   .split-view:not(.lv) .item {

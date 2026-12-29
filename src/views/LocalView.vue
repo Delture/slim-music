@@ -136,7 +136,7 @@ const sideEl = ref<HTMLElement | null>(null);
 const sideActive = ref(true);
 let sideDeactivated = false;
 let sideSavedTop = 0;
-const SIDE_ROW = 52;
+const SIDE_ROW = 42;
 const sideV = useVirtualizer(
   computed(() => ({
     count: groups.value.length + 1,
@@ -191,7 +191,7 @@ watch(
   <section class="lv split-view" :class="{ 'mobile-detail': mobileDetail }">
     <aside class="side">
       <div class="side-head">
-        <div class="seg" role="group" aria-label="分组">
+        <div class="seg lv-seg" role="group" aria-label="分组">
           <button
             v-for="g in (['album', 'artist', 'folder'] as Grouping[])"
             :key="g"
@@ -199,7 +199,7 @@ watch(
             :class="{ on: grouping === g }"
             @click="grouping = g"
           >
-            <Icon :name="GROUP_ICONS[g]" :size="14" />{{ GROUP_LABELS[g] }}
+            {{ GROUP_LABELS[g] }}
           </button>
         </div>
       </div>
@@ -289,26 +289,41 @@ watch(
 }
 .lv .side-head {
   margin-bottom: var(--space-2);
-  padding: 0;
+  padding: 0 2px;
 }
-.side-head .seg { width: 100%; }
-.side-head .seg button { flex: 1; padding: 0 var(--space-1); }
+.lv-seg {
+  width: 100%;
+  height: 30px;
+  background: var(--hover);
+  border: 0;
+  padding: 2px;
+}
+.lv-seg button {
+  flex: 1;
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+@media (max-width: 700px) {
+  .lv-seg {
+    height: 38px;
+  }
+}
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .virt { position: relative; width: 100%; }
 .item { position: absolute; top: 0; left: 0; width: 100%; box-sizing: border-box; gap: var(--space-2); }
-.gcover { width: 32px; height: 32px; }
+.gcover { width: 28px; height: 28px; }
 .gicon {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: var(--radius);
-  background: var(--fill-secondary);
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--muted);
 }
-.item .name { display: flex; flex-direction: column; line-height: 1.25; }
-.gsub { font-size: 11px; font-weight: 450; overflow: hidden; text-overflow: ellipsis; }
+.item .name { display: flex; flex-direction: column; line-height: 1.28; gap: 1px; }
+.gsub { font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .head .head-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lv-head { flex-direction: column; align-items: stretch; gap: 8px; }
 .lv-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; }

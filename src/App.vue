@@ -33,18 +33,15 @@ const sidebarPages = pages.filter((p) => p.inSidebar);
 const page = ref('daily');
 const prevPage = ref('daily');
 const ready = ref(false);
-const navLensLifted = ref(false);
-let navLiftTimer = 0;
 
 const activeSidebarIdx = computed(() => sidebarPages.findIndex((p) => p.key === page.value));
 const navLensStyle = computed(() => {
   const idx = activeSidebarIdx.value;
   if (idx < 0) return { opacity: '0' };
   const y = idx * 38; // 36px item + 2px gap
-  const scale = navLensLifted.value ? ' scaleY(1.04)' : '';
   return {
     opacity: '1',
-    transform: `translate3d(0, ${y}px, 0)${scale}`,
+    transform: `translate3d(0, ${y}px, 0)`,
   };
 });
 
@@ -69,13 +66,6 @@ function go(key: string) {
   }
   if (key === 'settings' && page.value !== 'settings') {
     prevPage.value = page.value;
-  }
-  if (sidebarPages.some((p) => p.key === key)) {
-    navLensLifted.value = true;
-    window.clearTimeout(navLiftTimer);
-    navLiftTimer = window.setTimeout(() => {
-      navLensLifted.value = false;
-    }, 260);
   }
   page.value = key;
   resetScrollChrome();
@@ -133,7 +123,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey);
-  window.clearTimeout(navLiftTimer);
 });
 </script>
 
@@ -167,7 +156,6 @@ onUnmounted(() => {
       <nav class="desktop-nav-list">
         <div
           class="desktop-nav-lens"
-          :class="{ lifted: navLensLifted }"
           :style="navLensStyle"
           aria-hidden="true"
         ></div>

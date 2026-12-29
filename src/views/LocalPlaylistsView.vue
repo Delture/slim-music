@@ -342,7 +342,7 @@ watch(
 <style scoped>
 .sep {
   height: 0;
-  border-top: var(--panel-divider);
-  margin: var(--space-2) var(--row-px);
+  border-top: 0.5px solid var(--border-subtle);
+  margin: 6px 8px;
 }
 </style>

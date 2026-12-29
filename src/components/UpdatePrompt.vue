@@ -27,9 +27,9 @@ import { dismissUpdate, installUpdate, updater } from '../lib/updater';
   right: 16px;
   bottom: 80px;
   z-index: 1000;
-  width: 248px;
-  padding: 14px 16px;
-  border-radius: 16px;
+  width: 236px;
+  padding: 12px 14px;
+  border-radius: 14px;
   color: var(--text);
   font-size: 13px;
 }
