@@ -129,7 +129,9 @@
   --btn-secondary-hover: #dedee4;
   --btn-rim-top: rgba(255, 255, 255, 0.72);
   --btn-rim-edge: rgba(0, 0, 0, 0.08);
+  --seg-track-bg: rgba(0, 0, 0, 0.055);
   --seg-thumb-bg: #ffffff;
+  --settings-group-bg: rgba(0, 0, 0, 0.03);
   --btn-primary-bg: var(--accent);
   --btn-primary-fg: #ffffff;
   --btn-primary-hover: var(--accent-hover);
@@ -244,7 +246,9 @@
   --btn-secondary-hover: #343437;
   --btn-rim-top: rgba(255, 255, 255, 0.16);
   --btn-rim-edge: rgba(255, 255, 255, 0.1);
-  --seg-thumb-bg: #363639;
+  --seg-track-bg: rgba(255, 255, 255, 0.06);
+  --seg-thumb-bg: rgba(255, 255, 255, 0.14);
+  --settings-group-bg: rgba(255, 255, 255, 0.032);
   --source-local-bg: rgba(74, 222, 128, 0.16);
   --source-local-fg: #86efac;
 
@@ -276,8 +280,14 @@ html, body {
   height: 100%;
   background: var(--bg-window);
   color: var(--text);
+  -webkit-user-select: none;
+  user-select: none;
 }
 #app { height: 100%; }
+input, textarea, [contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+}
 
 /* ==========================================================================
    LIQUID GLASS PRIMITIVE — Glisse + Liquid Glass UI Optical Synthesis
@@ -979,6 +989,7 @@ button {
   justify-content: center;
   gap: 6px;
   line-height: 1;
+  white-space: nowrap;
   box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -1052,7 +1063,7 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-.sm-select { position: relative; display: inline-block; min-width: 148px; max-width: 100%; }
+.sm-select { position: relative; display: inline-block; min-width: 140px; max-width: 100%; }
 .sm-select-trigger {
   display: inline-flex;
   align-items: center;
@@ -1063,9 +1074,16 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   text-align: left;
   color: var(--text);
   font-weight: 500;
+  border: 0;
+  background: var(--btn-secondary-bg);
   border-radius: var(--radius-pill);
   padding: 0 14px;
   box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sm-select-trigger:hover {
+    background: var(--btn-secondary-hover);
+  }
 }
 .sm-select-trigger .chev { opacity: 0.55; flex-shrink: 0; transition: transform var(--dur-fast) var(--ease-swift); }
 .sm-select.open .sm-select-trigger .chev { transform: rotate(180deg); }
@@ -1119,8 +1137,8 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   padding: 3px;
   gap: 2px;
   border-radius: var(--radius-pill);
-  background: var(--fill-secondary);
-  border: 0.5px solid var(--border);
+  background: var(--seg-track-bg);
+  border: 0;
   height: var(--btn-h);
   align-items: stretch;
 }
@@ -1135,16 +1153,61 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   min-height: 0;
   height: auto;
   font-weight: 500;
+  white-space: nowrap;
   gap: 6px;
 }
 .seg button.on {
   background: var(--seg-thumb-bg);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow: none;
   font-weight: 600;
 }
 @media (hover: hover) and (pointer: fine) {
   .seg button:hover:not(.on):not(:disabled) { color: var(--text); }
+}
+
+/* Native-style Pill Toggle Switch */
+.sm-switch {
+  position: relative;
+  width: 42px;
+  min-width: 42px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--seg-track-bg);
+  box-shadow: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 180ms var(--ease-swift);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sm-switch:hover:not(:disabled) {
+    background: var(--btn-secondary-hover);
+  }
+}
+.sm-switch.on,
+.sm-switch.on:hover:not(:disabled) {
+  background: var(--accent);
+}
+.sm-switch:active:not(:disabled) {
+  transform: none;
+}
+.sm-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 180ms var(--ease-swift);
+}
+.sm-switch.on::after {
+  transform: translateX(18px);
 }
 
 .sm-badge {
@@ -1161,25 +1224,6 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   line-height: 1;
 }
 .sm-badge.muted-chip { background: var(--fill-secondary); color: var(--muted); }
-
-/* Settings sections: flat full-bleed hairline-divided groups matching all other views */
-.settings-card {
-  background: transparent;
-  border: 0;
-  border-top: 0.5px solid var(--border);
-  border-radius: 0;
-  padding: 20px 0;
-  margin-top: 0;
-  max-width: 680px;
-}
-.settings-card h3 {
-  margin: 0 0 12px;
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-secondary);
-}
-.settings-card + .settings-card { margin-top: 0; }
 
 .swatch {
   width: 12px;
@@ -1332,7 +1376,10 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   .head { flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .head h2, .head .head-title, .head .title-ellip { font-size: 21px; line-height: 1.25; }
   button, input, select { min-height: 44px; height: 44px; font-size: 16px; }
-  .seg { height: 44px; }
+  .sm-switch { width: 46px; min-width: 46px; height: 28px; min-height: 28px; }
+  .sm-switch::after { width: 22px; height: 22px; }
+  .sm-switch.on::after { transform: translateX(18px); }
+  .seg { height: 40px; }
   .seg button { min-height: 0; height: auto; font-size: 13px; }
   .sm-select { min-width: 0; }
   .sm-select-menu li { min-height: 44px; }
