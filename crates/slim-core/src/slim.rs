@@ -1,0 +1,729 @@
+//! SlimCore 业务门面：脱离桌面壳层的统一入口，供 Flutter v2 与集成测试直接调用。
+//!
+//! 并发约定：
+//! - `settings` / `cookie` 使用标准库互斥锁，只在同步短临界区内访问，绝不跨 `.await` 持锁；
+//! - 桌面端文件夹监听回调只捕获本地服务与广播发送端，反向依赖由独立子状态 `LocalService` 隔离；
+//! - `CoreInner` 将监听器声明为首字段，确保析构时先停止并回收监听线程。
+
+use crate::cache::{CacheHit, CacheStats, NetCache, PlaySrc};
+use crate::local::{self, Library, LocalTrack, SharedLocalTracks};
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+use crate::local::ApplyResult;
+use crate::local_playlists::{LocalPlaylist, LocalPlaylistStore, SharedLocalPlaylists};
+use crate::model::{LyricPayload, Playlist, Profile, Track};
+use crate::ncm;
+use crate::paths::AppPaths;
+use crate::settings::{normalize_settings, PlaybackSession, Settings, Store, QUALITY_LEVELS};
+use std::path::Path;
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::folder_watch::FolderWatcher;
+
+pub type CoreResult<T> = Result<T, String>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoreOptions {
+    pub watch_local_folders: bool,
+}
+
+impl Default for CoreOptions {
+    fn default() -> Self {
+        Self {
+            watch_local_folders: true,
+        }
+    }
+}
+
+struct LocalGate {
+    folders: Vec<String>,
+}
+
+/// 本地曲库子状态：用同一把互斥门串行化目录配置读写、扫描与监听增量应用。
+/// 监听回调只持有本服务的 `Arc`，不会反向引用核心整体或监听器自身。
+struct LocalService {
+    library: Library,
+    gate: StdMutex<LocalGate>,
+}
+
+impl LocalService {
+    fn new(data_dir: &Path, cache_dir: &Path, folders: Vec<String>) -> Self {
+        Self {
+            library: Library::new(data_dir, cache_dir),
+            gate: StdMutex::new(LocalGate { folders }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LocalGate> {
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn cached(&self) -> SharedLocalTracks {
+        let _gate = self.lock();
+        self.library.cached()
+    }
+
+    fn scan(&self) -> SharedLocalTracks {
+        let gate = self.lock();
+        self.library.scan(&gate.folders)
+    }
+
+    /// 原子替换配置目录并立即裁剪目录外曲目。
+    fn replace_folders(&self, folders: Vec<String>) {
+        let mut gate = self.lock();
+        gate.folders = folders;
+        self.library.prune_outside_folders(&gate.folders);
+    }
+
+    #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+    fn apply_watched_paths(&self, paths: &[PathBuf]) -> ApplyResult {
+        let gate = self.lock();
+        self.library.apply_paths(&gate.folders, paths)
+    }
+}
+
+struct CoreInner {
+    // 必须保持为首字段：析构时最先停止监听器并 join 工作线程。
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    watcher: Option<FolderWatcher>,
+    paths: AppPaths,
+    store: Store,
+    cache: NetCache,
+    local_pls: LocalPlaylistStore,
+    local: Arc<LocalService>,
+    cookie: StdMutex<Option<String>>,
+    settings: StdMutex<Settings>,
+    save_settings_lock: StdMutex<()>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    updates: tokio::sync::broadcast::Sender<ApplyResult>,
+}
+
+#[derive(Clone)]
+pub struct SlimCore {
+    inner: Arc<CoreInner>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn send_library_update(
+    updates: &tokio::sync::broadcast::Sender<ApplyResult>,
+    result: ApplyResult,
+) {
+    if result.library_changed || !result.lyrics_changed.is_empty() {
+        let _ = updates.send(result);
+    }
+}
+
+impl SlimCore {
+    pub fn open(paths: AppPaths) -> CoreResult<Self> {
+        Self::open_with_options(paths, CoreOptions::default())
+    }
+
+    pub fn open_with_options(paths: AppPaths, options: CoreOptions) -> CoreResult<Self> {
+        paths.ensure_base_dirs()?;
+        let store = Store::new(paths.data_dir().to_path_buf());
+        let local_pls = LocalPlaylistStore::new(paths.data_dir().to_path_buf());
+        let cache = NetCache::new(paths.cache_base_dir().to_path_buf());
+        let settings = store.load_settings();
+        let cookie = store.load_cookie();
+        let local = Arc::new(LocalService::new(
+            paths.data_dir(),
+            paths.cache_base_dir(),
+            settings.local_folders.clone(),
+        ));
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let updates = {
+            let (tx, _rx) = tokio::sync::broadcast::channel::<ApplyResult>(64);
+            tx
+        };
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let watcher = if options.watch_local_folders {
+            let watch_folders = settings.local_folders.clone();
+            let watch_local = Arc::clone(&local);
+            let watch_updates = updates.clone();
+            match FolderWatcher::start(&watch_folders, move |paths| {
+                let result = watch_local.apply_watched_paths(&paths);
+                send_library_update(&watch_updates, result);
+            }) {
+                Ok(watcher) => Some(watcher),
+                Err(err) => {
+                    // 监听不可用不阻断核心启动，仅记录原因。
+                    eprintln!("本地文件夹监听启动失败: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = options;
+
+        let inner = CoreInner {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            watcher,
+            paths,
+            store,
+            cache,
+            local_pls,
+            local,
+            cookie: StdMutex::new(cookie),
+            settings: StdMutex::new(settings),
+            save_settings_lock: StdMutex::new(()),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            updates,
+        };
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    pub fn paths(&self) -> &AppPaths {
+        &self.inner.paths
+    }
+
+    fn cookie(&self) -> Option<String> {
+        self.inner
+            .cookie
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_cookie(&self, value: Option<String>) {
+        *self.inner.cookie.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+
+    fn settings_snapshot(&self) -> Settings {
+        self.inner
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    // ==================== 认证与网易云账号 ====================
+
+    pub async fn login_qr_key(&self) -> CoreResult<ncm::QrKey> {
+        ncm::qr_key().await
+    }
+
+    pub async fn login_qr_check(&self, key: String) -> CoreResult<i64> {
+        let (code, cookie) = ncm::qr_check(&key).await?;
+        if let Some(c) = cookie {
+            // 先确保落盘成功，再更新内存态，避免磁盘与内存不一致。
+            self.inner.store.save_cookie(Some(&c))?;
+            self.set_cookie(Some(c));
+        }
+        Ok(code)
+    }
+
+    pub async fn logout(&self) -> CoreResult<()> {
+        self.inner.store.save_cookie(None)?;
+        self.set_cookie(None);
+        Ok(())
+    }
+
+    pub async fn profile(&self) -> CoreResult<Option<Profile>> {
+        let c = self.cookie();
+        ncm::profile(&c).await
+    }
+
+    pub async fn daily_recommend(&self) -> CoreResult<Vec<Track>> {
+        let c = self.cookie();
+        ncm::daily(&c).await
+    }
+
+    pub async fn search(&self, keywords: String, offset: u32) -> CoreResult<Vec<Track>> {
+        let c = self.cookie();
+        ncm::search(&c, &keywords, offset).await
+    }
+
+    pub async fn liked_ids(&self) -> CoreResult<Vec<i64>> {
+        let c = self.cookie();
+        let p = ncm::profile(&c).await?.ok_or("请先登录")?;
+        ncm::liked_ids(&c, p.user_id).await
+    }
+
+    pub async fn like_track(&self, id: i64, like: bool) -> CoreResult<()> {
+        let c = self.cookie();
+        ncm::like_track(&c, id, like).await
+    }
+
+    pub async fn playlist_create(&self, name: String) -> CoreResult<i64> {
+        let c = self.cookie();
+        ncm::playlist_create(&c, &name).await
+    }
+
+    pub async fn playlist_delete(&self, id: i64) -> CoreResult<()> {
+        let c = self.cookie();
+        ncm::playlist_delete(&c, id).await
+    }
+
+    pub async fn playlist_subscribe(&self, id: i64, subscribe: bool) -> CoreResult<()> {
+        let c = self.cookie();
+        ncm::playlist_subscribe(&c, id, subscribe).await
+    }
+
+    // ==================== 网络缓存与播放源 ====================
+
+    pub async fn my_playlists(&self, refresh: bool) -> CoreResult<CacheHit<Vec<Playlist>>> {
+        let enabled = self.settings_snapshot().cache_enabled;
+        if enabled && !refresh {
+            if let Some(hit) = self.inner.cache.read_json::<Vec<Playlist>>("playlists") {
+                return Ok(hit);
+            }
+        }
+        let c = self.cookie();
+        let p = ncm::profile(&c).await?.ok_or("请先登录")?;
+        match ncm::user_playlists(&c, p.user_id).await {
+            Ok(list) => {
+                if enabled {
+                    let _ = self.inner.cache.write_json("playlists", &list);
+                }
+                Ok(CacheHit {
+                    data: list,
+                    from_cache: false,
+                    age_secs: 0,
+                })
+            }
+            Err(e) => {
+                if let Some(hit) = self.inner.cache.read_json::<Vec<Playlist>>("playlists") {
+                    return Ok(hit);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    pub async fn playlist_tracks(
+        &self,
+        id: i64,
+        refresh: bool,
+        liked: bool,
+        uid: Option<i64>,
+    ) -> CoreResult<CacheHit<Vec<Track>>> {
+        let key = format!("playlist_{id}");
+        let enabled = self.settings_snapshot().cache_enabled;
+        if enabled && !refresh {
+            if let Some(hit) = self.inner.cache.read_json::<Vec<Track>>(&key) {
+                // 空缓存可能是之前把失败结果写进去的，不当作命中。
+                if !hit.data.is_empty() {
+                    return Ok(hit);
+                }
+            }
+        }
+        let c = self.cookie();
+        let fetched = if liked {
+            let uid = match uid.filter(|u| *u > 0) {
+                Some(u) => u,
+                None => match ncm::profile(&c).await {
+                    Ok(Some(p)) if p.user_id > 0 => p.user_id,
+                    _ => 0,
+                },
+            };
+            ncm::liked_tracks(&c, uid, id).await
+        } else {
+            ncm::playlist_tracks(&c, id).await
+        };
+        match fetched {
+            Ok(tracks) => {
+                // 「我喜欢的音乐」拿空时不覆写磁盘缓存，避免偶发空响应毁掉已有缓存。
+                if enabled && (!tracks.is_empty() || (refresh && !liked)) {
+                    let _ = self.inner.cache.write_json(&key, &tracks);
+                }
+                Ok(CacheHit {
+                    data: tracks,
+                    from_cache: false,
+                    age_secs: 0,
+                })
+            }
+            Err(e) => {
+                if let Some(hit) = self.inner.cache.read_json::<Vec<Track>>(&key) {
+                    if !hit.data.is_empty() {
+                        return Ok(hit);
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// 播放地址：优先本地音频缓存，否则返回 URL 并在后台下载（播放端不在播放中途切换音源）。
+    pub async fn song_play_src(&self, id: i64, refresh: bool) -> CoreResult<Option<PlaySrc>> {
+        let (enabled, quality, max_mb) = {
+            let s = self
+                .inner
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (s.cache_enabled, s.quality.clone(), s.audio_cache_max_mb)
+        };
+        let max_bytes = max_mb.saturating_mul(1024 * 1024);
+
+        if enabled {
+            if refresh {
+                // 作废该曲全部音质，避免更高音质的损坏文件被反复命中。
+                self.inner.cache.invalidate_song_audio(id);
+            } else if let Some(path) = self.inner.cache.audio_cached_path(id, &quality) {
+                return Ok(Some(PlaySrc {
+                    kind: "file".into(),
+                    value: path.to_string_lossy().into(),
+                    from_cache: true,
+                }));
+            }
+        }
+
+        let c = self.cookie();
+        let url = ncm::song_url(&c, id, &quality).await?;
+        let Some(url) = url else {
+            return Ok(None);
+        };
+
+        if enabled {
+            let cache = self.inner.cache.clone();
+            let q = quality.clone();
+            let u = url.clone();
+            let _ = tokio::spawn(async move {
+                if let Err(err) = cache.download_audio(id, &q, &u, max_bytes).await {
+                    // download_audio 已用 without_url() 去除带签名 URL。
+                    eprintln!("[audio-cache] 下载失败 id={id} quality={q}: {err}");
+                }
+            });
+        }
+
+        Ok(Some(PlaySrc {
+            kind: "url".into(),
+            value: url,
+            from_cache: false,
+        }))
+    }
+
+    /// 预取下一首音频到磁盘缓存：已命中立刻返回 true；否则后台拉直链并下载。
+    pub async fn prefetch_song_audio(&self, id: i64) -> CoreResult<bool> {
+        let (enabled, quality, max_mb) = {
+            let s = self
+                .inner
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (s.cache_enabled, s.quality.clone(), s.audio_cache_max_mb)
+        };
+        if !enabled {
+            return Ok(false);
+        }
+        if self.inner.cache.audio_cached_path(id, &quality).is_some() {
+            return Ok(true);
+        }
+        let max_bytes = max_mb.saturating_mul(1024 * 1024);
+        let cache = self.inner.cache.clone();
+        let q = quality.clone();
+        let c = self.cookie();
+        let _ = tokio::spawn(async move {
+            if cache.audio_cached_path(id, &q).is_some() {
+                return;
+            }
+            match ncm::song_url(&c, id, &q).await {
+                Ok(Some(url)) => {
+                    if let Err(err) = cache.download_audio(id, &q, &url, max_bytes).await {
+                        eprintln!("[audio-cache] 预取失败 id={id} quality={q}: {err}");
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[audio-cache] 预取取链失败 id={id} quality={q}: {err}")
+                }
+                Ok(None) => {}
+            }
+        });
+        Ok(false)
+    }
+
+    pub fn cache_stats(&self) -> CacheStats {
+        self.inner.cache.stats()
+    }
+
+    pub fn cache_clear(&self) -> CoreResult<CacheStats> {
+        self.inner.cache.clear()?;
+        Ok(self.inner.cache.stats())
+    }
+
+    pub async fn get_lyric(&self, id: i64) -> CoreResult<LyricPayload> {
+        let enabled = self.settings_snapshot().cache_enabled;
+        let key = format!("lyric_{id}");
+        if enabled {
+            if let Some(hit) = self.inner.cache.read_json::<LyricPayload>(&key) {
+                return Ok(hit.data);
+            }
+        }
+        let c = self.cookie();
+        let payload = ncm::lyric(&c, id).await?;
+        if enabled {
+            let _ = self.inner.cache.write_json(&key, &payload);
+        }
+        Ok(payload)
+    }
+
+    // ==================== 设置、会话、日志 ====================
+
+    pub fn get_settings(&self) -> Settings {
+        self.settings_snapshot()
+    }
+
+    pub fn save_settings(&self, settings: Settings) -> CoreResult<()> {
+        let _guard = self
+            .inner
+            .save_settings_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !QUALITY_LEVELS.contains(&settings.quality.as_str()) {
+            return Err(format!("未知音质: {}", settings.quality));
+        }
+        let normalized = normalize_settings(settings);
+        // 落盘失败直接早退：内存设置、缓存裁剪、曲库裁剪与监听目录均保持不变。
+        self.inner.store.save_settings(&normalized)?;
+        let max_bytes = normalized.audio_cache_max_mb.saturating_mul(1024 * 1024);
+        let folders = normalized.local_folders.clone();
+        let (limit_reduced, folders_changed) = {
+            let mut cur = self
+                .inner
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let limit_reduced = normalized.audio_cache_max_mb < cur.audio_cache_max_mb;
+            let folders_changed = normalized.local_folders != cur.local_folders;
+            *cur = normalized;
+            (limit_reduced, folders_changed)
+        };
+        if limit_reduced {
+            self.inner.cache.enforce_audio_limit(max_bytes);
+        }
+        if folders_changed {
+            self.inner.local.replace_folders(folders.clone());
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(watcher) = &self.inner.watcher {
+                watcher.set_folders(&folders);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_playback_session(&self) -> PlaybackSession {
+        self.inner.store.load_playback()
+    }
+
+    pub fn save_playback_session(&self, session: PlaybackSession) -> CoreResult<()> {
+        self.inner.store.save_playback(&session)
+    }
+
+    pub fn append_play_log(&self, text: &str) -> CoreResult<()> {
+        self.inner.store.append_play_log(text)
+    }
+
+    pub fn read_play_log(&self) -> String {
+        self.inner.store.read_play_log()
+    }
+
+    pub fn clear_play_log(&self) -> CoreResult<()> {
+        self.inner.store.clear_play_log()
+    }
+
+    // ==================== 本地曲库 ====================
+
+    pub fn scan_local(&self) -> SharedLocalTracks {
+        self.inner.local.scan()
+    }
+
+    pub fn local_cached(&self) -> SharedLocalTracks {
+        self.inner.local.cached()
+    }
+
+    pub fn local_enrich(tracks: Vec<Track>) -> Vec<LocalTrack> {
+        local::enrich(tracks)
+    }
+
+    // ==================== 本地歌单 ====================
+
+    pub fn local_playlists_list(&self) -> SharedLocalPlaylists {
+        self.inner.local_pls.list()
+    }
+
+    pub fn local_playlist_create(&self, name: String) -> CoreResult<LocalPlaylist> {
+        self.inner.local_pls.create(name)
+    }
+
+    pub fn local_playlist_rename(&self, id: String, name: String) -> CoreResult<LocalPlaylist> {
+        self.inner.local_pls.rename(&id, name)
+    }
+
+    pub fn local_playlist_delete(&self, id: String) -> CoreResult<()> {
+        self.inner.local_pls.delete(&id)
+    }
+
+    pub fn local_playlist_add_track(&self, id: String, track: Track) -> CoreResult<LocalPlaylist> {
+        self.inner.local_pls.add_track(&id, track)
+    }
+
+    pub fn local_playlist_remove_track(
+        &self,
+        id: String,
+        track_id: String,
+        index: Option<usize>,
+    ) -> CoreResult<LocalPlaylist> {
+        self.inner.local_pls.remove_track(&id, &track_id, index)
+    }
+
+    pub fn local_playlist_move_track(
+        &self,
+        id: String,
+        from: usize,
+        to: usize,
+    ) -> CoreResult<LocalPlaylist> {
+        self.inner.local_pls.move_track(&id, from, to)
+    }
+
+    // ==================== 本地歌词文件 ====================
+
+    /// 桌面本地音频旁同名歌词文件；`content://` 由宿主读取后走本地解析函数，不进入核心。
+    pub fn get_local_lyric_file(&self, path: String) -> CoreResult<LyricPayload> {
+        let enabled = self.settings_snapshot().cache_enabled;
+        // 缓存键含歌词源 mtime：改 .lrc 后不再用旧译文。
+        let mtime = local::lyric_source_mtime(&path);
+        let key = format!("lyric_local3_{:x}_{mtime}", local::fnv(&path));
+        if enabled {
+            if let Some(hit) = self.inner.cache.read_json::<LyricPayload>(&key) {
+                return Ok(hit.data);
+            }
+        }
+        let loaded = local::load_local_lyric(&path)?;
+        if enabled && !loaded.payload.raw.is_empty() {
+            let _ = self.inner.cache.write_json(&key, &loaded.payload);
+        }
+        Ok(loaded.payload)
+    }
+
+    // ==================== 桌面监听与更新广播 ====================
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn subscribe_library_updates(&self) -> tokio::sync::broadcast::Receiver<ApplyResult> {
+        self.inner.updates.subscribe()
+    }
+
+    /// 应用一批监听路径并将有意义的变化广播给订阅者（供单元测试直接调用）。
+    #[cfg(test)]
+    pub(crate) fn apply_watched_paths(&self, paths: &[PathBuf]) -> ApplyResult {
+        let result = self.inner.local.apply_watched_paths(paths);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        send_library_update(&self.inner.updates, result.clone());
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "slim-core-slim-unit-{tag}-{}-{stamp}-{seq}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("创建单元测试临时目录失败");
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn slim_core_is_send_sync_clone() {
+        fn assert_send_sync_clone<T: Send + Sync + Clone>() {}
+        assert_send_sync_clone::<SlimCore>();
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn stale_watch_event_after_folder_removed_does_not_restore_or_broadcast() {
+        let tmp = TestDir::new("stale-event");
+        let paths = AppPaths::desktop(tmp.path.join("data"));
+        let core = SlimCore::open_with_options(
+            paths,
+            CoreOptions {
+                watch_local_folders: false,
+            },
+        )
+        .expect("打开核心失败");
+
+        let music = tmp.path.join("music");
+        let other = tmp.path.join("other");
+        fs::create_dir_all(&music).expect("创建音乐目录失败");
+        fs::create_dir_all(&other).expect("创建保留目录失败");
+        let song = music.join("周杰伦 - 晴天.mp3");
+        fs::write(&song, b"not real audio").expect("写入测试音频失败");
+
+        let mut settings = core.get_settings();
+        settings.local_folders = vec![music.to_string_lossy().into_owned()];
+        core.save_settings(settings).expect("保存音乐目录失败");
+        assert_eq!(core.scan_local().len(), 1, "初始曲库应包含一首曲目");
+
+        let mut updates = core.subscribe_library_updates();
+        let mut settings = core.get_settings();
+        settings.local_folders = vec![other.to_string_lossy().into_owned()];
+        core.save_settings(settings).expect("移除音乐目录失败");
+        assert!(core.local_cached().is_empty(), "移除目录后曲目应立即裁剪");
+        assert!(
+            matches!(
+                updates.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
+            "保存设置本身不应触发曲库更新广播"
+        );
+
+        // 模拟已移除旧目录内文件的迟到事件：既不应写回已裁剪曲目，也不应广播无意义变化。
+        let result = core.apply_watched_paths(std::slice::from_ref(&song));
+        assert_eq!(result, ApplyResult::default());
+        assert!(core.local_cached().is_empty(), "迟到事件不得恢复已裁剪曲目");
+        assert!(
+            matches!(
+                updates.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
+            "无变化的监听结果不得广播"
+        );
+
+        // 保留目录内的真实新增仍应正常生效并广播，确认通道未被污染。
+        let other_song = other.join("夜曲.mp3");
+        fs::write(&other_song, b"not real audio").expect("写入新目录测试音频失败");
+        let result = core.apply_watched_paths(std::slice::from_ref(&other_song));
+        assert!(result.library_changed, "保留目录内新增应标记曲库变化");
+        assert!(result.lyrics_changed.is_empty());
+        let received = updates
+            .try_recv()
+            .expect("有意义的变化应通过 updates 广播");
+        assert!(received.library_changed);
+        assert_eq!(core.local_cached().len(), 1);
+        assert_eq!(core.local_cached()[0].track.title, "夜曲");
+    }
+}

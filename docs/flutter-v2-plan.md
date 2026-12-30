@@ -31,7 +31,11 @@ src-tauri/           # 冻结的旧 Tauri 壳（验收完成后移除）
 
 - **存量数据零损耗兼容契约**：
   - 保持应用标识 **`dev.slimmusic.app`** 不变；
-  - 对齐原 Tauri `app_data_dir` 路径（macOS `~/Library/Application Support/dev.slimmusic.app`、Windows `%APPDATA%\dev.slimmusic.app`、Linux `~/.local/share/dev.slimmusic.app`、Android 应用私有 `files/`）；
+  - 对齐原 Tauri 2 `app_data_dir` / `app_cache_dir` 路径：
+    - macOS：`~/Library/Application Support/dev.slimmusic.app`（数据与缓存同目录）；
+    - Windows：`%APPDATA%\dev.slimmusic.app`（数据与缓存同目录）；
+    - Linux：`~/.local/share/dev.slimmusic.app`（遵循绝对路径 `XDG_DATA_HOME`，数据与缓存同目录）；
+    - Android：沿用 Tauri 2 `PathPlugin` 实际路径——数据根目录为 `activity.dataDir`（如 `/data/user/0/dev.slimmusic.app`，**不是** `filesDir`），缓存基准目录为 `activity.cacheDir`（其下 `cache/` 与 `local_covers/`）；
   - 完整兼容现有 `settings.json`、`cookie.txt`、`playback.json`、`local_playlists.json` 与 `cache/` 目录结构及原子写入语义。
 
 ## 3. 现有 Rust 耦合核实
