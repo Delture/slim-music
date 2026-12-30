@@ -91,7 +91,7 @@ npx tauri android build --apk
 
 数据目录 identifier：`dev.slimmusic.app` — `settings.json`、`cookie.txt`（登录态，请按私有文件保管）、`playback.json`、`local_playlists.json`、`cache/`。
 
-界面变量与共享样式见 [设计说明](design/README.md)。
+界面设计与 v2 视觉规范见 [设计说明](design/README.md)；下一代 Flutter + Rust 架构迁移计划见 [docs/flutter-v2-plan.md](docs/flutter-v2-plan.md)。
 
 ### 结构概览
 
@@ -109,6 +109,9 @@ src-tauri/src/       Rust 命令、网易云、本地扫描、缓存、Android �
 
 ## 路线图
 
+> **架构演进说明**：当前 `main` 分支的 **v0.13.7（Tauri 2 + Vue 3）已冻结为过渡稳定版**。后续将在 `feat/flutter-v2` 分支重构为 **Flutter + Rust（`crates/slim-core` + `flutter_rust_bridge`）+ `media_kit`**，采用 MD3 × Liquid Glass 视觉优先卡片主页（去侧栏、去移动端底部 TabBar），并保持与现有 `dev.slimmusic.app` 数据目录完全兼容。详见 [Flutter v2 迁移计划](docs/flutter-v2-plan.md) 与 [界面设计规范](design/README.md)。
+
+- [ ] **v2 架构迁移**：抽离 `crates/slim-core`，迁移至 Flutter + `media_kit` 与 MD3 × Liquid Glass 卡片式界面
 - [ ] 列表循环空播上限
 - [ ] 解灰（可参考 Yokaze unm；GPL-3.0）
 - [ ] 浏览并收藏别人的歌单
