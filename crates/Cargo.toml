@@ -1,0 +1,3 @@
+[workspace]
+members = ["slim-core", "slim-bridge"]
+resolver = "2"

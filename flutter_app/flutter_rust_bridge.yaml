@@ -1,0 +1,5 @@
+rust_input: crate::api
+rust_root: ../crates/slim-bridge
+dart_output: lib/src/bridge
+type_64bit_int: true
+web: false

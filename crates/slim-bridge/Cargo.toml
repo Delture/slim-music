@@ -1,0 +1,18 @@
+[package]
+name = "slim_bridge"
+version = "0.1.0"
+description = "SlimMusic Flutter-Rust 桥接层（薄封装，不侵入 slim-core）"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "slim_bridge"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+slim-core = { path = "../slim-core" }
+flutter_rust_bridge = "=2.13.0"
+tokio = { version = "1", features = ["sync", "rt-multi-thread"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
