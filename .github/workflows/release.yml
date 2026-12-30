@@ -54,13 +54,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_targets }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: desktop
+          save-if: 'false'
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -83,7 +84,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -97,7 +97,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-      - uses: actions/cache@v4
+          shared-key: android
+          save-if: 'false'
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches
