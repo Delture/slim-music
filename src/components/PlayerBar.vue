@@ -325,7 +325,6 @@ onUnmounted(() => {
   gap: 6px;
   padding: 0 18px;
   pointer-events: none;
-  transition: left 260ms var(--ease-swift);
 }
 
 .sm-player-capsule {

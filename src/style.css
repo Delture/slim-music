@@ -118,11 +118,11 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* ---- Controls (Unified Capsule Shape + Clean Matte Flat Finish) ---- */
+  /* ---- Controls (Unified Rounded-Rectangle Shape + Clean Matte Flat Finish) ---- */
   --btn-h: 34px;
-  --btn-px: 15px;
+  --btn-px: 14px;
   --btn-gap: var(--space-2);
-  --btn-radius: var(--radius-pill);
+  --btn-radius: 8px;
   --btn-font-weight: 550;
   --btn-secondary-bg: #e8e8ec;
   --btn-secondary-fg: var(--text);
@@ -497,7 +497,6 @@ input, textarea, [contenteditable='true'] {
   gap: 2px;
   flex-shrink: 0;
   overflow: hidden;
-  transition: width 260ms var(--ease-swift);
 }
 
 .desktop-nav.collapsed {
@@ -528,10 +527,14 @@ input, textarea, [contenteditable='true'] {
   height: 30px;
   min-height: 30px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   background: transparent;
   box-shadow: none;
   color: var(--text-secondary);
+  transition: none;
+}
+.desktop-nav-collapse:active {
+  transform: none;
 }
 
 .desktop-nav-list {
@@ -546,32 +549,15 @@ input, textarea, [contenteditable='true'] {
   overflow-x: visible;
 }
 
-/* Desktop Sidebar Smooth Linear Highlight (Zero glass, zero bounce, identical to hover) */
-.desktop-nav-lens {
-  position: absolute;
-  top: 2px;
-  left: 0;
-  right: 0;
-  height: 36px;
-  border-radius: 999px;
-  background: var(--nav-highlight);
-  box-shadow: none;
-  pointer-events: none;
-  z-index: 0;
-  transition:
-    transform 170ms linear,
-    opacity 120ms linear;
-}
-
 .nav-item {
   z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 13px;
+  padding: 0 11px;
   min-height: 36px;
   height: 36px;
-  border-radius: 999px;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--text-secondary);
   text-decoration: none;
@@ -585,9 +571,7 @@ input, textarea, [contenteditable='true'] {
   box-shadow: none;
   width: 100%;
   justify-content: flex-start;
-  transition:
-    background 120ms linear,
-    color 120ms linear;
+  transition: none;
 }
 
 .list-row {
@@ -623,12 +607,9 @@ input, textarea, [contenteditable='true'] {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .nav-item:not(.on):hover {
+  .nav-item:hover {
     background: var(--nav-highlight);
     color: var(--text);
-  }
-  .nav-item.on:hover {
-    background: transparent;
   }
   .list-row:not(.on):hover {
     background: var(--hover);
@@ -644,7 +625,7 @@ input, textarea, [contenteditable='true'] {
 }
 
 .nav-item.on {
-  background: transparent;
+  background: var(--nav-highlight);
   color: var(--text);
   font-weight: 600;
 }
@@ -663,11 +644,11 @@ input, textarea, [contenteditable='true'] {
 /* Desktop bottom-left Avatar -> Direct entry to Settings */
 .nav-user-btn {
   margin-top: auto;
-  padding: 7px 10px;
+  padding: 7px 9px;
   min-height: 48px;
   height: auto;
   line-height: 1.3;
-  border-radius: 999px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -677,7 +658,7 @@ input, textarea, [contenteditable='true'] {
   border: 0;
   width: 100%;
   text-align: left;
-  transition: background 120ms linear;
+  transition: none;
 }
 .nav-user-btn:active {
   transform: none;
@@ -691,10 +672,7 @@ input, textarea, [contenteditable='true'] {
   box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .nav-user-btn:not(.on):hover {
-    background: var(--nav-highlight);
-  }
-  .nav-user-btn.on:hover {
+  .nav-user-btn:hover {
     background: var(--nav-highlight);
   }
 }
@@ -1052,7 +1030,7 @@ button.btn-icon, button.icon-btn {
 }
 
 input, select, .sm-select-trigger {
-  border-radius: var(--radius-pill);
+  border-radius: var(--btn-radius);
   background: var(--fill-secondary);
   border: 0.5px solid var(--border);
   min-height: var(--btn-h);
@@ -1076,8 +1054,8 @@ input:focus, select:focus, button:focus-visible, .sm-select-trigger:focus-visibl
   font-weight: 500;
   border: 0;
   background: var(--btn-secondary-bg);
-  border-radius: var(--radius-pill);
-  padding: 0 14px;
+  border-radius: var(--btn-radius);
+  padding: 0 12px;
   box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -1136,7 +1114,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
   background: var(--seg-track-bg);
   border: 0;
   height: var(--btn-h);
@@ -1146,8 +1124,8 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   border: 0;
   background: transparent;
   box-shadow: none;
-  border-radius: var(--radius-pill);
-  padding: 0 13px;
+  border-radius: 7px;
+  padding: 0 12px;
   color: var(--text-secondary);
   font-size: 13px;
   min-height: 0;
@@ -1305,7 +1283,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
     height: 36px;
     min-height: 36px;
     padding: 0 12px 0 8px;
-    border-radius: 999px;
+    border-radius: var(--btn-radius);
     font-size: 14px;
     font-weight: 550;
     background: var(--fill-secondary);

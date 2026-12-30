@@ -34,17 +34,6 @@ const page = ref('daily');
 const prevPage = ref('daily');
 const ready = ref(false);
 
-const activeSidebarIdx = computed(() => sidebarPages.findIndex((p) => p.key === page.value));
-const navLensStyle = computed(() => {
-  const idx = activeSidebarIdx.value;
-  if (idx < 0) return { opacity: '0' };
-  const y = idx * 38; // 36px item + 2px gap
-  return {
-    opacity: '1',
-    transform: `translate3d(0, ${y}px, 0)`,
-  };
-});
-
 const activeMeta = computed(() => pages.find((p) => p.key === page.value) ?? pages[0]);
 const activeView = computed(() => activeMeta.value.view);
 /** Cache key: page only. Do NOT fold profile id in — that remounts mid-transition and flashes. */
@@ -135,7 +124,7 @@ onUnmounted(() => {
       'sidebar-collapsed': sidebarCollapsed,
     }"
   >
-    <!-- Desktop: Integrated Edge-to-Edge Sidebar Rail (Plain Panel, Pill Controls) -->
+    <!-- Desktop: Integrated Edge-to-Edge Sidebar Rail -->
     <aside
       class="desktop-nav"
       :class="{ collapsed: sidebarCollapsed }"
@@ -154,11 +143,6 @@ onUnmounted(() => {
       </div>
 
       <nav class="desktop-nav-list">
-        <div
-          class="desktop-nav-lens"
-          :style="navLensStyle"
-          aria-hidden="true"
-        ></div>
         <button
           v-for="p in sidebarPages"
           :key="p.key"

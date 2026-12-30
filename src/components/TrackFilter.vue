@@ -43,8 +43,8 @@ function clear() {
   align-items: center;
   gap: 8px;
   height: var(--btn-h);
-  padding: 0 8px 0 14px;
-  border-radius: var(--radius-pill);
+  padding: 0 8px 0 12px;
+  border-radius: var(--btn-radius);
   background: var(--fill-secondary);
   border: 0.5px solid var(--border);
   box-sizing: border-box;

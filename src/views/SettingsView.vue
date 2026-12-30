@@ -457,7 +457,7 @@ async function saveQr() {
 
 <style scoped>
 .settings {
-  max-width: 720px;
+  width: 100%;
 }
 
 .sg-section {

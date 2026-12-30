@@ -296,11 +296,13 @@ watch(
   height: 30px;
   background: var(--hover);
   border: 0;
+  border-radius: 9px;
   padding: 2px;
 }
 .lv-seg button {
   flex: 1;
   padding: 0 4px;
+  border-radius: 7px;
   font-size: 12.5px;
 }
 @media (max-width: 700px) {
