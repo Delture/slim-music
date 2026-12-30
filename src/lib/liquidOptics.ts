@@ -189,23 +189,24 @@ export function renderOpticalRim(
   const data = img.data;
   const hw = rw / 2;
   const hh = rh / 2;
-  const bevel = Math.min(18, Math.max(8, Math.min(rw, rh) * 0.28));
+  // Tight crystal bevel so specular highlight stays crisp on the rim without whitening the interior
+  const bevel = Math.min(10, Math.max(5, Math.min(rw, rh) * 0.16));
   const invBevel = 1 / bevel;
 
-  // Glisse optical lighting constants (calibrated for dark #1F1F1F and light #F5F5F7 canvases)
   const angle = (dark ? 45 : 32) * (Math.PI / 180);
   const ca = Math.cos(angle);
   const sa = Math.sin(angle);
-  const spread = 0.54;
+  const spread = 0.5;
   const yCut = (1 - spread) * Math.SQRT2;
   const bSpan = spread * Math.SQRT2;
-  const edgeWidth = dark ? 1.75 : 1.55;
-  const edgePower = dark ? 1.45 : 1.25;
-  const glowPower = dark ? 1.55 : 1.8;
-  const edgeWeight = dark ? 0.56 : 0.78;
-  const glowWeight = dark ? 0.26 : 0.42;
-  const topLipWeight = dark ? 0.14 : 0.34;
-  const masterAlpha = (dark ? 0.72 : 0.92) * intensity;
+  const edgeWidth = dark ? 1.35 : 1.3;
+  const edgePower = dark ? 1.3 : 1.2;
+  const glowPower = dark ? 1.85 : 1.9;
+  const edgeWeight = dark ? 0.5 : 0.76;
+  const glowWeight = dark ? 0.08 : 0.18;
+  const topLipWeight = dark ? 0.22 : 0.36;
+  const bottomLipWeight = dark ? 0.09 : 0.14;
+  const masterAlpha = (dark ? 0.68 : 0.9) * intensity;
 
   for (let py = 0; py < ch; py++) {
     const sy = ((py + 0.5) / ch) * rh - hh;
@@ -216,17 +217,15 @@ export function renderOpticalRim(
       if (edge >= 0) continue;
 
       const depth = -edge;
-      // Smooth anti-aliased outer edge alpha
       const aa = Math.min(1, depth * dpr);
       const nxNorm = Math.max(-1, Math.min(1, sx / hw));
-      // Opposing diagonal catch (peaks smoothly at top-left & bottom-right corners)
       const diag = Math.abs(nxNorm * ca + nyNorm * sa);
 
-      // 1. Sharp 1.5–2px Fresnel rim line
+      // 1. Crisp 1.3px Fresnel specular hairline along the outer glass edge
       const rimFalloff = Math.max(0, 1 - depth / edgeWidth);
       const sharpEdge = edgeWeight * rimFalloff * Math.pow(diag, edgePower);
 
-      // 2. Curved bevel body sheen (gives thick 3D crystal glass feel)
+      // 2. Subtle tight bevel catch (zero milky inward haze)
       let bevelGlow = 0;
       if (depth < bevel) {
         const t = depth * invBevel;
@@ -235,13 +234,12 @@ export function renderOpticalRim(
         bevelGlow = glowWeight * Math.pow(gT, glowPower) * bezelAmt;
       }
 
-      // 3. Subtle overhead top-edge catch (prevents wide capsules looking dull in the middle)
-      const topCatch =
-        ny < -0.25 && depth < edgeWidth * 1.15
-          ? topLipWeight * Math.max(0, 1 - depth / (edgeWidth * 1.15)) * Math.max(0, -ny)
-          : 0;
+      // 3. Continuous top/bottom crystal lip reflection (matches Apple Music dark glass bar)
+      const lipFalloff = Math.max(0, 1 - depth / (edgeWidth * 1.1));
+      const topCatch = ny < -0.2 ? topLipWeight * lipFalloff * Math.max(0, -ny) : 0;
+      const bottomCatch = ny > 0.2 ? bottomLipWeight * lipFalloff * Math.max(0, ny) : 0;
 
-      const k = Math.min(1, sharpEdge + bevelGlow + topCatch);
+      const k = Math.min(1, sharpEdge + bevelGlow + topCatch + bottomCatch);
       const a = Math.round(Math.min(1, k * masterAlpha) * aa * 255);
       if (a <= 0) continue;
 

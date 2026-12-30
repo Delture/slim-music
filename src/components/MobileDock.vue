@@ -405,33 +405,33 @@ onMounted(() => {
 
   cleanups.push(
     bindOpticalGlass(tabPillGlassEl.value, {
-      strength: 12,
-      dispersion: 0.04,
-      rimIntensity: 1.05,
+      strength: 14,
+      dispersion: 0.1,
+      rimIntensity: 0.95,
       interactivePress: false,
     }),
     bindOpticalGlass(searchCircleEl.value, {
-      strength: 10,
-      dispersion: 0.04,
-      rimIntensity: 1.05,
+      strength: 11,
+      dispersion: 0.08,
+      rimIntensity: 0.95,
       interactivePress: true,
     }),
     bindOpticalGlass(expandCircleEl.value, {
-      strength: 10,
-      dispersion: 0.04,
-      rimIntensity: 1.05,
+      strength: 11,
+      dispersion: 0.08,
+      rimIntensity: 0.95,
       interactivePress: true,
     }),
     bindOpticalGlass(inlineMiniEl.value, {
-      strength: 11,
-      dispersion: 0.04,
-      rimIntensity: 1.05,
+      strength: 12,
+      dispersion: 0.1,
+      rimIntensity: 0.95,
       interactivePress: true,
     }),
     bindOpticalGlass(collapsedSearchEl.value, {
-      strength: 10,
-      dispersion: 0.04,
-      rimIntensity: 1.05,
+      strength: 11,
+      dispersion: 0.08,
+      rimIntensity: 0.95,
       interactivePress: true,
     }),
   );

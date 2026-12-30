@@ -49,22 +49,22 @@
   --text-secondary: rgba(0, 0, 0, 0.56);
   --muted: rgba(0, 0, 0, 0.4);
 
-  /* ---- Liquid Glass (Light — Calibrated to Glisse & Liquid Glass UI) ---- */
-  --lg-blur: 10px;
-  --lg-blur-refract: 4px;
-  --lg-blur-desktop: 12px;
-  --lg-sat: 180%;
+  /* ---- Liquid Glass (Light — Crystal Clear Smoked/Clear Apple Music Calibration) ---- */
+  --lg-blur: 7px;
+  --lg-blur-refract: 2.5px;
+  --lg-blur-desktop: 8px;
+  --lg-sat: 185%;
   --lg-contrast: 1;
-  --lg-bright: 1.02;
-  --lg-fill: rgba(255, 255, 255, 0.56);
+  --lg-bright: 1;
+  --lg-fill: rgba(255, 255, 255, 0.46);
   --lg-fill-strong: rgba(255, 255, 255, 0.78);
   --lg-fill-solid: #ffffff;
   --sidebar-bg: #fbfbfd;
   --nav-highlight: rgba(0, 0, 0, 0.06);
-  --lg-edge: rgba(255, 255, 255, 0.55);
-  --lg-outer-hairline: rgba(0, 0, 0, 0.085);
-  --lg-rim-hi: rgba(255, 255, 255, 0.72);
-  --lg-rim-lo: rgba(255, 255, 255, 0.34);
+  --lg-edge: rgba(255, 255, 255, 0.62);
+  --lg-outer-hairline: rgba(0, 0, 0, 0.09);
+  --lg-rim-hi: rgba(255, 255, 255, 0.82);
+  --lg-rim-lo: rgba(255, 255, 255, 0.36);
   --lg-lens-fill: rgba(0, 0, 0, 0.075);
   --lg-lens-lifted-bg: rgba(255, 255, 255, 0.32);
   --lg-lens-lifted-shadow: 0 8px 20px -6px rgba(18, 22, 32, 0.22);
@@ -224,23 +224,26 @@
   --text-secondary: rgba(255, 255, 255, 0.56);
   --muted: rgba(255, 255, 255, 0.38);
 
-  /* Liquid Glass (Dark — Calibrated to Glisse #6e6e6e59 + Liquid Glass UI bright bevel rim) */
-  --lg-sat: 175%;
+  /* Liquid Glass (Dark — Clear Dark Smoked Crystal like macOS Apple Music, zero milky grey wash) */
+  --lg-blur: 6px;
+  --lg-blur-refract: 2px;
+  --lg-blur-desktop: 7px;
+  --lg-sat: 190%;
   --lg-contrast: 1;
-  --lg-bright: 1.1;
-  --lg-fill: rgba(68, 68, 72, 0.34);
-  --lg-fill-strong: rgba(34, 34, 36, 0.72);
+  --lg-bright: 0.96;
+  --lg-fill: rgba(18, 18, 22, 0.42);
+  --lg-fill-strong: rgba(28, 28, 32, 0.74);
   --lg-fill-solid: #282828;
   --sidebar-bg: #262626;
   --nav-highlight: rgba(255, 255, 255, 0.08);
-  --lg-edge: rgba(255, 255, 255, 0.12);
-  --lg-outer-hairline: rgba(0, 0, 0, 0.45);
-  --lg-rim-hi: rgba(255, 255, 255, 0.36);
-  --lg-rim-lo: rgba(255, 255, 255, 0.16);
-  --lg-lens-fill: rgba(255, 255, 255, 0.13);
-  --lg-lens-lifted-bg: rgba(255, 255, 255, 0.08);
-  --lg-lens-lifted-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.44);
-  --lg-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --lg-edge: rgba(255, 255, 255, 0.16);
+  --lg-outer-hairline: rgba(0, 0, 0, 0.55);
+  --lg-rim-hi: rgba(255, 255, 255, 0.34);
+  --lg-rim-lo: rgba(255, 255, 255, 0.14);
+  --lg-lens-fill: rgba(255, 255, 255, 0.12);
+  --lg-lens-lifted-bg: rgba(255, 255, 255, 0.06);
+  --lg-lens-lifted-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.48);
+  --lg-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.34);
   --lg-panel-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.14);
   --btn-secondary-bg: #2b2b2d;
   --btn-secondary-hover: #343437;
@@ -636,8 +639,8 @@ input, textarea, [contenteditable='true'] {
   box-shadow: none;
 }
 
-.nav-item.on :deep(.icon),
-.nav-item.on .icon {
+.nav-item :deep(.icon),
+.nav-item .icon {
   color: var(--accent);
 }
 

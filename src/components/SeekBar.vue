@@ -240,15 +240,15 @@ onUnmounted(() => {
 .seek, .vol-seek { position: relative; cursor: pointer; touch-action: none; }
 .seek { flex: 1; height: 14px; }
 .sb-progress.sb-dock .seek { height: 24px; }
-.vol-seek { width: 68px; height: 14px; flex-shrink: 0; }
+.vol-seek { width: 76px; height: 16px; flex-shrink: 0; }
 
 .seek-rail, .seek-fill {
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
-  height: 3px;
-  margin-top: -1.5px;
+  height: 3.5px;
+  margin-top: -1.75px;
   border-radius: 999px;
   pointer-events: none;
 }
