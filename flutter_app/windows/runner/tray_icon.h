@@ -1,8 +1,8 @@
 #ifndef RUNNER_TRAY_ICON_H_
 #define RUNNER_TRAY_ICON_H_
 
-#include <shellapi.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <functional>
 

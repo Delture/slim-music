@@ -4,6 +4,9 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 #include <windowsx.h>
+#ifdef IsMaximized
+#undef IsMaximized
+#endif
 
 #include "resource.h"
 
