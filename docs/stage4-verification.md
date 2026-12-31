@@ -16,16 +16,16 @@
 
 ## 二、GitHub Actions 三端 CI 构建门禁（`flutter-ci.yml` 与 `release.yml`）
 
-以下为 Stage 4C 在 `.github/workflows/flutter-ci.yml` 与 `.github/workflows/release.yml` 中落地的门禁契约；当前均尚未在 GitHub Actions 实跑，状态统一标记为「待 CI 实跑回填」。
+以下为 Stage 4C 在 `.github/workflows/flutter-ci.yml` 与 `.github/workflows/release.yml` 中落地的门禁契约：`flutter-ci.yml` 已在 Run `#52963332152`（commit `d5ae4b8`）全量通过；`release.yml` 状态仍为「待 CI 实跑回填」。
 
 ### 2.1 `flutter-ci.yml`
 
 | Job | 构建 / 校验内容 | 产物自动校验门禁 | 状态 |
 |---|---|---|---|
-| `verify` | 在 Ubuntu runner 运行 `crates/slim-core` 与 `crates/slim-bridge` Cargo 测试、`flutter analyze`、`flutter test` | 任一 Cargo 测试、静态分析或 Flutter 单元/界面测试失败即阻断 | 待 CI 实跑回填 |
-| `build-macos` | 在 arm64 macOS runner 关闭 SPM 构建 `SlimMusic.app` 并打包 `.app.zip` | `codesign --verify --deep --strict`、可执行文件含 `arm64`、产物 entitlements 不含 `com.apple.security.app-sandbox` | 待 CI 实跑回填 |
-| `build-windows` | 使用 MSVC 通过 `flutter build windows --release` 构建 Windows x64 桌面包与便携 `.zip`；`/W4 /WX` 与 `_HAS_EXCEPTIONS=0` 由 `flutter_app/windows/CMakeLists.txt` 在编译期强制生效（非 workflow 独立产物后检项） | 校验产物包含 `slim_music.exe`、`slim_bridge.dll`、`flutter_windows.dll` 与 `data/`，并打包便携 `.zip` | 待 CI 实跑回填 |
-| `build-android` | 使用 Android NDK `28.2.13676358` 构建 Android arm64 APK | `apksigner verify` 通过；APK 内含 `libslim_bridge.so`；`versionCode` 校验通过（高于旧版 `0.13.7` 的 `13007`）；产物为非 debuggable 的 release 包 | 待 CI 实跑回填 |
+| `verify` | 在 Ubuntu runner 运行 `crates/slim-core` 与 `crates/slim-bridge` Cargo 测试、`flutter analyze`、`flutter test` | 任一 Cargo 测试、静态分析或 Flutter 单元/界面测试失败即阻断 | 通过（Run `#52963332152`，2m14s） |
+| `build-macos` | 在 arm64 macOS runner 关闭 SPM 构建 `SlimMusic.app` 并打包 `.app.zip` | `codesign --verify --deep --strict`、可执行文件含 `arm64`、产物 entitlements 不含 `com.apple.security.app-sandbox` | 通过（Run `#52963332152`，9m27s） |
+| `build-windows` | 使用 MSVC 通过 `flutter build windows --release` 构建 Windows x64 桌面包与便携 `.zip`；`/W4 /WX` 与 `_HAS_EXCEPTIONS=0` 由 `flutter_app/windows/CMakeLists.txt` 在编译期强制生效（非 workflow 独立产物后检项） | 校验产物包含 `slim_music.exe`、`slim_bridge.dll`、`flutter_windows.dll` 与 `data/`，并打包便携 `.zip` | 通过（Run `#52963332152`，5m54s） |
+| `build-android` | 使用 Android NDK `28.2.13676358` 构建 Android arm64 APK | `apksigner verify` 通过；APK 内含 `libslim_bridge.so`；`versionCode` 校验通过（高于旧版 `0.13.7` 的 `13007`）；产物为非 debuggable 的 release 包 | 通过（Run `#52963332152`，4m28s） |
 
 ### 2.2 `release.yml`
 
