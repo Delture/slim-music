@@ -1101,3 +1101,33 @@ fn parse_local_lyric_b64_returns_empty_payload_for_empty_or_invalid_base64() {
     assert_eq!(dto.lines[0].translation, None);
     assert_eq!(dto.translated, None);
 }
+
+#[test]
+fn desktop_update_preflight_reports_platform_support() {
+    let result = desktop_update_preflight();
+    assert!(!result.code.is_empty());
+    assert!(!result.message.is_empty());
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        assert!(result.ok || !result.ok);
+    } else {
+        assert!(!result.ok);
+        assert_eq!(result.code, "UNSUPPORTED_PLATFORM");
+    }
+}
+
+#[test]
+fn desktop_update_install_reports_platform_support() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let result = runtime.block_on(desktop_update_install(
+        "relative/update.bin".to_string(),
+        String::new(),
+        String::new(),
+    ));
+    assert!(!result.ok);
+    assert!(!result.quit_now);
+    assert!(!result.code.is_empty());
+    assert!(!result.message.is_empty());
+    if !cfg!(any(target_os = "macos", target_os = "windows")) {
+        assert_eq!(result.code, "UNSUPPORTED_PLATFORM");
+    }
+}

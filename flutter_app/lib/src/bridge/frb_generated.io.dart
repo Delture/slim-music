@@ -85,6 +85,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CacheStatsDto dco_decode_cache_stats_dto(dynamic raw);
 
   @protected
+  DesktopUpdateInstallResultDto dco_decode_desktop_update_install_result_dto(
+    dynamic raw,
+  );
+
+  @protected
+  DesktopUpdatePreflightDto dco_decode_desktop_update_preflight_dto(
+    dynamic raw,
+  );
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -245,6 +255,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CacheStatsDto sse_decode_cache_stats_dto(SseDeserializer deserializer);
+
+  @protected
+  DesktopUpdateInstallResultDto sse_decode_desktop_update_install_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DesktopUpdatePreflightDto sse_decode_desktop_update_preflight_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -442,6 +462,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_cache_stats_dto(CacheStatsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_desktop_update_install_result_dto(
+    DesktopUpdateInstallResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_desktop_update_preflight_dto(
+    DesktopUpdatePreflightDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);

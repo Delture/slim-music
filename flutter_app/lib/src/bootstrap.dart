@@ -17,6 +17,7 @@ import 'library/library_controller.dart';
 import 'platform/android_bridge.dart';
 import 'platform/app_paths.dart';
 import 'platform/desktop_bridge.dart';
+import 'platform/desktop_update_installer.dart';
 import 'platform/system_media_bridge.dart';
 import 'platform/system_media_sync.dart';
 import 'platform/update_service.dart';
@@ -178,6 +179,8 @@ class AppRuntime {
               : UpdatePlatform.windowsX64,
           readCurrentVersion: bridge.getAppVersion,
           desktopBridge: bridge,
+          desktopInstaller: FrbDesktopUpdateInstaller(desktopBridge: bridge),
+          artifactDownloader: HttpUpdateArtifactDownloader(),
         );
       } else {
         await _rustLibInitGate.ensureInitialized();
@@ -267,6 +270,11 @@ class AppRuntime {
       );
       playbackRef = playbackController;
       playback = playbackController;
+      updateService?.attachBeforeDesktopInstall(() async {
+        if (playbackController.state.playing) {
+          await playbackController.pause();
+        }
+      });
 
       String? lastLyricTrackId;
       void onPlaybackChanged() {

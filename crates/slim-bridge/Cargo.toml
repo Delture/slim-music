@@ -14,5 +14,8 @@ slim-core = { path = "../slim-core" }
 flutter_rust_bridge = "=2.13.0"
 tokio = { version = "1", features = ["sync", "rt-multi-thread"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+slim-update = { path = "../slim-update" }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

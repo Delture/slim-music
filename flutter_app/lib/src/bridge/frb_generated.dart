@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -228308638;
+  int get rustContentHash => 2138593645;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -244,6 +244,14 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<AppPathsDto> crateApiDefaultDesktopPaths();
+
+  Future<DesktopUpdateInstallResultDto> crateApiDesktopUpdateInstall({
+    required String artifactPath,
+    required String signature,
+    required String expectedVersion,
+  });
+
+  Future<DesktopUpdatePreflightDto> crateApiDesktopUpdatePreflight();
 
   Future<List<LocalTrackDto>> crateApiLocalEnrich({
     required List<TrackDto> tracks,
@@ -1653,6 +1661,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "default_desktop_paths", argNames: []);
 
   @override
+  Future<DesktopUpdateInstallResultDto> crateApiDesktopUpdateInstall({
+    required String artifactPath,
+    required String signature,
+    required String expectedVersion,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(artifactPath, serializer);
+          sse_encode_String(signature, serializer);
+          sse_encode_String(expectedVersion, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_desktop_update_install_result_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiDesktopUpdateInstallConstMeta,
+        argValues: [artifactPath, signature, expectedVersion],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDesktopUpdateInstallConstMeta =>
+      const TaskConstMeta(
+        debugName: "desktop_update_install",
+        argNames: ["artifactPath", "signature", "expectedVersion"],
+      );
+
+  @override
+  Future<DesktopUpdatePreflightDto> crateApiDesktopUpdatePreflight() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 39,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_desktop_update_preflight_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiDesktopUpdatePreflightConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDesktopUpdatePreflightConstMeta =>
+      const TaskConstMeta(debugName: "desktop_update_preflight", argNames: []);
+
+  @override
   Future<List<LocalTrackDto>> crateApiLocalEnrich({
     required List<TrackDto> tracks,
   }) {
@@ -1664,7 +1736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1698,7 +1770,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1733,7 +1805,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1881,6 +1953,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       metaBytes: dco_decode_CastedPrimitive_i_64(arr[1]),
       audioBytes: dco_decode_CastedPrimitive_i_64(arr[2]),
       audioFiles: dco_decode_CastedPrimitive_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  DesktopUpdateInstallResultDto dco_decode_desktop_update_install_result_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DesktopUpdateInstallResultDto(
+      ok: dco_decode_bool(arr[0]),
+      quitNow: dco_decode_bool(arr[1]),
+      code: dco_decode_String(arr[2]),
+      message: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  DesktopUpdatePreflightDto dco_decode_desktop_update_preflight_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DesktopUpdatePreflightDto(
+      ok: dco_decode_bool(arr[0]),
+      code: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
     );
   }
 
@@ -2338,6 +2441,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       metaBytes: var_metaBytes,
       audioBytes: var_audioBytes,
       audioFiles: var_audioFiles,
+    );
+  }
+
+  @protected
+  DesktopUpdateInstallResultDto sse_decode_desktop_update_install_result_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_quitNow = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return DesktopUpdateInstallResultDto(
+      ok: var_ok,
+      quitNow: var_quitNow,
+      code: var_code,
+      message: var_message,
+    );
+  }
+
+  @protected
+  DesktopUpdatePreflightDto sse_decode_desktop_update_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return DesktopUpdatePreflightDto(
+      ok: var_ok,
+      code: var_code,
+      message: var_message,
     );
   }
 
@@ -2924,6 +3059,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_CastedPrimitive_i_64(self.metaBytes, serializer);
     sse_encode_CastedPrimitive_i_64(self.audioBytes, serializer);
     sse_encode_CastedPrimitive_i_64(self.audioFiles, serializer);
+  }
+
+  @protected
+  void sse_encode_desktop_update_install_result_dto(
+    DesktopUpdateInstallResultDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_bool(self.quitNow, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_desktop_update_preflight_dto(
+    DesktopUpdatePreflightDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
   }
 
   @protected

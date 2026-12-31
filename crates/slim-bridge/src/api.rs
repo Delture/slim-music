@@ -156,6 +156,81 @@ pub struct CacheStatsDto {
     pub audio_files: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopUpdatePreflightDto {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopUpdateInstallResultDto {
+    pub ok: bool,
+    pub quit_now: bool,
+    pub code: String,
+    pub message: String,
+}
+
+// ==================== 桌面端应用内更新 ====================
+
+pub fn desktop_update_preflight() -> DesktopUpdatePreflightDto {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let result = slim_update::desktop_update_preflight();
+        DesktopUpdatePreflightDto {
+            ok: result.ok,
+            code: result.code,
+            message: result.message,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        DesktopUpdatePreflightDto {
+            ok: false,
+            code: "UNSUPPORTED_PLATFORM".to_string(),
+            message: "当前平台不支持应用内更新".to_string(),
+        }
+    }
+}
+
+pub async fn desktop_update_install(
+    artifact_path: String,
+    signature: String,
+    expected_version: String,
+) -> DesktopUpdateInstallResultDto {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        match tokio::task::spawn_blocking(move || {
+            slim_update::desktop_update_install(&artifact_path, &signature, &expected_version)
+        })
+        .await
+        {
+            Ok(result) => DesktopUpdateInstallResultDto {
+                ok: result.ok,
+                quit_now: result.quit_now,
+                code: result.code,
+                message: result.message,
+            },
+            Err(error) => DesktopUpdateInstallResultDto {
+                ok: false,
+                quit_now: false,
+                code: "INTERNAL_ERROR".to_string(),
+                message: format!("桌面更新任务执行失败：{error}"),
+            },
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (artifact_path, signature, expected_version);
+        DesktopUpdateInstallResultDto {
+            ok: false,
+            quit_now: false,
+            code: "UNSUPPORTED_PLATFORM".to_string(),
+            message: "当前平台不支持应用内更新".to_string(),
+        }
+    }
+}
+
 // ==================== 数值转换与 DTO 映射 ====================
 
 fn saturating_u64_to_i64(v: u64) -> i64 {

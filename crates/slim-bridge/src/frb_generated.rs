@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -228308638;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2138593645;
 
 // Section: executor
 
@@ -2058,6 +2058,83 @@ fn wire__crate__api__default_desktop_paths_impl(
         },
     )
 }
+fn wire__crate__api__desktop_update_install_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "desktop_update_install",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_artifact_path = <String>::sse_decode(&mut deserializer);
+            let api_signature = <String>::sse_decode(&mut deserializer);
+            let api_expected_version = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok = Ok::<_, ()>(
+                            crate::api::desktop_update_install(
+                                api_artifact_path,
+                                api_signature,
+                                api_expected_version,
+                            )
+                            .await,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__desktop_update_preflight_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "desktop_update_preflight",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::desktop_update_preflight())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__local_enrich_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2253,6 +2330,36 @@ impl SseDecode for crate::api::CacheStatsDto {
             meta_bytes: var_metaBytes,
             audio_bytes: var_audioBytes,
             audio_files: var_audioFiles,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DesktopUpdateInstallResultDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_ok = <bool>::sse_decode(deserializer);
+        let mut var_quitNow = <bool>::sse_decode(deserializer);
+        let mut var_code = <String>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::DesktopUpdateInstallResultDto {
+            ok: var_ok,
+            quit_now: var_quitNow,
+            code: var_code,
+            message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DesktopUpdatePreflightDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_ok = <bool>::sse_decode(deserializer);
+        let mut var_code = <String>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::DesktopUpdatePreflightDto {
+            ok: var_ok,
+            code: var_code,
+            message: var_message,
         };
     }
 }
@@ -2806,9 +2913,11 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         37 => wire__crate__api__default_desktop_paths_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__local_enrich_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__open_core_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__parse_local_lyric_b64_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__desktop_update_install_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__desktop_update_preflight_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__local_enrich_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__open_core_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__parse_local_lyric_b64_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2873,6 +2982,51 @@ impl flutter_rust_bridge::IntoDart for crate::api::CacheStatsDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CacheStatsDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::CacheStatsDto> for crate::api::CacheStatsDto {
     fn into_into_dart(self) -> crate::api::CacheStatsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DesktopUpdateInstallResultDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.ok.into_into_dart().into_dart(),
+            self.quit_now.into_into_dart().into_dart(),
+            self.code.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DesktopUpdateInstallResultDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DesktopUpdateInstallResultDto>
+    for crate::api::DesktopUpdateInstallResultDto
+{
+    fn into_into_dart(self) -> crate::api::DesktopUpdateInstallResultDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DesktopUpdatePreflightDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.ok.into_into_dart().into_dart(),
+            self.code.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::DesktopUpdatePreflightDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DesktopUpdatePreflightDto>
+    for crate::api::DesktopUpdatePreflightDto
+{
+    fn into_into_dart(self) -> crate::api::DesktopUpdatePreflightDto {
         self
     }
 }
@@ -3221,6 +3375,25 @@ impl SseEncode for crate::api::CacheStatsDto {
         <i64>::sse_encode(self.meta_bytes, serializer);
         <i64>::sse_encode(self.audio_bytes, serializer);
         <i64>::sse_encode(self.audio_files, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DesktopUpdateInstallResultDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.ok, serializer);
+        <bool>::sse_encode(self.quit_now, serializer);
+        <String>::sse_encode(self.code, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DesktopUpdatePreflightDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.ok, serializer);
+        <String>::sse_encode(self.code, serializer);
+        <String>::sse_encode(self.message, serializer);
     }
 }
 

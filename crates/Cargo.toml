@@ -1,3 +1,3 @@
 [workspace]
-members = ["slim-core", "slim-bridge"]
+members = ["slim-core", "slim-bridge", "slim-update"]
 resolver = "2"

@@ -8,7 +8,20 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `checked_u32`, `checked_usize`, `normalize_current_time`, `pump_library_updates`, `saturating_u64_to_i64`, `saturating_usize_to_i64`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`
+
+Future<DesktopUpdatePreflightDto> desktopUpdatePreflight() =>
+    RustLib.instance.api.crateApiDesktopUpdatePreflight();
+
+Future<DesktopUpdateInstallResultDto> desktopUpdateInstall({
+  required String artifactPath,
+  required String signature,
+  required String expectedVersion,
+}) => RustLib.instance.api.crateApiDesktopUpdateInstall(
+  artifactPath: artifactPath,
+  signature: signature,
+  expectedVersion: expectedVersion,
+);
 
 /// 桌面端默认应用数据/缓存目录（对齐 Tauri 2 的 `dev.slimmusic.app` 路径）。
 Future<AppPathsDto> defaultDesktopPaths() =>
@@ -185,6 +198,58 @@ class CacheStatsDto {
           metaBytes == other.metaBytes &&
           audioBytes == other.audioBytes &&
           audioFiles == other.audioFiles;
+}
+
+class DesktopUpdateInstallResultDto {
+  final bool ok;
+  final bool quitNow;
+  final String code;
+  final String message;
+
+  const DesktopUpdateInstallResultDto({
+    required this.ok,
+    required this.quitNow,
+    required this.code,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^ quitNow.hashCode ^ code.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesktopUpdateInstallResultDto &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          quitNow == other.quitNow &&
+          code == other.code &&
+          message == other.message;
+}
+
+class DesktopUpdatePreflightDto {
+  final bool ok;
+  final String code;
+  final String message;
+
+  const DesktopUpdatePreflightDto({
+    required this.ok,
+    required this.code,
+    required this.message,
+  });
+
+  @override
+  int get hashCode => ok.hashCode ^ code.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesktopUpdatePreflightDto &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          code == other.code &&
+          message == other.message;
 }
 
 class LibraryUpdateDto {

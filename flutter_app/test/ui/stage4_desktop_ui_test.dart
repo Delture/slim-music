@@ -8,6 +8,7 @@ import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/platform/desktop_bridge.dart';
+import 'package:slim_music/src/platform/desktop_update_installer.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
 import 'package:slim_music/src/platform/update_service.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
@@ -332,4 +333,166 @@ void main() {
     unawaited(runtime.dispose());
     await tester.pump(const Duration(seconds: 2));
   });
+
+  testWidgets('桌面设置页展示下载进度、取消与便携版回退按钮', (tester) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final core = _DesktopUiCoreApi();
+    final bridge = _FakeDesktopBridge();
+    final fetcher = _StaticUpdateFetcher({
+      'version': '2.2.0',
+      'notes': '支持桌面端应用内更新',
+      'platforms': {
+        'windows-x86_64': {
+          'url':
+              'https://github.com/Delture/slim-music/releases/download/v2.2.0/SlimMusic_2.2.0_x64-setup.exe',
+          'signature': 'ZGVtby1zaWc=',
+        },
+        'windows-x86_64-nsis': {
+          'url':
+              'https://github.com/Delture/slim-music/releases/download/v2.2.0/SlimMusic_2.2.0_x64-setup.exe',
+          'signature': 'ZGVtby1zaWc=',
+        },
+      },
+    });
+    final installer = _FakeDesktopInstaller(
+      preflightResult: const DesktopUpdatePreflight(
+        ok: true,
+        code: 'OK',
+        message: '受管安装',
+      ),
+    );
+    final downloader = _ControllableArtifactDownloader();
+    final updater = UpdateService(
+      platform: UpdatePlatform.windowsX64,
+      readCurrentVersion: bridge.getAppVersion,
+      fetcher: fetcher,
+      desktopBridge: bridge,
+      desktopInstaller: installer,
+      artifactDownloader: downloader,
+    );
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: FakeLibraryCoreApi(),
+      audioBackend: FakeAudioBackend(),
+      desktopBridge: bridge,
+      updateService: updater,
+      awaitRestore: true,
+    );
+
+    await tester.pumpWidget(
+      SlimMusicShellApp(
+        runtime: runtime,
+        desktopChromeOverride: DesktopChromeStyle.windows,
+        enableSilentUpdateCheck: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await updater.checkUpdate();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新版本 v2.2.0'));
+    await tester.pumpAndSettle();
+
+    // 1) 滚动到底部，点击「下载并安装」后展示下载进度条与取消按钮
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('下载并安装'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('settings-install-update-btn')));
+    await tester.pump();
+    await tester.pump();
+    downloader.emitProgress(50, 100);
+    await tester.pump();
+
+    expect(find.byKey(const Key('settings-update-progress')), findsOneWidget);
+    expect(find.text('下载进度 50%'), findsOneWidget);
+    expect(find.byKey(const Key('settings-cancel-update-btn')), findsOneWidget);
+
+    // 2) 点击取消按钮中止下载并恢复可重试状态
+    await tester.tap(find.byKey(const Key('settings-cancel-update-btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings-update-progress')), findsNothing);
+    expect(find.text('已取消下载'), findsOneWidget);
+
+    // 3) 切换为便携版预检失败：展示提示与「下载安装版」回退按钮并可打开受信任链接
+    installer.preflightResult = const DesktopUpdatePreflight(
+      ok: false,
+      code: 'WINDOWS_PORTABLE',
+      message: '便携版不支持应用内更新，请下载安装版',
+    );
+    await tester.tap(find.byKey(const Key('settings-install-update-btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('便携版不支持应用内更新，请下载安装版'), findsOneWidget);
+    expect(find.byKey(const Key('settings-fallback-update-btn')), findsOneWidget);
+    expect(find.text('下载安装版'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-fallback-update-btn')));
+    await tester.pumpAndSettle();
+    expect(bridge.openedUrls, [
+      'https://github.com/Delture/slim-music/releases/download/v2.2.0/SlimMusic_2.2.0_x64-setup.exe',
+    ]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(runtime.dispose());
+    await tester.pump(const Duration(seconds: 2));
+  });
+}
+
+class _FakeDesktopInstaller implements DesktopUpdateInstaller {
+  _FakeDesktopInstaller({required this.preflightResult});
+
+  DesktopUpdatePreflight preflightResult;
+
+  @override
+  Future<DesktopUpdatePreflight> preflight() async => preflightResult;
+
+  @override
+  Future<DesktopUpdateInstallResult> install({
+    required String artifactPath,
+    required String signature,
+    required String expectedVersion,
+  }) async {
+    return const DesktopUpdateInstallResult(
+      ok: true,
+      quitNow: true,
+      code: 'WINDOWS_INSTALLER_STARTED',
+      message: '已启动安装程序',
+    );
+  }
+
+  @override
+  Future<void> quitForUpdate() async {}
+}
+
+class _ControllableArtifactDownloader implements UpdateArtifactDownloader {
+  UpdateDownloadProgressCallback? _onProgress;
+
+  void emitProgress(int received, int total) {
+    _onProgress?.call(received, total);
+  }
+
+  @override
+  Future<String> download({
+    required Uri url,
+    required UpdateDownloadCancelToken cancelToken,
+    required UpdateDownloadProgressCallback onProgress,
+    int maxBytes = defaultUpdateDownloadMaxBytes,
+  }) {
+    _onProgress = onProgress;
+    final completer = Completer<String>();
+    cancelToken.addListener(() {
+      if (!completer.isCompleted) {
+        completer.completeError(const UpdateDownloadCancelled());
+      }
+    });
+    return completer.future;
+  }
 }

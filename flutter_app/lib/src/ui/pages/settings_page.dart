@@ -724,7 +724,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                           ),
                                           style: _compactOutlinedStyle(),
                                           onPressed: updater.checking ||
-                                                  updater.downloading
+                                                  updater.downloading ||
+                                                  updater.installing
                                               ? null
                                               : () => unawaited(
                                                   updater.checkUpdate(),
@@ -739,32 +740,26 @@ class _SettingsPageState extends State<SettingsPage> {
                                               'settings-install-update-btn',
                                             ),
                                             style: _compactFilledStyle(),
-                                            onPressed: updater.downloading
+                                            onPressed: updater.downloading ||
+                                                    updater.installing
                                                 ? null
                                                 : () => unawaited(
                                                     updater.installUpdate(),
                                                   ),
                                             child: Text(
-                                              updater.downloading
-                                                  ? (updater.platform ==
-                                                          UpdatePlatform
-                                                              .androidArm64
+                                              updater.installing
+                                                  ? '安装中…'
+                                                  : (updater.downloading
                                                       ? '下载中…'
-                                                      : '正在打开…')
-                                                  : (updater.platform ==
-                                                          UpdatePlatform
-                                                              .androidArm64
-                                                      ? '下载并安装'
-                                                      : '下载新版本'),
+                                                      : '下载并安装'),
                                             ),
                                           ),
                                       ],
                                     ),
                                   ),
-                                  if (updater.downloading &&
-                                      updater.platform ==
-                                          UpdatePlatform.androidArm64)
+                                  if (updater.downloading || updater.installing)
                                     Padding(
+                                      key: const Key('settings-update-progress'),
                                       padding: const EdgeInsets.fromLTRB(
                                         16,
                                         0,
@@ -776,7 +771,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           LinearProgressIndicator(
-                                            value: updater.progress >= 0
+                                            value: !updater.installing &&
+                                                    updater.progress >= 0
                                                 ? updater.progress.clamp(
                                                     0.0,
                                                     1.0,
@@ -787,15 +783,39 @@ class _SettingsPageState extends State<SettingsPage> {
                                               2,
                                             ),
                                           ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            updater.progress >= 0
-                                                ? '下载进度 ${(updater.progress * 100).round()}%'
-                                                : '正在下载安装包…',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: palette.textSecondary,
-                                            ),
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  updater.installing
+                                                      ? (updater.installMessage
+                                                              .isNotEmpty
+                                                          ? updater
+                                                              .installMessage
+                                                          : '正在校验签名并安装更新…')
+                                                      : (updater.progress >= 0
+                                                          ? '下载进度 ${(updater.progress * 100).round()}%'
+                                                          : '正在下载安装包…'),
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color:
+                                                        palette.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (updater.canCancelDownload)
+                                                OutlinedButton(
+                                                  key: const Key(
+                                                    'settings-cancel-update-btn',
+                                                  ),
+                                                  style:
+                                                      _compactOutlinedStyle(),
+                                                  onPressed:
+                                                      updater.cancelDownload,
+                                                  child: const Text('取消'),
+                                                ),
+                                            ],
                                           ),
                                         ],
                                       ),
@@ -808,17 +828,42 @@ class _SettingsPageState extends State<SettingsPage> {
                                         16,
                                         14,
                                       ),
-                                      child: Text(
-                                        updater.error,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.error,
-                                        ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            updater.error,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: Theme.of(
+                                                context,
+                                              ).colorScheme.error,
+                                            ),
+                                          ),
+                                          if (updater.fallbackUrl.isNotEmpty) ...[
+                                            const SizedBox(height: 10),
+                                            OutlinedButton(
+                                              key: const Key(
+                                                'settings-fallback-update-btn',
+                                              ),
+                                              style: _compactOutlinedStyle(),
+                                              onPressed: () => unawaited(
+                                                updater.openFallbackDownload(),
+                                              ),
+                                              child: Text(
+                                                updater.fallbackLabel.isNotEmpty
+                                                    ? updater.fallbackLabel
+                                                    : '打开发布页',
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     )
-                                  else if (updater.installMessage.isNotEmpty)
+                                  else if (!updater.downloading &&
+                                      !updater.installing &&
+                                      updater.installMessage.isNotEmpty)
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(
                                         16,
@@ -883,6 +928,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   static String? _updateSubtitle(UpdateService updater) {
     if (updater.checking) return '正在检查更新…';
+    if (updater.installedPendingRestart && updater.latestVersion.isNotEmpty) {
+      return 'v${updater.latestVersion} 已安装，请重新打开应用';
+    }
     if (updater.available && updater.latestVersion.isNotEmpty) {
       return '发现新版本 v${updater.latestVersion}';
     }

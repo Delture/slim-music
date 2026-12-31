@@ -142,7 +142,7 @@ jobs:
           ditto "$STAGE/SlimMusic.app" "$DMG_ROOT/SlimMusic.app"
           ln -s /Applications "$DMG_ROOT/Applications"
           hdiutil create -volname "SlimMusic" -srcfolder "$DMG_ROOT" -ov -format UDZO "SlimMusic_${VER}_aarch64.dmg"
-          tar -C "$STAGE" -czf "SlimMusic_${VER}_aarch64.app.tar.gz" SlimMusic.app
+          COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "SlimMusic_${VER}_aarch64.app.tar.gz" SlimMusic.app
           ls -lh "SlimMusic_${VER}_aarch64.dmg" "SlimMusic_${VER}_aarch64.app.tar.gz"
       - name: Upload macOS assets
         run: |
@@ -203,12 +203,47 @@ jobs:
             throw "Failed to create $zip"
           }
           Write-Host "Windows package created: $zip"
-      - name: Upload Windows asset
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $releasePath = (Resolve-Path -LiteralPath "flutter_app/build/windows/x64/runner/Release").Path
+          $iconPath = (Resolve-Path -LiteralPath "flutter_app/windows/runner/resources/app_icon.ico").Path
+          $scriptPath = (Resolve-Path -LiteralPath "packaging/windows/slimmusic.nsi").Path
+          $setup = Join-Path (Get-Location).Path "SlimMusic_${ver}_x64-setup.exe"
+          if (Test-Path -LiteralPath $setup) {
+            Remove-Item -LiteralPath $setup -Force
+          }
+          $makensis = $null
+          $makensisCommand = Get-Command makensis -ErrorAction SilentlyContinue
+          if ($makensisCommand) {
+            $makensis = $makensisCommand.Source
+          } elseif (Test-Path -LiteralPath "C:\Program Files (x86)\NSIS\makensis.exe" -PathType Leaf) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            throw "makensis not found in PATH or C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          Write-Host "Using makensis: $makensis"
+          & $makensis "/DVERSION=$ver" "/DPAYLOAD_DIR=$releasePath" "/DOUTFILE=$setup" "/DICON_PATH=$iconPath" $scriptPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+            throw "Failed to create Windows installer: $setup"
+          }
+          $setupItem = Get-Item -LiteralPath $setup
+          if ($setupItem.Length -le 0) {
+            throw "Windows installer is empty: $setup"
+          }
+          Write-Host "Windows installer created: $($setupItem.Name) ($($setupItem.Length) bytes)"
+      - name: Upload Windows assets
         shell: pwsh
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v', ''
           $zip = "SlimMusic_${ver}_windows_x64.zip"
-          gh release upload $env:GITHUB_REF_NAME $zip --clobber
+          $setup = "SlimMusic_${ver}_x64-setup.exe"
+          gh release upload $env:GITHUB_REF_NAME $zip $setup --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   android:
@@ -412,7 +447,17 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-      - name: Assemble and upload latest.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Validate release metadata and draft assets
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
@@ -425,7 +470,110 @@ jobs:
           VER="${TAG#v}"
           ASSETS_JSON=$(gh release view "$TAG" --json assets -q '[.assets[].name]')
           NOTES=$(git tag -l --format='%(contents)' "$TAG")
-          export TAG VER REPO="$GITHUB_REPOSITORY" ASSETS_JSON NOTES
+          export TAG VER ASSETS_JSON NOTES
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          tag = os.environ["TAG"]
+          ver = os.environ["VER"]
+          assets = set(json.loads(os.environ["ASSETS_JSON"]))
+          notes = os.environ["NOTES"].strip()
+
+          title_only = f"SlimMusic {tag}"
+          if not notes or notes == tag or notes == title_only:
+              sys.exit(f"Missing annotated tag changelog for {tag}")
+
+          expected_assets = [
+              f"SlimMusic_{ver}_aarch64.dmg",
+              f"SlimMusic_{ver}_aarch64.app.tar.gz",
+              f"SlimMusic_{ver}_x64-setup.exe",
+              f"SlimMusic_{ver}_windows_x64.zip",
+              f"SlimMusic_{ver}_android_arm64.apk",
+          ]
+          missing_assets = [asset for asset in expected_assets if asset not in assets]
+          if missing_assets:
+              sys.exit(f"Missing release assets in {tag}: {', '.join(missing_assets)}")
+          print("Validated release assets:", ", ".join(expected_assets))
+          PY
+      - name: Download desktop artifacts for signing
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/sign-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          gh release download "$TAG" --dir "$STAGE" --clobber \
+            --pattern "SlimMusic_${VER}_aarch64.app.tar.gz" \
+            --pattern "SlimMusic_${VER}_x64-setup.exe"
+          test -s "$STAGE/SlimMusic_${VER}_aarch64.app.tar.gz"
+          test -s "$STAGE/SlimMusic_${VER}_x64-setup.exe"
+      - name: Sign desktop update artifacts
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is required to sign desktop update artifacts."
+            exit 1
+          fi
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/sign-stage"
+          for ARTIFACT in \
+            "$STAGE/SlimMusic_${VER}_aarch64.app.tar.gz" \
+            "$STAGE/SlimMusic_${VER}_x64-setup.exe"; do
+            if [ ! -s "$ARTIFACT" ]; then
+              echo "::error::Missing artifact for signing: $ARTIFACT"
+              exit 1
+            fi
+            npx --yes --package @tauri-apps/cli@2.12.4 tauri signer sign \
+              --app-version "$VER" \
+              -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
+              "$ARTIFACT" < /dev/null
+            if [ ! -s "$ARTIFACT.sig" ]; then
+              echo "::error::Missing or empty signature: $ARTIFACT.sig"
+              exit 1
+            fi
+          done
+      - name: Verify desktop update signatures
+        working-directory: crates
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/sign-stage"
+          for ARTIFACT in \
+            "$STAGE/SlimMusic_${VER}_aarch64.app.tar.gz" \
+            "$STAGE/SlimMusic_${VER}_x64-setup.exe"; do
+            cargo run --locked -p slim-update --bin verify_update_sig -- \
+              --artifact "$ARTIFACT" \
+              --signature "$ARTIFACT.sig" \
+              --version "$VER"
+          done
+      - name: Assemble and upload latest.json
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/sign-stage"
+          NOTES=$(git tag -l --format='%(contents)' "$TAG" | sed -e 's/[[:space:]]*$//' )
+          NOTES_TRIM=$(printf '%s' "$NOTES" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          TITLE_ONLY="SlimMusic $TAG"
+          if [ -z "$NOTES_TRIM" ] || [ "$NOTES_TRIM" = "$TAG" ] || [ "$NOTES_TRIM" = "$TITLE_ONLY" ]; then
+            echo "::error::Missing annotated tag changelog for $TAG"
+            exit 1
+          fi
+          MAC_APP="SlimMusic_${VER}_aarch64.app.tar.gz"
+          WIN_SETUP="SlimMusic_${VER}_x64-setup.exe"
+          if [ ! -s "$STAGE/${MAC_APP}.sig" ] || [ ! -s "$STAGE/${WIN_SETUP}.sig" ]; then
+            echo "::error::Missing desktop update signatures in $STAGE"
+            exit 1
+          fi
+          export TAG VER REPO="$GITHUB_REPOSITORY" NOTES="$NOTES_TRIM" STAGE MAC_APP WIN_SETUP
           python3 - <<'PY'
           import datetime
           import json
@@ -436,39 +584,58 @@ jobs:
           tag = os.environ["TAG"]
           ver = os.environ["VER"]
           repo = os.environ["REPO"]
-          assets = set(json.loads(os.environ["ASSETS_JSON"]))
-          notes = os.environ["NOTES"].strip()
-
-          title_only = f"SlimMusic {tag}"
-          if not notes or notes == tag or notes == title_only:
-              sys.exit(f"Missing annotated tag changelog for {tag}")
-
+          notes = os.environ["NOTES"]
+          stage = pathlib.Path(os.environ["STAGE"])
           mac_dmg = f"SlimMusic_{ver}_aarch64.dmg"
-          mac_app = f"SlimMusic_{ver}_aarch64.app.tar.gz"
-          win_zip = f"SlimMusic_{ver}_windows_x64.zip"
-          android_apk = f"SlimMusic_{ver}_android_arm64.apk"
-          expected_assets = [mac_dmg, mac_app, win_zip, android_apk]
-          missing_assets = [asset for asset in expected_assets if asset not in assets]
-          if missing_assets:
-              sys.exit(f"Missing release assets in {tag}: {', '.join(missing_assets)}")
+          mac_app = os.environ["MAC_APP"]
+          win_setup = os.environ["WIN_SETUP"]
+
+          mac_sig_path = stage / f"{mac_app}.sig"
+          win_sig_path = stage / f"{win_setup}.sig"
+          if not mac_sig_path.is_file() or not win_sig_path.is_file():
+              sys.exit("Missing desktop update signature files")
+          mac_sig = mac_sig_path.read_text(encoding="utf-8").strip()
+          win_sig = win_sig_path.read_text(encoding="utf-8").strip()
+          if not mac_sig or not win_sig:
+              sys.exit("Desktop update signatures must not be empty")
 
           base = f"https://github.com/{repo}/releases/download/{tag}"
+          windows_entry = {
+              "url": f"{base}/{win_setup}",
+              "signature": win_sig,
+          }
+          platforms = {
+              "darwin-aarch64": {"url": f"{base}/{mac_dmg}"},
+              "darwin-aarch64-app": {
+                  "url": f"{base}/{mac_app}",
+                  "signature": mac_sig,
+              },
+              "windows-x86_64": dict(windows_entry),
+              "windows-x86_64-nsis": dict(windows_entry),
+          }
+          if "signature" in platforms["darwin-aarch64"]:
+              sys.exit("darwin-aarch64 must not include a signature")
+          if not platforms["windows-x86_64"]["signature"]:
+              sys.exit("windows-x86_64 signature must not be empty")
+          if platforms["windows-x86_64-nsis"] != platforms["windows-x86_64"]:
+              sys.exit("windows-x86_64-nsis must match windows-x86_64 exactly")
           payload = {
               "version": ver,
               "notes": notes,
               "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
-              "platforms": {
-                  "darwin-aarch64": {"url": f"{base}/{mac_dmg}"},
-                  "darwin-aarch64-app": {"url": f"{base}/{mac_app}"},
-                  "windows-x86_64": {"url": f"{base}/{win_zip}"},
-                  "windows-x86_64-nsis": {"url": f"{base}/{win_zip}"},
-              },
+              "platforms": platforms,
           }
           out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "latest.json"
           out.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
           print("Generated latest.json:", list(payload["platforms"].keys()))
           PY
           gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --clobber
+      - name: Clean up temporary signing files
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/sign-stage"
+          rm -f "$RUNNER_TEMP/latest.json"
       - name: Publish release (require non-empty notes)
         run: |
           set -euo pipefail
