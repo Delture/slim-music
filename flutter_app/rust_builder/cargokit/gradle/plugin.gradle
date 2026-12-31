@@ -160,6 +160,12 @@ class CargoKitPlugin implements Plugin<Project> {
                     throw new GradleException("Please set 'android.ndkVersion' in 'app/build.gradle'.")
                 }
 
+                def compileSdkRaw = plugin.project.android.compileSdkVersion?.toString()?.trim() ?: ""
+                def sdkMatcher = (compileSdkRaw =~ /^(?:android-)?(\d+)(?:\.\d+)?$/)
+                if (!sdkMatcher.matches()) {
+                    throw new GradleException("Unable to parse Android compileSdkVersion '${compileSdkRaw}': expected format like 'android-36', 'android-36.0', or '36'.")
+                }
+
                 def task = project.tasks.create(taskName, CargoKitBuildTask.class) {
                     buildMode = variant.buildType.name
                     buildDir = cargoBuildDir
@@ -167,7 +173,7 @@ class CargoKitPlugin implements Plugin<Project> {
                     ndkVersion = plugin.project.android.ndkVersion
                     sdkDirectory = plugin.project.android.sdkDirectory
                     minSdkVersion = plugin.project.android.defaultConfig.minSdkVersion.apiLevel as int
-                    compileSdkVersion = plugin.project.android.compileSdkVersion.substring(8) as int
+                    compileSdkVersion = sdkMatcher.group(1).toInteger()
                     targetPlatforms = platforms
                     pluginFile = CargoKitPlugin.file
                 }

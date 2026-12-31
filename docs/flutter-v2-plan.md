@@ -53,3 +53,5 @@ src-tauri/           # 冻结的旧 Tauri 壳（验收完成后移除）
 | **Stage 2：Flutter 骨架与播放闭环** | 初始化 `flutter_app/`，接入 `flutter_rust_bridge` 与 `media_kit`；实现播放器状态机（播放/暂停/切歌/队列/乱序/循环/预取/会话持久化） | `flutter analyze`、`flutter test` 通过；播放队列与会话状态机不变量回归通过 | 非视觉工程：甲乙丙流程 |
 | **Stage 3：MD3 × Liquid Glass 全界面** | 实现 MD3 主题系统、`LiquidGlassSurface` GLSL Shader（含降级探测）、视觉优先卡片主页、二级歌单/本地/搜索/设置页、桌面选项二悬浮播放栏、移动端悬浮播放条与全屏播放页 | 明暗主题、强调色切换、窄/宽窗布局与空态边界完整验收；视觉与交互符合 `design/README.md` | **主控全权负责设计与实现** |
 | **Stage 4：三端原生集成与 CI** | Android 后台播放/锁屏通知/MediaStore 桥接；macOS/Windows 托盘、无边框标题栏、单实例、系统媒体控制与 `latest.json` 更新；更新 GitHub Actions 三端构建 | CI 产出三端安装包；分别记录 macOS / Windows / Android 实机播放、后台、托盘与折射效果验收结果 | 底层走甲乙丙，UI 与交互细节由主控把关 |
+
+Stage 4 的本机自动化结果、三端 CI 构建门禁与实机验收清单见 [docs/stage4-verification.md](stage4-verification.md)。当前状态：本机 Rust / Flutter 自动化与静态边界校验已通过；GitHub Actions 三端构建与 macOS / Windows / Android 实机验收待回填。

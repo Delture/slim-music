@@ -1,0 +1,286 @@
+name: Flutter v2 CI
+
+on:
+  push:
+    branches: ['feat/flutter-v2', 'main']
+  pull_request:
+    branches: ['feat/flutter-v2', 'main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Print toolchain versions
+        run: |
+          rustc --version
+          flutter --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Flutter pub get
+        working-directory: flutter_app
+        run: flutter pub get
+      - name: Flutter analyze
+        working-directory: flutter_app
+        run: flutter analyze
+      - name: Flutter test
+        working-directory: flutter_app
+        run: flutter test
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify arm64 macOS runner
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m)
+          echo "Runner architecture: $ARCH"
+          if [ "$ARCH" != "arm64" ]; then
+            echo "::error::macos-latest runner must be arm64, got $ARCH"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Print toolchain versions
+        run: |
+          rustc --version
+          flutter --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Build macOS release
+        working-directory: flutter_app
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
+          flutter build macos --release
+      - name: Stage and verify SlimMusic.app
+        run: |
+          set -euo pipefail
+          APP="flutter_app/build/macos/Build/Products/Release/slim_music.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::Missing macOS build output: $APP"
+            exit 1
+          fi
+          STAGE="$RUNNER_TEMP/stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto "$APP" "$STAGE/SlimMusic.app"
+          codesign --verify --deep --strict "$STAGE/SlimMusic.app"
+          EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$STAGE/SlimMusic.app/Contents/Info.plist")
+          BIN="$STAGE/SlimMusic.app/Contents/MacOS/$EXECUTABLE"
+          if [ ! -f "$BIN" ]; then
+            echo "::error::Missing macOS executable: $BIN"
+            exit 1
+          fi
+          file "$BIN"
+          ARCHS=$(lipo -archs "$BIN")
+          echo "Executable architectures: $ARCHS"
+          case " $ARCHS " in
+            *" arm64 "*) ;;
+            *)
+              echo "::error::macOS executable does not contain arm64: $ARCHS"
+              exit 1
+              ;;
+          esac
+          ENTITLEMENTS=$(codesign -d --entitlements :- "$STAGE/SlimMusic.app" 2>/dev/null || true)
+          if grep -q "com.apple.security.app-sandbox" <<<"$ENTITLEMENTS"; then
+            echo "::error::macOS app must not be sandboxed (com.apple.security.app-sandbox found)"
+            exit 1
+          fi
+          echo "macOS bundle verification passed (arm64, ad-hoc/non-sandboxed)."
+      - name: Package macOS app
+        run: |
+          set -euo pipefail
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/stage/SlimMusic.app" "SlimMusic_ci_macos_arm64.app.zip"
+          test -s "SlimMusic_ci_macos_arm64.app.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlimMusic_ci_macos_arm64
+          path: SlimMusic_ci_macos_arm64.app.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Print toolchain versions
+        run: |
+          rustc --version
+          flutter --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Build Windows release
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - name: Verify and package Windows build
+        shell: pwsh
+        run: |
+          $release = "flutter_app/build/windows/x64/runner/Release"
+          $requiredFiles = @("slim_music.exe", "slim_bridge.dll", "flutter_windows.dll")
+          foreach ($file in $requiredFiles) {
+            $path = Join-Path $release $file
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing required Windows build artifact: $path"
+            }
+          }
+          $dataDir = Join-Path $release "data"
+          if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) {
+            throw "Missing required Windows build directory: $dataDir"
+          }
+          $zip = "SlimMusic_ci_windows_x64.zip"
+          if (Test-Path -LiteralPath $zip) {
+            Remove-Item -LiteralPath $zip -Force
+          }
+          Compress-Archive -Path (Join-Path $release "*") -DestinationPath $zip
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) {
+            throw "Failed to create $zip"
+          }
+          Write-Host "Windows package created: $zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlimMusic_ci_windows_x64
+          path: SlimMusic_ci_windows_x64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Print toolchain versions
+        run: |
+          rustc --version
+          flutter --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ hashFiles('crates/Cargo.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: flutter-gradle-${{ runner.os }}-${{ hashFiles('flutter_app/android/**/*.gradle*', 'flutter_app/android/**/gradle-wrapper.properties', 'flutter_app/rust_builder/android/build.gradle') }}
+      - name: Compute Android build number
+        run: |
+          set -euo pipefail
+          BUILD_NUM=$(python3 - <<'PY'
+          import pathlib
+          import re
+
+          text = pathlib.Path("flutter_app/pubspec.yaml").read_text(encoding="utf-8")
+          match = re.search(r"^version:\s*([^\s#]+)", text, re.MULTILINE)
+          if not match:
+              raise SystemExit("Missing version in flutter_app/pubspec.yaml")
+          version = match.group(1).split("+", 1)[0]
+          core = version.split("-", 1)[0]
+          parts = core.split(".")
+          if len(parts) != 3 or not all(part.isdigit() for part in parts):
+              raise SystemExit(f"Unsupported pubspec version: {match.group(1)}")
+          major, minor, patch = (int(part) for part in parts)
+          build_num = major * 1000000 + minor * 1000 + patch
+          if build_num <= 13007:
+              raise SystemExit(f"Computed build number {build_num} must be > 13007 (version {version})")
+          print(build_num)
+          PY
+          )
+          echo "BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
+          echo "Resolved Android build number: $BUILD_NUM"
+      - name: Build Android release APK
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 --build-number "$BUILD_NUM"
+      - name: Verify Android APK
+        run: |
+          set -euo pipefail
+          APK="flutter_app/build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Missing Android APK: $APK"
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          APK_ENTRIES=$(unzip -l "$APK")
+          if ! grep -q "lib/arm64-v8a/libslim_bridge.so" <<<"$APK_ENTRIES"; then
+            echo "::error::APK is missing lib/arm64-v8a/libslim_bridge.so"
+            exit 1
+          fi
+          BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK")
+          PACKAGE_LINE=$(sed -n '1p' <<<"$BADGING")
+          echo "$PACKAGE_LINE"
+          VERSION_CODE=$(sed -nE "s/.*versionCode='([^']*)'.*/\1/p" <<<"$PACKAGE_LINE")
+          if [ "$VERSION_CODE" != "$BUILD_NUM" ]; then
+            echo "::error::APK versionCode '$VERSION_CODE' does not match BUILD_NUM '$BUILD_NUM'"
+            exit 1
+          fi
+          if grep -q "application-debuggable" <<<"$BADGING"; then
+            echo "::error::Release APK must not be debuggable"
+            exit 1
+          fi
+          cp "$APK" "SlimMusic_ci_android_arm64.apk"
+          test -s "SlimMusic_ci_android_arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlimMusic_ci_android_arm64
+          path: SlimMusic_ci_android_arm64.apk
+          retention-days: 7
+          if-no-files-found: error
