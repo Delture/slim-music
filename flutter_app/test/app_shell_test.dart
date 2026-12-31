@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/core/core_api.dart';
@@ -238,5 +240,340 @@ void main() {
     expect(backend.disposeCalls, 1);
     expect(core.hasLibraryUpdateListener, isFalse);
     expect(core.disposed, isFalse);
+  });
+
+  test('RustLibInitGate 并发多次调用只执行一次 init', () async {
+    var initCalls = 0;
+    final completer = Completer<void>();
+    final gate = RustLibInitGate(
+      isInitialized: () => false,
+      init: () {
+        initCalls++;
+        return completer.future;
+      },
+    );
+
+    final first = gate.ensureInitialized();
+    final second = gate.ensureInitialized();
+    final third = gate.ensureInitialized();
+    expect(initCalls, 1);
+
+    completer.complete();
+    await Future.wait<void>([first, second, third]);
+    expect(initCalls, 1);
+  });
+
+  test('RustLibInitGate 成功后再次调用不重复执行 init', () async {
+    var initCalls = 0;
+    final gate = RustLibInitGate(
+      isInitialized: () => false,
+      init: () async {
+        initCalls++;
+      },
+    );
+
+    await gate.ensureInitialized();
+    await gate.ensureInitialized();
+    await gate.ensureInitialized();
+    expect(initCalls, 1);
+  });
+
+  test('RustLibInitGate 外部已初始化时直接跳过 init', () async {
+    var initCalls = 0;
+    final gate = RustLibInitGate(
+      isInitialized: () => true,
+      init: () async {
+        initCalls++;
+      },
+    );
+
+    await gate.ensureInitialized();
+    expect(initCalls, 0);
+  });
+
+  test('RustLibInitGate init 失败后清除缓存，重试可成功', () async {
+    var initCalls = 0;
+    final gate = RustLibInitGate(
+      isInitialized: () => false,
+      init: () async {
+        initCalls++;
+        if (initCalls == 1) {
+          throw StateError('init failed');
+        }
+      },
+    );
+
+    await expectLater(gate.ensureInitialized(), throwsStateError);
+    expect(initCalls, 1);
+
+    await gate.ensureInitialized();
+    expect(initCalls, 2);
+    await gate.ensureInitialized();
+    expect(initCalls, 2);
+  });
+
+  testWidgets('Rust 桥初始化成功后后续启动失败，重试不再二次初始化并恢复主壳', (tester) async {
+    var rustInitCalls = 0;
+    final gate = RustLibInitGate(
+      isInitialized: () => false,
+      init: () async {
+        rustInitCalls++;
+      },
+    );
+    final core = _ShellCoreApi()
+      ..mockProfile = const Profile(userId: 7, nickname: '重试恢复');
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+    var attempts = 0;
+    AppRuntime? runtime;
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(
+        runtimeLoader: () async {
+          attempts++;
+          await gate.ensureInitialized();
+          if (attempts == 1) {
+            throw StateError('after rust init failed');
+          }
+          runtime = await AppRuntime.create(
+            core: core,
+            libraryCore: FakeLibraryCoreApi(),
+            audioBackend: backend,
+            awaitRestore: true,
+          );
+          return runtime!;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attempts, 1);
+    expect(rustInitCalls, 1);
+    expect(find.textContaining('启动失败'), findsOneWidget);
+
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+
+    expect(attempts, 2);
+    expect(rustInitCalls, 1);
+    expect(find.text('重试恢复'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    await runtime?.dispose();
+  });
+
+  testWidgets('启动等待期仅显示中性灰画布，无转圈与初始化文案（系统深色）', (tester) async {
+    tester.binding.platformDispatcher.platformBrightnessTestValue =
+        Brightness.dark;
+    addTearDown(
+      tester.binding.platformDispatcher.clearPlatformBrightnessTestValue,
+    );
+    final pending = Completer<AppRuntime>();
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(runtimeLoader: () => pending.future),
+    );
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('正在初始化 SlimMusic 核心…'), findsNothing);
+    expect(find.textContaining('正在初始化'), findsNothing);
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, const Color(0xFF1F1F1F));
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+    );
+    expect(region.value.statusBarIconBrightness, Brightness.light);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('启动等待期仅显示中性灰画布，无转圈与初始化文案（系统浅色）', (tester) async {
+    tester.binding.platformDispatcher.platformBrightnessTestValue =
+        Brightness.light;
+    addTearDown(
+      tester.binding.platformDispatcher.clearPlatformBrightnessTestValue,
+    );
+    final pending = Completer<AppRuntime>();
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(runtimeLoader: () => pending.future),
+    );
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('正在初始化 SlimMusic 核心…'), findsNothing);
+    expect(find.textContaining('正在初始化'), findsNothing);
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, const Color(0xFFF5F5F7));
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+    );
+    expect(region.value.statusBarIconBrightness, Brightness.dark);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('启动抛错显示克制错误与重试按钮，点击重试成功进入主壳', (tester) async {
+    final core = _ShellCoreApi()
+      ..mockProfile = const Profile(userId: 7, nickname: '测试用户');
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+    var attempts = 0;
+    AppRuntime? runtime;
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(
+        runtimeLoader: () async {
+          attempts++;
+          if (attempts == 1) {
+            throw StateError('boot failed');
+          }
+          runtime = await AppRuntime.create(
+            core: core,
+            libraryCore: libraryCore,
+            audioBackend: backend,
+            awaitRestore: true,
+          );
+          return runtime!;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(attempts, 1);
+    expect(find.textContaining('启动失败'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+
+    expect(attempts, 2);
+    expect(find.text('测试用户'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    await runtime?.dispose();
+  });
+
+  testWidgets('旧启动请求晚到成功不覆盖新重试结果，且旧 Runtime 被释放', (tester) async {
+    final staleCompleter = Completer<AppRuntime>();
+    final liveCore = _ShellCoreApi()
+      ..mockProfile = const Profile(userId: 7, nickname: '新运行');
+    final staleCore = _ShellCoreApi();
+    final liveBackend = FakeAudioBackend();
+    final staleBackend = FakeAudioBackend();
+    addTearDown(liveCore.close);
+    addTearDown(staleCore.close);
+    AppRuntime? liveRuntime;
+    var calls = 0;
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(
+        runtimeLoader: () async {
+          calls++;
+          if (calls == 1) {
+            throw StateError('first failed');
+          }
+          if (calls == 2) {
+            return staleCompleter.future;
+          }
+          liveRuntime = await AppRuntime.create(
+            core: liveCore,
+            libraryCore: FakeLibraryCoreApi(),
+            audioBackend: liveBackend,
+            awaitRestore: true,
+          );
+          return liveRuntime!;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsOneWidget);
+
+    // 同一帧内连续触发两次重试，模拟旧请求仍在途时新重试已成功。
+    final retryButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '重试'),
+    );
+    retryButton.onPressed!();
+    retryButton.onPressed!();
+    await tester.pumpAndSettle();
+    expect(calls, 3);
+    expect(find.text('新运行'), findsOneWidget);
+
+    final staleRuntime = await AppRuntime.create(
+      core: staleCore,
+      libraryCore: FakeLibraryCoreApi(),
+      audioBackend: staleBackend,
+      awaitRestore: true,
+    );
+    staleCompleter.complete(staleRuntime);
+    await tester.pumpAndSettle();
+
+    expect(staleCore.disposed, isTrue);
+    expect(staleBackend.disposed, isTrue);
+    expect(find.text('新运行'), findsOneWidget);
+    expect(find.textContaining('启动失败'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    await liveRuntime?.dispose();
+  });
+
+  testWidgets('旧启动请求晚到失败不覆盖新重试成功结果', (tester) async {
+    final staleCompleter = Completer<AppRuntime>();
+    final liveCore = _ShellCoreApi()
+      ..mockProfile = const Profile(userId: 7, nickname: '重试成功');
+    final liveBackend = FakeAudioBackend();
+    addTearDown(liveCore.close);
+    AppRuntime? liveRuntime;
+    var calls = 0;
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(
+        runtimeLoader: () async {
+          calls++;
+          if (calls == 1) {
+            throw StateError('first failed');
+          }
+          if (calls == 2) {
+            return staleCompleter.future;
+          }
+          liveRuntime = await AppRuntime.create(
+            core: liveCore,
+            libraryCore: FakeLibraryCoreApi(),
+            audioBackend: liveBackend,
+            awaitRestore: true,
+          );
+          return liveRuntime!;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsOneWidget);
+
+    final retryButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '重试'),
+    );
+    retryButton.onPressed!();
+    retryButton.onPressed!();
+    await tester.pumpAndSettle();
+    expect(calls, 3);
+    expect(find.text('重试成功'), findsOneWidget);
+
+    staleCompleter.completeError(StateError('stale failed'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('重试成功'), findsOneWidget);
+    expect(find.textContaining('启动失败'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+    await liveRuntime?.dispose();
   });
 }

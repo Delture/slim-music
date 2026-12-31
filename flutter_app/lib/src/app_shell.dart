@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import 'bootstrap.dart';
@@ -22,6 +23,7 @@ class SlimMusicBootstrapApp extends StatefulWidget {
 class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
   AppRuntime? _runtime;
   Object? _initError;
+  int _bootGen = 0;
 
   @override
   void initState() {
@@ -31,11 +33,16 @@ class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
   }
 
   Future<void> _boot() async {
+    final generation = ++_bootGen;
     try {
       final loader = widget.runtimeLoader ?? AppRuntime.openProduction;
       final runtime = await loader();
-      if (!mounted) {
-        await runtime.dispose();
+      if (!mounted || generation != _bootGen) {
+        try {
+          await runtime.dispose();
+        } catch (_) {
+          // 过期启动结果释放失败不影响当前启动流程。
+        }
         return;
       }
       setState(() {
@@ -43,15 +50,24 @@ class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
         _initError = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _bootGen) return;
       setState(() {
         _initError = error;
       });
     }
   }
 
+  void _retry() {
+    if (_runtime != null) return;
+    setState(() {
+      _initError = null;
+    });
+    unawaited(_boot());
+  }
+
   @override
   void dispose() {
+    _bootGen++;
     final runtime = _runtime;
     _runtime = null;
     if (runtime != null) {
@@ -77,37 +93,58 @@ class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
         brightness: Brightness.dark,
         accent: AccentId.terracotta,
       ),
-      themeMode: ThemeMode.dark,
-      home: Scaffold(
-        body: Center(
-          child: _initError == null
-              ? const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2.2),
-                    ),
-                    SizedBox(height: 14),
-                    Text('正在初始化 SlimMusic 核心…'),
-                  ],
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.error_outline_rounded, size: 32),
-                      const SizedBox(height: 12),
-                      Text(
-                        '启动失败：$_initError',
-                        textAlign: TextAlign.center,
+      themeMode: ThemeMode.system,
+      home: Builder(
+        builder: (context) {
+          final theme = Theme.of(context);
+          final palette = theme.extension<SlimPalette>();
+          final canvas =
+              palette?.canvas ??
+              (theme.brightness == Brightness.dark
+                  ? const Color(0xFF1F1F1F)
+                  : const Color(0xFFF5F5F7));
+          final isLight = theme.brightness == Brightness.light;
+          final overlayStyle =
+              (isLight ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light)
+                  .copyWith(
+                    statusBarColor: Colors.transparent,
+                    systemNavigationBarColor: canvas,
+                    systemNavigationBarIconBrightness: isLight
+                        ? Brightness.dark
+                        : Brightness.light,
+                  );
+          final error = _initError;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: overlayStyle,
+            child: Scaffold(
+              backgroundColor: canvas,
+              body: error == null
+                  ? const SizedBox.expand()
+                  : Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 32,
+                              color: palette?.textSecondary,
+                            ),
+                            const SizedBox(height: 12),
+                            Text('启动失败：$error', textAlign: TextAlign.center),
+                            const SizedBox(height: 16),
+                            TextButton(
+                              onPressed: _retry,
+                              child: const Text('重试'),
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-        ),
+                    ),
+            ),
+          );
+        },
       ),
     );
   }

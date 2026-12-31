@@ -68,7 +68,7 @@ class SessionController extends ChangeNotifier {
 
   bool isLiked(int? ncmId) => _state.isLiked(ncmId);
 
-  /// 加载设置并归一化，同步应用至外部播放器回调，然后拉取用户资料与红心。
+  /// 仅加载本地设置并归一化，同步应用至外部播放器回调；不阻塞于资料网络刷新。
   Future<void> init() async {
     final loaded = await _core.loadSettings();
     if (_disposed) return;
@@ -80,7 +80,6 @@ class SessionController extends ChangeNotifier {
       normalized.shuffle,
       normalized.repeat,
     );
-    await refreshProfile();
   }
 
   /// 拉取用户资料；已登录时继续拉取红心集合。所有响应都会校验会话代际与请求序号。

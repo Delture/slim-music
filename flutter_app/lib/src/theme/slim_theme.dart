@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../domain/models.dart';
@@ -222,7 +223,28 @@ ThemeData buildSlimTheme({
   required Brightness brightness,
   required AccentId accent,
   GlassRenderMode glassMode = GlassRenderMode.auto,
+  TargetPlatform? platform,
 }) {
+  final resolvedPlatform = platform ?? defaultTargetPlatform;
+  final (String?, List<String>?) platformFonts = switch (resolvedPlatform) {
+    TargetPlatform.windows => (
+      'Segoe UI',
+      const <String>[
+        'Microsoft YaHei UI',
+        'Microsoft YaHei',
+        'Segoe UI Symbol',
+        'Segoe UI Emoji',
+      ],
+    ),
+    TargetPlatform.macOS => (
+      null,
+      const <String>['PingFang SC', 'Hiragino Sans GB'],
+    ),
+    _ => (null, null),
+  };
+  final fontFamily = platformFonts.$1;
+  final fontFamilyFallback = platformFonts.$2;
+
   final palette = SlimPalette.resolve(
     brightness: brightness,
     accent: accent,
@@ -251,9 +273,10 @@ ThemeData buildSlimTheme({
     outlineVariant: palette.borderSubtle,
   );
 
+  final typography = Typography.material2021(platform: resolvedPlatform);
   final baseText = brightness == Brightness.dark
-      ? Typography.material2021().white
-      : Typography.material2021().black;
+      ? typography.white
+      : typography.black;
 
   final textTheme = baseText.copyWith(
     headlineMedium: baseText.headlineMedium?.copyWith(
@@ -306,16 +329,19 @@ ThemeData buildSlimTheme({
       fontWeight: FontWeight.w500,
       color: palette.textTertiary,
     ),
-  );
+  ).apply(fontFamily: fontFamily, fontFamilyFallback: fontFamilyFallback);
 
   return ThemeData(
     useMaterial3: true,
+    platform: resolvedPlatform,
     brightness: brightness,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: palette.canvas,
     canvasColor: palette.canvas,
     cardColor: palette.surface,
     dividerColor: palette.borderSubtle,
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
     textTheme: textTheme,
     splashFactory: InkSparkle.splashFactory,
     hoverColor: palette.surfaceHover.withValues(alpha: 0.55),
@@ -330,10 +356,12 @@ ThemeData buildSlimTheme({
             : const Color(0xFF1F1F23),
         borderRadius: BorderRadius.circular(8),
       ),
-      textStyle: const TextStyle(
-        color: Color(0xFFF5F5F7),
+      textStyle: TextStyle(
+        color: const Color(0xFFF5F5F7),
         fontSize: 12,
         fontWeight: FontWeight.w500,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -343,7 +371,12 @@ ThemeData buildSlimTheme({
         elevation: 0,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        textStyle: TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -352,7 +385,12 @@ ThemeData buildSlimTheme({
         side: BorderSide(color: palette.borderStrong),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        textStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -360,14 +398,24 @@ ThemeData buildSlimTheme({
         foregroundColor: palette.accent,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        textStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+        ),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: palette.surfaceRaised,
       isDense: true,
-      hintStyle: TextStyle(color: palette.textTertiary, fontSize: 13.5),
+      hintStyle: TextStyle(
+        color: palette.textTertiary,
+        fontSize: 13.5,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+      ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
@@ -412,6 +460,8 @@ ThemeData buildSlimTheme({
         color: palette.textPrimary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
       ),
     ),
     snackBarTheme: SnackBarThemeData(
@@ -421,6 +471,8 @@ ThemeData buildSlimTheme({
         color: palette.textPrimary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),

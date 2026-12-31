@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
 import '../platform/android_bridge.dart';
+import 'android_audio_filter.dart';
 import 'library_query.dart';
 
 /// Android MediaStore 曲目与其分组元信息。
@@ -74,7 +75,16 @@ final class AndroidLocalLibrarySource implements AndroidLocalSource {
       }
       rethrow;
     }
-    final items = <AndroidLocalTrack>[for (final item in raw) _mapTrack(item)];
+    final items = <AndroidLocalTrack>[
+      for (final item in raw)
+        if (shouldIncludeAndroidAudio(
+          displayName: _fileNameOf(item.path),
+          path: item.path,
+          folder: item.folder,
+          durationMs: item.durationMs,
+        ))
+          _mapTrack(item),
+    ];
     return AndroidLocalQuery(
       items: List<AndroidLocalTrack>.unmodifiable(items),
       needsPermission: false,
@@ -88,6 +98,12 @@ final class AndroidLocalLibrarySource implements AndroidLocalSource {
     } catch (_) {
       return const <int, String>{};
     }
+  }
+
+  String _fileNameOf(String path) {
+    final unified = path.replaceAll('\\', '/');
+    final slash = unified.lastIndexOf('/');
+    return slash < 0 ? unified : unified.substring(slash + 1);
   }
 
   AndroidLocalTrack _mapTrack(AndroidAudioTrack item) {

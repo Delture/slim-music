@@ -130,6 +130,14 @@ void main() {
               ),
             ],
           );
+          expect(fake.profileCalls, isEmpty);
+          expect(controller.state.profile, isNull);
+          expect(controller.state.likedIds, isEmpty);
+
+          var refreshed = false;
+          controller.refreshProfile().then((_) => refreshed = true);
+          async.flushMicrotasks();
+          expect(refreshed, isTrue);
           expect(
             controller.state.profile,
             const Profile(userId: 7, nickname: '小明'),
@@ -141,7 +149,7 @@ void main() {
       });
     });
 
-    test('未登录与资料读取失败均保持空用户态且不阻断 init', () {
+    test('init 不触发资料网络请求，未登录与资料读取失败均保持空用户态', () {
       fakeAsync((async) {
         final fake = FakeCoreApi()
           ..onLoadProfile = () => Future<Profile?>.error(
@@ -152,6 +160,14 @@ void main() {
         controller.init().then((_) => done = true);
         async.flushMicrotasks();
         expect(done, isTrue);
+        expect(fake.profileCalls, isEmpty);
+        expect(controller.state.profile, isNull);
+        expect(controller.state.likedIds, isEmpty);
+
+        var refreshDone = false;
+        controller.refreshProfile().then((_) => refreshDone = true);
+        async.flushMicrotasks();
+        expect(refreshDone, isTrue);
         expect(controller.state.profile, isNull);
         expect(controller.state.likedIds, isEmpty);
         controller.dispose();
@@ -481,6 +497,8 @@ void main() {
         final controller = SessionController(core: fake);
         controller.init();
         async.flushMicrotasks();
+        controller.refreshProfile();
+        async.flushMicrotasks();
         expect(controller.state.likedIds, {101});
 
         Object? error;
@@ -508,6 +526,8 @@ void main() {
           ..neteaseLyrics[1] = lyricPayload('旧歌词');
         final controller = SessionController(core: fake);
         controller.init();
+        async.flushMicrotasks();
+        controller.refreshProfile();
         async.flushMicrotasks();
 
         final track = ncmTrack(1);
@@ -598,6 +618,8 @@ void main() {
           ..neteaseLyrics[1] = lyricPayload('旧歌词');
         final controller = SessionController(core: fake);
         controller.init();
+        async.flushMicrotasks();
+        controller.refreshProfile();
         async.flushMicrotasks();
         controller.loadLyricForTrack(ncmTrack(1));
         async.flushMicrotasks();

@@ -354,6 +354,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                         size: coverSide,
                         borderRadius: 20,
                         heroTag: track != null ? 'np-cover-${track.id}' : null,
+                        preferLarge: true,
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -435,6 +436,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                             borderRadius: 20,
                             heroTag:
                                 track != null ? 'np-cover-${track.id}' : null,
+                            preferLarge: true,
                           ),
                         ),
                       ),

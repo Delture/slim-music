@@ -1002,6 +1002,11 @@ class LibraryController extends ChangeNotifier {
         error: '',
       );
       _notify();
+      if (!refresh && hit.fromCache && _allNeteaseTracksMissingCover(tracks)) {
+        unawaited(
+          _startPlaylistTracksLoad(playlist, refresh: true, background: true),
+        );
+      }
       if (tracks.isNotEmpty) {
         unawaited(_enrichPlaylistTracks(id, epoch, seq, tracks));
       }
@@ -1018,6 +1023,17 @@ class LibraryController extends ChangeNotifier {
       );
       _notify();
     }
+  }
+
+  bool _allNeteaseTracksMissingCover(List<Track> tracks) {
+    var hasNetease = false;
+    for (final track in tracks) {
+      if (track.source != TrackSource.netease) continue;
+      hasNetease = true;
+      final cover = track.cover?.trim();
+      if (cover != null && cover.isNotEmpty) return false;
+    }
+    return hasNetease;
   }
 
   List<Track> _preservedTracks(int id) {

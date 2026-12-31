@@ -187,9 +187,9 @@ void main() {
             artist: '',
             album: '',
             folder: '',
-            path: '',
+            path: '/storage/emulated/0/Music/无封面/无封面.flac',
             albumId: 13,
-            durationMs: 1000,
+            durationMs: 180000,
             albumArt: '  ',
             cover: '',
             track: 0,
@@ -240,8 +240,75 @@ void main() {
       expect(third.track.discNo, isNull);
       expect(third.track.year, isNull);
       expect(third.track.addedMs, isNull);
-      expect(third.folder, 'content://media/external/audio/media');
+      expect(third.folder, '/storage/emulated/0/Music/无封面');
       expect(third.albumId, 13);
+    });
+
+    test('query 过滤通话录音、短语音与黑名单目录，保留合法曲目', () async {
+      final bridge = _FakeAndroidBridge()
+        ..tracks = <AndroidAudioTrack>[
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/10',
+            title: '通话录音',
+            path: '/storage/emulated/0/MIUI/sound_recorder/call_rec/2026.mp3',
+            albumId: 21,
+            durationMs: 60000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/11',
+            title: '短语音',
+            path: '/storage/emulated/0/Music/voice.m4a',
+            albumId: 22,
+            durationMs: 3000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/12',
+            title: '语音文件',
+            path: '/storage/emulated/0/Music/voice.amr',
+            albumId: 23,
+            durationMs: 60000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/13',
+            title: '目录黑名单',
+            folder: 'Music/Recordings/Call Recordings',
+            albumId: 24,
+            durationMs: 60000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/14',
+            title: 'Warp Records Song',
+            path: '/storage/emulated/0/Music/Warp Records/Album/01.flac',
+            albumId: 25,
+            durationMs: 200000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/15',
+            title: 'QQMusic Song',
+            path: '/storage/emulated/0/Tencent/QQMusic/a.mp3',
+            albumId: 25,
+            durationMs: 180000,
+          ),
+          const AndroidAudioTrack(
+            uri: 'content://media/external/audio/media/16',
+            title: '未知时长',
+            path: '/storage/emulated/0/Music/Records/02.mp3',
+            albumId: 25,
+            durationMs: -1,
+          ),
+        ];
+      addTearDown(bridge.close);
+      final source = AndroidLocalLibrarySource(bridge);
+
+      final result = await source.query(requestPermission: false);
+
+      expect(result.needsPermission, isFalse);
+      expect(result.items.map((item) => item.track.id).toList(), <String>[
+        'local:content://media/external/audio/media/14',
+        'local:content://media/external/audio/media/15',
+        'local:content://media/external/audio/media/16',
+      ]);
+      expect(result.items[2].track.durationMs, 0);
     });
 
     test('queryAudio 因权限撤销抛出 PERMISSION_DENIED 时降级返回', () async {

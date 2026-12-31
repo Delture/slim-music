@@ -23,6 +23,42 @@ import 'platform/update_service.dart';
 import 'playback/playback_controller.dart';
 import 'session/session_controller.dart';
 
+/// Rust 桥幂等初始化门：并发调用复用同一在途 Future，成功后永久保留，
+/// 仅当前失败 Future 会被清除以允许后续重试。
+@visibleForTesting
+class RustLibInitGate {
+  RustLibInitGate({
+    bool Function()? isInitialized,
+    Future<void> Function()? init,
+  }) : _isInitialized = isInitialized ?? (() => RustLib.instance.initialized),
+       _init = init ?? RustLib.init;
+
+  final bool Function() _isInitialized;
+  final Future<void> Function() _init;
+  Future<void>? _initialization;
+
+  Future<void> ensureInitialized() {
+    if (_isInitialized()) return Future<void>.value();
+    final existing = _initialization;
+    if (existing != null) return existing;
+
+    late final Future<void> future;
+    future = Future<void>.sync(_init).then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_initialization, future)) {
+          _initialization = null;
+        }
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
+    _initialization = future;
+    return future;
+  }
+}
+
+final RustLibInitGate _rustLibInitGate = RustLibInitGate();
+
 /// 应用运行时容器：集中装配核心端口、音频后端、会话、曲库、播放状态机、平台桥接与更新服务，
 /// 并在关闭时按依赖逆序释放资源。
 class AppRuntime {
@@ -56,13 +92,11 @@ class AppRuntime {
 
   bool _disposed = false;
 
-  /// 生产启动：初始化 Rust 桥接、media_kit 与目标平台桥接，按存量路径打开核心并恢复会话。
+  /// 生产启动：并行初始化 Rust 桥接、应用路径与目标平台桥接，再打开核心并恢复会话。
   static Future<AppRuntime> openProduction({
     bool watchLocalFolders = true,
   }) async {
     MediaKit.ensureInitialized();
-    await RustLib.init();
-    final paths = await resolveAppPaths();
 
     AndroidBridge? androidBridge;
     DesktopBridge? desktopBridge;
@@ -70,12 +104,44 @@ class AppRuntime {
     AndroidLocalSource? androidLocalSource;
     ContentLyricReader? contentLyricReader;
     UpdateService? updateService;
+    RustCoreApi? core;
+
+    Future<void> closeBridges() async {
+      updateService?.dispose();
+      updateService = null;
+      final createdAndroid = androidBridge;
+      androidBridge = null;
+      if (createdAndroid != null) {
+        try {
+          await createdAndroid.close();
+        } catch (_) {}
+      }
+      final createdDesktop = desktopBridge;
+      desktopBridge = null;
+      if (createdDesktop != null) {
+        try {
+          await createdDesktop.close();
+        } catch (_) {}
+      }
+    }
 
     try {
+      late final AppPaths paths;
       if (Platform.isAndroid) {
         final bridge = MethodChannelAndroidBridge();
-        await bridge.connect();
         androidBridge = bridge;
+        final rustInit = _rustLibInitGate
+            .ensureInitialized()
+            .then<Object?>((_) => null);
+        final pathsFuture = resolveAppPaths().then<Object?>((value) => value);
+        final connectFuture = bridge.connect().then<Object?>((_) => null);
+        // 任一并发步骤失败时，Future.wait 仍会等待其余在途步骤结束再抛出。
+        final results = await Future.wait<Object?>(<Future<Object?>>[
+          rustInit,
+          pathsFuture,
+          connectFuture,
+        ]);
+        paths = results[1]! as AppPaths;
         systemMediaBridge = AndroidSystemMediaBridge(bridge);
         androidLocalSource = AndroidLocalLibrarySource(bridge);
         contentLyricReader = (String uri) async {
@@ -93,8 +159,18 @@ class AppRuntime {
         );
       } else if (Platform.isMacOS || Platform.isWindows) {
         final bridge = MethodChannelDesktopBridge();
-        await bridge.connect();
         desktopBridge = bridge;
+        final rustInit = _rustLibInitGate.ensureInitialized();
+        final connectFuture = bridge.connect().then<Object?>((_) => null);
+        // 桌面路径解析依赖 Rust 桥，必须等 Rust 桥初始化完成后才能发起。
+        final pathsFuture = rustInit.then<Object?>(
+          (_) => resolveAppPaths().then<Object?>((value) => value),
+        );
+        final results = await Future.wait<Object?>(<Future<Object?>>[
+          connectFuture,
+          pathsFuture,
+        ]);
+        paths = results[1]! as AppPaths;
         systemMediaBridge = DesktopSystemMediaBridge(bridge);
         updateService = UpdateService(
           platform: Platform.isMacOS
@@ -103,24 +179,11 @@ class AppRuntime {
           readCurrentVersion: bridge.getAppVersion,
           desktopBridge: bridge,
         );
+      } else {
+        await _rustLibInitGate.ensureInitialized();
+        paths = await resolveAppPaths();
       }
-    } catch (_) {
-      updateService?.dispose();
-      if (androidBridge != null) {
-        try {
-          await androidBridge.close();
-        } catch (_) {}
-      }
-      if (desktopBridge != null) {
-        try {
-          await desktopBridge.close();
-        } catch (_) {}
-      }
-      rethrow;
-    }
 
-    RustCoreApi? core;
-    try {
       core = await RustCoreApi.open(
         dataDir: paths.dataDir,
         cacheBaseDir: paths.cacheBaseDir,
@@ -140,21 +203,15 @@ class AppRuntime {
       );
     } catch (_) {
       updateService?.dispose();
-      if (core != null) {
+      updateService = null;
+      final createdCore = core;
+      core = null;
+      if (createdCore != null) {
         try {
-          await core.dispose();
+          await createdCore.dispose();
         } catch (_) {}
       }
-      if (androidBridge != null) {
-        try {
-          await androidBridge.close();
-        } catch (_) {}
-      }
-      if (desktopBridge != null) {
-        try {
-          await desktopBridge.close();
-        } catch (_) {}
-      }
+      await closeBridges();
       rethrow;
     }
   }
@@ -180,13 +237,13 @@ class AppRuntime {
 
     try {
       late final PlaybackController playbackRef;
-      var backendVolumeSynced = false;
+      var sessionInitialized = false;
       final sessionController = SessionController(
         core: core,
         onPlaybackPrefs: (volume, shuffle, repeat) {
+          if (!sessionInitialized) return;
           final cur = playbackRef.state;
-          if (!backendVolumeSynced || cur.volume != volume) {
-            backendVolumeSynced = true;
+          if (cur.volume != volume) {
             unawaited(playbackRef.setVolume(volume, persist: false));
           }
           if (cur.shuffle != shuffle || cur.repeat != repeat) {
@@ -223,15 +280,13 @@ class AppRuntime {
       playbackListener = onPlaybackChanged;
       playbackController.addListener(onPlaybackChanged);
 
-      // 先加载设置并同步音量/随机/循环到播放器，再装配曲库与恢复播放会话。
+      // 同步门槛仅加载本地设置并应用初始音量/随机/循环，网络与曲库初始化留在后台。
       await sessionController.init();
-      if (!backendVolumeSynced) {
-        backendVolumeSynced = true;
-        await playbackController.setVolume(
-          sessionController.settings.volume,
-          persist: false,
-        );
-      }
+      sessionInitialized = true;
+      await playbackController.setVolume(
+        sessionController.settings.volume,
+        persist: false,
+      );
       playbackController.applyPlaybackPrefs(
         shuffle: sessionController.settings.shuffle,
         repeat: sessionController.settings.repeat,
@@ -247,7 +302,6 @@ class AppRuntime {
         androidLocalSource: androidLocalSource,
       );
       library = libraryController;
-      await libraryController.init();
 
       if (systemMediaBridge != null) {
         systemMediaSync = SystemMediaSync(
@@ -257,23 +311,7 @@ class AppRuntime {
         systemMediaSync.start();
       }
 
-      final restoreFuture = playbackController.restoreSession();
-      if (awaitRestore) {
-        await restoreFuture;
-      } else {
-        unawaited(restoreFuture);
-      }
-
-      if (androidLocalSource == null &&
-          sessionController.settings.localFolders.isNotEmpty) {
-        unawaited(libraryController.scanLocal(quiet: true));
-      }
-      if (sessionController.state.isLoggedIn) {
-        unawaited(libraryController.loadMyPlaylists());
-        unawaited(libraryController.loadDailyRecommend());
-      }
-
-      return AppRuntime._(
+      final runtime = AppRuntime._(
         core: core,
         libraryCore: libraryCore,
         audioBackend: audioBackend,
@@ -287,6 +325,42 @@ class AppRuntime {
         systemMediaSync: systemMediaSync,
         updateService: updateService,
       );
+
+      // 返回后非阻塞执行：曲库初始化、播放会话恢复、桌面扫描与账号资料/歌单/推荐。
+      final libraryInitFuture = _runBackground(libraryController.init);
+      unawaited(libraryInitFuture);
+      unawaited(
+        _runBackground(() async {
+          await libraryInitFuture;
+          if (runtime._disposed ||
+              libraryController.usesAndroidLocalSource ||
+              sessionController.settings.localFolders.isEmpty) {
+            return;
+          }
+          await libraryController.scanLocal(quiet: true);
+        }),
+      );
+      unawaited(
+        _runBackground(() async {
+          await sessionController.refreshProfile();
+          if (runtime._disposed || !sessionController.state.isLoggedIn) {
+            return;
+          }
+          await Future.wait<void>(<Future<void>>[
+            _runBackground(() => libraryController.loadMyPlaylists()),
+            _runBackground(() => libraryController.loadDailyRecommend()),
+          ]);
+        }),
+      );
+
+      final restoreFuture = _runBackground(playbackController.restoreSession);
+      if (awaitRestore) {
+        await restoreFuture;
+      } else {
+        unawaited(restoreFuture);
+      }
+
+      return runtime;
     } catch (_) {
       final createdSync = systemMediaSync;
       if (createdSync != null) {
@@ -311,6 +385,15 @@ class AppRuntime {
       await playLog.dispose();
       session?.dispose();
       rethrow;
+    }
+  }
+
+  /// 消化后台初始化异常，避免任何非阻塞任务产生未捕获异步错误。
+  static Future<void> _runBackground(Future<void> Function() task) async {
+    try {
+      await task();
+    } catch (_) {
+      // 后台任务失败不阻断启动，对应控制器负责维护自身错误状态。
     }
   }
 

@@ -56,7 +56,7 @@ class SlimLibraryRepository(context: Context) {
         appContext.contentResolver.query(
             base,
             columns.toTypedArray(),
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+            AndroidAudioFilter.buildSelection(Build.VERSION.SDK_INT),
             null,
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         )?.use { cursor ->
@@ -82,10 +82,17 @@ class SlimLibraryRepository(context: Context) {
                 -1
             }
             while (cursor.moveToNext()) {
+                val durationMs = if (cursor.isNull(iDuration)) null else cursor.getLong(iDuration)
                 val id = cursor.getLong(iId)
                 val albumId = cursor.getLong(iAlbumId)
                 val data = cursor.getString(iData)
                 val path = data ?: ""
+                val displayName = cursor.getString(iName) ?: ""
+                val relative = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && iRelative >= 0) {
+                    cursor.getString(iRelative)?.trimEnd('/') ?: ""
+                } else {
+                    ""
+                }
                 var folder = if (path.isNotEmpty()) {
                     File(path).parent ?: ""
                 } else {
@@ -93,12 +100,16 @@ class SlimLibraryRepository(context: Context) {
                 }
                 if (folder.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val volume = if (iVolume >= 0) cursor.getString(iVolume) ?: "" else ""
-                    val relative = if (iRelative >= 0) cursor.getString(iRelative)?.trimEnd('/') ?: "" else ""
                     folder = when {
                         volume.isNotEmpty() && relative.isNotEmpty() -> "$volume/$relative"
                         volume.isNotEmpty() -> volume
                         else -> relative
                     }
+                }
+                if (!AndroidAudioFilter.shouldInclude(displayName, path, folder, durationMs) ||
+                    (relative.isNotEmpty() && !AndroidAudioFilter.shouldInclude(displayName, "", relative, durationMs))
+                ) {
+                    continue
                 }
                 val coverFile = File(coverDir, "a$albumId.jpg")
                 val cover = if (coverFile.exists()) coverFile.absolutePath else ""
@@ -112,7 +123,7 @@ class SlimLibraryRepository(context: Context) {
                 item["artist"] = artist
                 item["album"] = cursor.getString(iAlbum) ?: ""
                 item["albumId"] = albumId
-                item["durationMs"] = cursor.getLong(iDuration)
+                item["durationMs"] = durationMs ?: -1L
                 item["path"] = path
                 item["folder"] = folder
                 item["albumArt"] = "content://media/external/audio/albumart/$albumId"
@@ -137,16 +148,41 @@ class SlimLibraryRepository(context: Context) {
         val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val firstOf = LinkedHashMap<Long, Long>()
         try {
+            val columns = mutableListOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.ALBUM_ID,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.DATA,
+                MediaStore.Audio.Media.DISPLAY_NAME
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                columns.add(MediaStore.MediaColumns.RELATIVE_PATH)
+            }
             appContext.contentResolver.query(
                 base,
-                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.ALBUM_ID),
-                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                columns.toTypedArray(),
+                AndroidAudioFilter.buildSelection(Build.VERSION.SDK_INT),
                 null,
                 null
             )?.use { cursor ->
                 val iId = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val iAlbum = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val iDuration = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val iData = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                val iName = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val iRelative = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    -1
+                }
                 while (cursor.moveToNext()) {
+                    val durationMs = if (cursor.isNull(iDuration)) null else cursor.getLong(iDuration)
+                    val data = cursor.getString(iData) ?: ""
+                    val displayName = cursor.getString(iName) ?: ""
+                    val relative = if (iRelative >= 0) cursor.getString(iRelative) ?: "" else ""
+                    if (!AndroidAudioFilter.shouldInclude(displayName, data, relative, durationMs)) {
+                        continue
+                    }
                     val albumId = cursor.getLong(iAlbum)
                     if (!firstOf.containsKey(albumId)) {
                         firstOf[albumId] = cursor.getLong(iId)

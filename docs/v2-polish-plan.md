@@ -36,10 +36,10 @@
 
 | # | 端别 | 问题摘要 | 代码根因定位 | 目标阶段 | 状态 |
 |---|---|---|---|---|---|
-| 1 | 移动/通用 | 启动时展示“正在初始化 SlimMusic 核心…”和转圈加载页 | `flutter_app/lib/src/app_shell.dart`（L65–L96） | Phase 1 | [ ] |
-| 2 | 移动/桌面 | 网易云歌单卡片与部分曲目封面缺失（显示音符占位） | `flutter_app/lib/src/widgets/cover_art.dart`、`crates/slim-core/src/ncm.rs` | Phase 1 | [ ] |
-| 3 | Android | 本地扫描包含通话录音、录音软件等非音乐音频 | `flutter_app/android/.../SlimLibraryRepository.kt`（L56–L61） | Phase 1 | [ ] |
-| 4 | Windows | 中文字体渲染奇怪（发虚、字重与标点间距失调） | `flutter_app/lib/src/theme/slim_theme.dart`（未设 Windows 字体栈） | Phase 1 | [ ] |
+| 1 | 移动/通用 | 启动时展示“正在初始化 SlimMusic 核心…”和转圈加载页 | `flutter_app/lib/src/app_shell.dart`（L65–L96） | Phase 1 | [x] |
+| 2 | 移动/桌面 | 网易云歌单卡片与部分曲目封面缺失（显示音符占位） | `flutter_app/lib/src/widgets/cover_art.dart`、`crates/slim-core/src/ncm.rs` | Phase 1 | [x] |
+| 3 | Android | 本地扫描包含通话录音、录音软件等非音乐音频 | `flutter_app/android/.../SlimLibraryRepository.kt`（L56–L61） | Phase 1 | [x] |
+| 4 | Windows | 中文字体渲染奇怪（发虚、字重与标点间距失调） | `flutter_app/lib/src/theme/slim_theme.dart`（未设 Windows 字体栈） | Phase 1 | [x] |
 | 5 | 通用 | Liquid Glass 质感不足（偏深灰雾框、折射与色散弱） | `flutter_app/shaders/liquid_glass.frag`、`liquid_glass_surface.dart` | Phase 2 | [ ] |
 | 6 | 通用 | 界面动效约等于没有（切页/弹层/播控/卡片均硬切） | `app_workspace.dart`、`now_playing_page.dart`、`queue_drawer.dart` 等 | Phase 2 | [ ] |
 | 7 | 通用 | 按钮多为圆角长方形，需统一为两头圆的胶囊型 | `slim_theme.dart`、`home_page.dart`、`settings_page.dart` 等 | Phase 2 | [ ] |

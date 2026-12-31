@@ -77,6 +77,8 @@ void main() {
         final controller = SessionController(core: fake);
         controller.init();
         async.flushMicrotasks();
+        controller.refreshProfile();
+        async.flushMicrotasks();
 
         final trackA = _ncmTrack(1);
         final trackB = _localTrack('/music/b.mp3');

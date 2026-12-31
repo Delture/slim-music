@@ -42,6 +42,29 @@ pub fn ncm_img_url(raw: &str, param: &str) -> String {
     format!("{base}?param={param}")
 }
 
+/// 单个候选封面地址：先 trim 判非空，再统一转成 200y200 缓存规范。
+fn ncm_cover_url(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(ncm_img_url(s, "200y200"))
+    }
+}
+
+/// 从候选封面字段中取首个有效地址，忽略缺失与空白字符串。
+fn pick_ncm_cover<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
+    candidates.into_iter().flatten().find_map(ncm_cover_url)
+}
+
+/// 歌单封面：优先 coverImgUrl，缺失或空白时回退 picUrl。
+fn playlist_cover(p: &Value) -> Option<String> {
+    pick_ncm_cover([
+        p.get("coverImgUrl").and_then(Value::as_str),
+        p.get("picUrl").and_then(Value::as_str),
+    ])
+}
+
 /// 把网易云歌曲 JSON（song/detail、cloudsearch、推荐等通用格式）转换为 Track
 pub fn to_track(v: &Value) -> Option<Track> {
     let id = v.get("id")?.as_i64()?;
@@ -57,11 +80,13 @@ pub fn to_track(v: &Value) -> Option<Track> {
             .unwrap_or_default(),
         album: al.and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or("").to_string(),
         duration_ms: v.get("dt").or(v.get("duration")).and_then(Value::as_u64).unwrap_or(0),
-        cover: al
-            .and_then(|a| a.get("picUrl"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|s| ncm_img_url(s, "200y200")),
+        cover: pick_ncm_cover([
+            v.pointer("/al/picUrl").and_then(Value::as_str),
+            v.pointer("/album/picUrl").and_then(Value::as_str),
+            v.pointer("/al/blurPicUrl").and_then(Value::as_str),
+            v.pointer("/album/blurPicUrl").and_then(Value::as_str),
+            v.get("picUrl").and_then(Value::as_str),
+        ]),
         path: None,
         ncm_id: Some(id),
         ..Default::default()
@@ -182,7 +207,7 @@ pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist
             Playlist {
                 id: p["id"].as_i64().unwrap_or(0),
                 name: p["name"].as_str().unwrap_or("").into(),
-                cover: p["coverImgUrl"].as_str().filter(|s| !s.is_empty()).map(|s| ncm_img_url(s, "200y200")),
+                cover: playlist_cover(p),
                 track_count: p["trackCount"].as_i64().unwrap_or(0),
                 is_liked,
                 owned,
@@ -708,6 +733,107 @@ mod tests {
             super::ncm_img_url("//p1.music.126.net/x.jpg", "500y500"),
             "https://p1.music.126.net/x.jpg?param=500y500"
         );
+    }
+
+    #[test]
+    fn ncm_cover_url_skips_blank_candidates() {
+        assert_eq!(super::ncm_cover_url("   "), None);
+        assert_eq!(super::ncm_cover_url(""), None);
+        assert_eq!(
+            super::ncm_cover_url("  http://p1.music.126.net/a.jpg  ").as_deref(),
+            Some("https://p1.music.126.net/a.jpg?param=200y200")
+        );
+        assert_eq!(
+            super::pick_ncm_cover([Some("  "), None, Some(" //p2.music.126.net/b.jpg ")]).as_deref(),
+            Some("https://p2.music.126.net/b.jpg?param=200y200")
+        );
+        assert_eq!(super::pick_ncm_cover([Some(" "), None]), None);
+    }
+
+    #[test]
+    fn playlist_cover_prefers_cover_img_url_then_pic_url() {
+        use serde_json::json;
+        assert_eq!(
+            super::playlist_cover(&json!({
+                "coverImgUrl": " //p1.music.126.net/cover.jpg ",
+                "picUrl": "https://p2.music.126.net/pic.jpg"
+            }))
+            .as_deref(),
+            Some("https://p1.music.126.net/cover.jpg?param=200y200")
+        );
+        assert_eq!(
+            super::playlist_cover(&json!({
+                "coverImgUrl": "   ",
+                "picUrl": "http://p2.music.126.net/pic.jpg"
+            }))
+            .as_deref(),
+            Some("https://p2.music.126.net/pic.jpg?param=200y200")
+        );
+        assert_eq!(
+            super::playlist_cover(&json!({"coverImgUrl": "", "picUrl": "  "})),
+            None
+        );
+        assert_eq!(super::playlist_cover(&json!({})), None);
+    }
+
+    #[test]
+    fn to_track_cover_fallback_order_and_blank_urls() {
+        use serde_json::json;
+        let track = super::to_track(&json!({
+            "id": 1,
+            "name": "歌曲",
+            "al": {"name": "专辑", "picUrl": "  ", "blurPicUrl": "http://p1.music.126.net/blur.jpg"},
+            "picUrl": "https://p2.music.126.net/top.jpg"
+        }))
+        .expect("应能解析曲目");
+        assert_eq!(
+            track.cover.as_deref(),
+            Some("https://p1.music.126.net/blur.jpg?param=200y200")
+        );
+
+        let track = super::to_track(&json!({
+            "id": 2,
+            "name": "歌曲",
+            "al": {"name": "专辑", "picUrl": " //p3.music.126.net/pic.jpg "},
+            "picUrl": "https://p2.music.126.net/top.jpg"
+        }))
+        .expect("应能解析曲目");
+        assert_eq!(
+            track.cover.as_deref(),
+            Some("https://p3.music.126.net/pic.jpg?param=200y200")
+        );
+
+        let track = super::to_track(&json!({
+            "id": 3,
+            "name": "歌曲",
+            "album": {"name": "专辑", "blurPicUrl": "http://p4.music.126.net/album-blur.jpg"}
+        }))
+        .expect("应能解析曲目");
+        assert_eq!(
+            track.cover.as_deref(),
+            Some("https://p4.music.126.net/album-blur.jpg?param=200y200")
+        );
+
+        let track = super::to_track(&json!({
+            "id": 4,
+            "name": "歌曲",
+            "al": {"name": "专辑", "picUrl": "", "blurPicUrl": "  "},
+            "picUrl": "//p5.music.126.net/top.jpg"
+        }))
+        .expect("应能解析曲目");
+        assert_eq!(
+            track.cover.as_deref(),
+            Some("https://p5.music.126.net/top.jpg?param=200y200")
+        );
+
+        let track = super::to_track(&json!({
+            "id": 5,
+            "name": "歌曲",
+            "al": {"name": "专辑", "picUrl": " ", "blurPicUrl": ""},
+            "picUrl": "   "
+        }))
+        .expect("应能解析曲目");
+        assert_eq!(track.cover, None);
     }
 
     // 联网测试：cargo test -- --ignored

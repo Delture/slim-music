@@ -9,13 +9,14 @@ import 'package:slim_music/src/library/library_controller.dart';
 
 import 'support/fake_library_core_api.dart';
 
-Track ncmTrack(int id, {String? title}) => Track(
+Track ncmTrack(int id, {String? title, String? cover}) => Track(
   id: 'ncm:$id',
   source: TrackSource.netease,
   title: title ?? '云歌曲$id',
   artists: const ['云歌手'],
   album: '云专辑',
   durationMs: 200000,
+  cover: cover,
   ncmId: id,
 );
 
@@ -741,6 +742,88 @@ void main() {
         uid: 99,
       ));
       expect(h.controller.playlistTracksState(8).error, '');
+    });
+
+    test('歌单曲目：磁盘缓存全缺封面时自动后台刷新一次并更新状态', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(31, trackCount: 2);
+      final oldTracks = [ncmTrack(1), ncmTrack(2, cover: '   ')];
+      final freshTracks = [
+        ncmTrack(1, cover: 'https://p1.music.126.net/1.jpg?param=200y200'),
+        ncmTrack(2, cover: 'https://p1.music.126.net/2.jpg?param=200y200'),
+      ];
+      final refreshGate = Completer<CacheHit<List<Track>>>();
+      var calls = 0;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) {
+        calls++;
+        if (!refresh) {
+          return Future.value(
+            CacheHit(data: oldTracks, fromCache: true, ageSecs: 30),
+          );
+        }
+        return refreshGate.future;
+      };
+
+      await h.controller.loadPlaylistTracks(p);
+      expect(h.controller.playlistTracksState(p.id).tracks, oldTracks);
+      expect(h.controller.playlistTracksState(p.id).fromCache, isTrue);
+      expect(calls, 2);
+      expect(h.fake.loadPlaylistTracksCalls.map((c) => c.refresh).toList(), [
+        false,
+        true,
+      ]);
+
+      refreshGate.complete(
+        CacheHit(data: freshTracks, fromCache: false, ageSecs: 0),
+      );
+      await pump();
+      expect(h.controller.playlistTracksState(p.id).tracks, freshTracks);
+      expect(h.controller.playlistTracksState(p.id).fromCache, isFalse);
+      await pump();
+      expect(calls, 2);
+    });
+
+    test('歌单曲目：磁盘缓存网易云曲目有有效封面时不额外触发刷新', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(32, trackCount: 2);
+      final cached = [
+        ncmTrack(3, cover: ' https://p1.music.126.net/3.jpg '),
+        ncmTrack(4),
+      ];
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async =>
+          CacheHit(data: cached, fromCache: true, ageSecs: 20);
+
+      await h.controller.loadPlaylistTracks(p);
+      await pump();
+      expect(h.fake.loadPlaylistTracksCalls, hasLength(1));
+      expect(h.fake.loadPlaylistTracksCalls.single.refresh, isFalse);
+      expect(h.controller.playlistTracksState(p.id).tracks, cached);
+    });
+
+    test('歌单曲目：缺封面缓存后台刷新失败保留旧曲目且不循环请求', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(33, trackCount: 2);
+      final cached = [ncmTrack(5), ncmTrack(6)];
+      var calls = 0;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async {
+        calls++;
+        if (!refresh) {
+          return CacheHit(data: cached, fromCache: true, ageSecs: 30);
+        }
+        throw const CoreException('refresh down');
+      };
+
+      await h.controller.loadPlaylistTracks(p);
+      await pump();
+      await pump();
+      expect(calls, 2);
+      expect(h.controller.playlistTracksState(p.id).tracks, cached);
+      expect(h.controller.playlistTracksState(p.id).fromCache, isTrue);
+      await pump();
+      expect(calls, 2);
     });
 
     test('歌单曲目：并发请求按每歌单序号丢弃乱序旧响应', () async {
