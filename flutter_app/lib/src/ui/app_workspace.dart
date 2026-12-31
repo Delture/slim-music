@@ -245,24 +245,38 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
               backgroundColor: palette.canvas,
               body: Stack(
                 children: [
-                  SafeArea(
-                    bottom: false,
-                    child: Column(
-                      children: [
-                        _TopBar(
-                          runtime: widget.runtime,
-                          route: _current,
-                          canPop: _canPop,
-                          chromeStyle: chromeStyle,
-                          onBack: _pop,
-                          onOpenSearch: () => _push(const SearchRoute()),
-                          onOpenSettings: () => _push(const SettingsRoute()),
+                  Column(
+                    children: [
+                      // 桌面端独立顶部窗口标题栏（34px），页面顶栏与内容位于其下方独立排版
+                      DesktopTitleBar(
+                        chromeStyle: chromeStyle,
+                        desktopBridge: widget.runtime.desktopBridge,
+                      ),
+                      Expanded(
+                        child: SafeArea(
+                          top: chromeStyle == DesktopChromeStyle.none,
+                          bottom: false,
+                          child: Column(
+                            children: [
+                              _TopBar(
+                                runtime: widget.runtime,
+                                route: _current,
+                                canPop: _canPop,
+                                hasDesktopTitleBar:
+                                    chromeStyle != DesktopChromeStyle.none,
+                                onBack: _pop,
+                                onOpenSearch: () => _push(const SearchRoute()),
+                                onOpenSettings: () =>
+                                    _push(const SettingsRoute()),
+                              ),
+                              Expanded(
+                                child: _buildAnimatedCurrentPage(context),
+                              ),
+                            ],
+                          ),
                         ),
-                        Expanded(
-                          child: _buildAnimatedCurrentPage(context),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
 
                   // 底部唯一常驻悬浮播放条（随全屏播放页展开平滑退让）
@@ -344,7 +358,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   if (!_queueController.isDismissed)
                     QueueDrawer(
                       runtime: widget.runtime,
-                      bottomInset: _nowPlayingOpen ? 20 : 84,
+                      bottomInset: _nowPlayingOpen ? 24 : 88,
                       animation: _queueController,
                       onClose: () => _setQueueOpen(false),
                     ),
@@ -441,7 +455,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   }
 }
 
-/// 顶栏（轻量浮动 / 通栏）：
+/// 页面顶栏（位于独立桌面窗口标题栏下方）：
 /// - 主页：左侧主页标题 + 右侧搜索胶囊与头像按钮；
 /// - 二级页：左侧返回胶囊 + 当前页标题 + 右侧搜索胶囊与头像按钮。
 class _TopBar extends StatelessWidget {
@@ -449,7 +463,7 @@ class _TopBar extends StatelessWidget {
     required this.runtime,
     required this.route,
     required this.canPop,
-    required this.chromeStyle,
+    required this.hasDesktopTitleBar,
     required this.onBack,
     required this.onOpenSearch,
     required this.onOpenSettings,
@@ -458,7 +472,7 @@ class _TopBar extends StatelessWidget {
   final AppRuntime runtime;
   final WorkspaceRoute route;
   final bool canPop;
-  final DesktopChromeStyle chromeStyle;
+  final bool hasDesktopTitleBar;
   final VoidCallback onBack;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenSettings;
@@ -466,23 +480,18 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final desktopBridge = runtime.desktopBridge;
     final updater = runtime.updateService;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final horizontalPad = width >= 960 ? 36.0 : (width >= 640 ? 24.0 : 16.0);
-        final leftPad = chromeStyle == DesktopChromeStyle.macos
-            ? 80.0
-            : horizontalPad;
-        final rightPad = chromeStyle == DesktopChromeStyle.windows
-            ? 14.0
-            : horizontalPad;
+        final topPad = hasDesktopTitleBar ? 4.0 : 12.0;
         final compact = width < 520;
 
         return Padding(
-          padding: EdgeInsets.fromLTRB(leftPad, 12, rightPad, 10),
+          key: const Key('workspace-top-bar'),
+          padding: EdgeInsets.fromLTRB(horizontalPad, topPad, horizontalPad, 10),
           child: SizedBox(
             height: 44,
             child: Row(
@@ -517,23 +526,16 @@ class _TopBar extends StatelessWidget {
                   const SizedBox(width: 12),
                 ],
                 Expanded(
-                  child: DesktopDragArea(
-                    key: const Key('topbar-drag-area'),
-                    desktopBridge: desktopBridge,
-                    child: SizedBox(
-                      height: 44,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _routeTitle(route),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: canPop
-                              ? Theme.of(context).textTheme.titleMedium
-                              : Theme.of(context).textTheme.headlineMedium
-                                  ?.copyWith(fontSize: compact ? 22 : 25),
-                        ),
-                      ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _routeTitle(route),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: canPop
+                          ? Theme.of(context).textTheme.titleMedium
+                          : Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontSize: compact ? 22 : 25),
                     ),
                   ),
                 ),
@@ -659,11 +661,6 @@ class _TopBar extends StatelessWidget {
                     );
                   },
                 ),
-                if (chromeStyle == DesktopChromeStyle.windows &&
-                    desktopBridge != null) ...[
-                  const SizedBox(width: 10),
-                  WindowsWindowButtons(desktopBridge: desktopBridge),
-                ],
               ],
             ),
           ),

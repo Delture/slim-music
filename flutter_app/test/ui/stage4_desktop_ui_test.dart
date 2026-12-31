@@ -176,7 +176,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const Key('desktop-title-bar')), findsOneWidget);
     expect(find.byKey(const Key('windows-window-buttons')), findsOneWidget);
+
+    // 页面顶栏与操作按钮全部位于独立桌面标题栏下方，不与 Windows 三金刚平齐。
+    final titleBarRect = tester.getRect(find.byKey(const Key('desktop-title-bar')));
+    final topBarRect = tester.getRect(find.byKey(const Key('workspace-top-bar')));
+    final avatarRect = tester.getRect(find.byKey(const Key('topbar-avatar-button')));
+    expect(topBarRect.top, greaterThanOrEqualTo(titleBarRect.bottom));
+    expect(avatarRect.top, greaterThanOrEqualTo(titleBarRect.bottom));
 
     await tester.tap(find.byKey(const Key('win-btn-minimize')));
     await tester.tap(find.byKey(const Key('win-btn-maximize')));
@@ -188,9 +196,9 @@ void main() {
     expect(bridge.hideToTrayCalls, 1);
     expect(find.byTooltip('向下还原'), findsOneWidget);
 
-    // 标题栏拖拽区双击触发最大化/还原。
+    // 独立标题栏拖拽区双击触发最大化/还原。
     final dragAreaCenter = tester.getCenter(
-      find.byKey(const Key('topbar-drag-area')),
+      find.byKey(const Key('desktop-titlebar-drag-area')),
     );
     await tester.tapAt(dragAreaCenter);
     await tester.pump(const Duration(milliseconds: 50));
@@ -198,10 +206,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(bridge.toggleMaximizeCalls, 2);
 
-    // 打开全屏播放页：依然保留 Windows 窗口按钮。
+    // 打开全屏播放页：独立标题栏保留 Windows 窗口按钮，且收起图标位于标题栏下方。
     await tester.tap(find.textContaining('青花瓷').first);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('now-playing-page')), findsOneWidget);
+    final npTitleBar = find.descendant(
+      of: find.byKey(const Key('now-playing-page')),
+      matching: find.byKey(const Key('desktop-title-bar')),
+    );
+    expect(npTitleBar, findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const Key('now-playing-page')),
@@ -209,6 +222,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    final npCloseRect = tester.getRect(find.byKey(const Key('np-close-button')));
+    expect(npCloseRect.top, greaterThanOrEqualTo(tester.getRect(npTitleBar).bottom));
 
     await tester.pumpWidget(const SizedBox.shrink());
     unawaited(runtime.dispose());

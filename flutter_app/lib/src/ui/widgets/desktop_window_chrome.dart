@@ -53,14 +53,79 @@ class DesktopDragArea extends StatelessWidget {
   }
 }
 
+/// 独立桌面窗口标题栏（高 34px）：
+/// - macOS：完整承载左侧红绿灯安全区 + 全宽窗口拖拽/双击最大化，右侧不放任何页面操作按钮；
+/// - Windows：全宽窗口拖拽/双击最大化 + 最右侧仅放置原生风格最小化/最大化/关闭三金刚；
+/// - Android / 非桌面（[DesktopChromeStyle.none]）：不占任何高度。
+///
+/// 页面顶栏（标题/返回/搜索/头像）与全屏播放页内容统一排布在 [DesktopTitleBar] 下方，
+/// 彻底避免页面操作按钮与红绿灯或 Windows 三金刚平齐。
+class DesktopTitleBar extends StatelessWidget {
+  const DesktopTitleBar({
+    super.key,
+    required this.chromeStyle,
+    required this.desktopBridge,
+    this.onDarkBackdrop = false,
+  });
+
+  static const double height = 34.0;
+  static const double macosTrafficLightsWidth = 78.0;
+
+  final DesktopChromeStyle chromeStyle;
+  final DesktopBridge? desktopBridge;
+
+  /// 当标题栏覆盖在深色流光背景（如沉浸播放页）之上时，强制 Windows 三金刚使用高对比浅色。
+  final bool onDarkBackdrop;
+
+  @override
+  Widget build(BuildContext context) {
+    if (chromeStyle == DesktopChromeStyle.none) {
+      return const SizedBox.shrink();
+    }
+
+    return SizedBox(
+      key: const Key('desktop-title-bar'),
+      height: height,
+      width: double.infinity,
+      child: Row(
+        children: [
+          if (chromeStyle == DesktopChromeStyle.macos)
+            const SizedBox(
+              key: Key('macos-traffic-lights-inset'),
+              width: macosTrafficLightsWidth,
+            ),
+          Expanded(
+            child: DesktopDragArea(
+              key: const Key('desktop-titlebar-drag-area'),
+              desktopBridge: desktopBridge,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          if (chromeStyle == DesktopChromeStyle.windows &&
+              desktopBridge != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: WindowsWindowButtons(
+                desktopBridge: desktopBridge!,
+                onDarkBackdrop: onDarkBackdrop,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Windows 无边框窗口右上角克制原生控制按钮组（最小化 / 最大化还原 / 关闭隐藏到托盘）。
 class WindowsWindowButtons extends StatefulWidget {
   const WindowsWindowButtons({
     super.key,
     required this.desktopBridge,
+    this.onDarkBackdrop = false,
   });
 
   final DesktopBridge desktopBridge;
+  final bool onDarkBackdrop;
 
   @override
   State<WindowsWindowButtons> createState() => _WindowsWindowButtonsState();
@@ -107,6 +172,16 @@ class _WindowsWindowButtonsState extends State<WindowsWindowButtons> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final foreground = widget.onDarkBackdrop
+        ? Colors.white.withValues(alpha: 0.84)
+        : palette.textSecondary;
+    final hoverForeground = widget.onDarkBackdrop
+        ? Colors.white
+        : palette.textPrimary;
+    final hoverBackground = widget.onDarkBackdrop
+        ? Colors.white.withValues(alpha: 0.14)
+        : palette.surfaceRaised.withValues(alpha: 0.82);
+
     return Row(
       key: const Key('windows-window-buttons'),
       mainAxisSize: MainAxisSize.min,
@@ -116,9 +191,9 @@ class _WindowsWindowButtonsState extends State<WindowsWindowButtons> {
           tooltip: '最小化',
           icon: Icons.remove_rounded,
           iconSize: 16,
-          foreground: palette.textSecondary,
-          hoverForeground: palette.textPrimary,
-          hoverBackground: palette.surfaceRaised.withValues(alpha: 0.72),
+          foreground: foreground,
+          hoverForeground: hoverForeground,
+          hoverBackground: hoverBackground,
           onTap: () => unawaited(
             widget.desktopBridge.minimize().catchError((Object _) {}),
           ),
@@ -131,9 +206,9 @@ class _WindowsWindowButtonsState extends State<WindowsWindowButtons> {
               ? Icons.filter_none_rounded
               : Icons.crop_square_rounded,
           iconSize: _maximized ? 13 : 15,
-          foreground: palette.textSecondary,
-          hoverForeground: palette.textPrimary,
-          hoverBackground: palette.surfaceRaised.withValues(alpha: 0.72),
+          foreground: foreground,
+          hoverForeground: hoverForeground,
+          hoverBackground: hoverBackground,
           onTap: () => unawaited(
             widget.desktopBridge.toggleMaximize().catchError((Object _) {}),
           ),
@@ -144,7 +219,7 @@ class _WindowsWindowButtonsState extends State<WindowsWindowButtons> {
           tooltip: '隐藏到托盘',
           icon: Icons.close_rounded,
           iconSize: 16,
-          foreground: palette.textSecondary,
+          foreground: foreground,
           hoverForeground: Colors.white,
           hoverBackground: const Color(0xFFC42B1C),
           onTap: () => unawaited(

@@ -162,10 +162,10 @@ void main() {
         final capsuleFinder = find.byKey(const Key('desktop-player-capsule'));
         expect(capsuleFinder, findsOneWidget);
         final rect = tester.getRect(capsuleFinder);
-        expect(rect.height, closeTo(56.0, 0.5));
-        expect(rect.width, inInclusiveRange(580.0, 760.0));
+        expect(rect.height, inInclusiveRange(58.0, 60.0));
+        expect(rect.width, inInclusiveRange(620.0, 780.0));
         if (size.width >= 1000) {
-          expect(rect.width, inInclusiveRange(680.0, 760.0));
+          expect(rect.width, inInclusiveRange(680.0, 780.0));
         }
       } else {
         expect(find.byKey(const Key('mobile-player-bar')), findsOneWidget);

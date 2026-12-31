@@ -11,10 +11,13 @@ import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
+import 'apple_media_icons.dart';
 
-/// 底部唯一常驻悬浮播放条：
-/// - 桌面端（>= 720px）：选项二紧凑均衡三段式 Liquid Glass 胶囊（680–760px × 56px）；
-/// - 移动端（< 720px）：单条迷你悬浮播放条（封面 + 歌名/歌手 + 播放暂停/下一首 + 底部细进度线）。
+/// 底部唯一常驻悬浮播放条（全面对标 Apple Music 液态玻璃长胶囊规范）：
+/// - 桌面端（>= 720px）：高 60px、全圆角长胶囊（自适应宽 680–780px，窄窗安全回缩），
+///   无播放键实体圆盘底色，高对比大粗实纯白（深色）/深炭黑（浅色）媒体图标；
+/// - 移动端（< 720px）：高 58px、全圆角长胶囊（`BorderRadius.circular(999)`），
+///   同心高圆角封面 + 歌名/歌手 + 无底盘大粗实播放/下一首图标 + 贴边纤细进度轨。
 class FloatingPlayerBar extends StatefulWidget {
   const FloatingPlayerBar({
     super.key,
@@ -102,7 +105,7 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
                 liked: liked,
               );
             }
-            return _buildMobileMiniBar(
+            return _buildMobileCapsule(
               context: context,
               playback: playback,
               track: track,
@@ -122,8 +125,15 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
   }) {
     final palette = context.palette;
     final hasQueue = playback.queue.isNotEmpty;
-    final capsuleWidth = (maxWidth - 32).clamp(580.0, 756.0);
-    final showInlineVolumeSlider = capsuleWidth >= 700;
+    final capsuleWidth = (maxWidth - 32).clamp(620.0, 772.0);
+    final showInlineVolumeSlider = capsuleWidth >= 716;
+
+    // Apple Music 高对比前景体系：深色玻璃纯白，浅色玻璃深炭黑
+    final primaryInk = palette.isDark ? Colors.white : const Color(0xFF141418);
+    final secondaryInk = primaryInk.withValues(
+      alpha: palette.isDark ? 0.66 : 0.62,
+    );
+    final disabledInk = primaryInk.withValues(alpha: 0.30);
 
     final durationMs = playback.duration.inMilliseconds;
     final positionMs = playback.position.inMilliseconds;
@@ -142,200 +152,246 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
         child: SizedBox(
           key: const Key('desktop-player-capsule'),
           width: capsuleWidth,
-          height: 56,
+          height: 60,
           child: LiquidGlassSurface(
             borderRadius: const BorderRadius.all(Radius.circular(999)),
-            bevel: 16,
+            bevel: 18,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             child: Material(
               type: MaterialType.transparency,
               child: Row(
                 children: [
-                // 左段：播控按钮组（随机 / 上一首 / 播放暂停 / 下一首 / 循环）
-                _BarIconButton(
-                  tooltip: playback.shuffle ? '关闭随机播放' : '随机播放',
-                  icon: Icons.shuffle_rounded,
-                  size: 16,
-                  active: playback.shuffle,
-                  onPressed: widget.runtime.playback.toggleShuffle,
-                ),
-                _BarIconButton(
-                  tooltip: '上一首',
-                  icon: Icons.skip_previous_rounded,
-                  size: 20,
-                  onPressed: hasQueue ? widget.runtime.playback.prev : null,
-                ),
-                _PlayPauseButton(
-                  playing: playback.playing,
-                  loading: playback.loading || playback.buffering,
-                  enabled: hasQueue,
-                  onPressed: hasQueue
-                      ? () => unawaited(widget.runtime.playback.togglePlay())
-                      : null,
-                ),
-                _BarIconButton(
-                  tooltip: '下一首',
-                  icon: Icons.skip_next_rounded,
-                  size: 20,
-                  onPressed: hasQueue
-                      ? () => widget.runtime.playback.next()
-                      : null,
-                ),
-                _BarIconButton(
-                  tooltip: _repeatTooltip(playback.repeat),
-                  icon: playback.repeat == RepeatMode.one
-                      ? Icons.repeat_one_rounded
-                      : Icons.repeat_rounded,
-                  size: 16,
-                  active: playback.repeat != RepeatMode.off,
-                  onPressed: widget.runtime.playback.cycleRepeat,
-                ),
-
-                const SizedBox(width: 12),
-
-                // 中段：居中圆角封面 + 单行歌名/歌手 + 紧凑进度条
-                Expanded(
-                  child: Row(
-                    children: [
-                      Tooltip(
-                        message: track == null ? '播放详情' : '展开全屏播放页',
-                        child: InkWell(
-                          onTap: track == null ? null : widget.onOpenNowPlaying,
-                          borderRadius: BorderRadius.circular(8),
-                          child: CoverArt(
-                            source: track?.cover,
-                            size: 38,
-                            borderRadius: 7,
-                            heroTag: widget.enableCoverHero && track != null
-                                ? 'np-cover-${track.id}'
-                                : null,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            InkWell(
-                              onTap:
-                                  track == null ? null : widget.onOpenNowPlaying,
-                              borderRadius: BorderRadius.circular(4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      _trackHeadline(track),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: track == null
-                                            ? palette.textTertiary
-                                            : palette.textPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${formatTime(displayPos)} / ${formatTime(playback.duration)}',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: palette.textTertiary,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            if (playback.error.isNotEmpty)
-                              Text(
-                                playback.error,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              )
-                            else
-                              _CompactSeekBar(
-                                value: displayProgress,
-                                enabled: hasQueue && durationMs > 0,
-                                onChangeStart: (v) =>
-                                    setState(() => _draggingProgress = v),
-                                onChanged: (v) =>
-                                    setState(() => _draggingProgress = v),
-                                onChangeEnd: (v) {
-                                  setState(() => _draggingProgress = null);
-                                  _commitSeek(playback, v);
-                                },
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(width: 10),
-
-                // 右段：红心 + 播放队列 + 音量控制
-                _BarIconButton(
-                  tooltip: track?.source == TrackSource.netease
-                      ? (liked ? '取消喜欢' : '喜欢')
-                      : '仅网易云曲目支持红心',
-                  icon: liked
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  size: 17,
-                  active: liked,
-                  onPressed: track != null &&
-                          track.source == TrackSource.netease &&
-                          track.ncmId != null
-                      ? () => unawaited(_toggleLike(track))
-                      : null,
-                ),
-                _BarIconButton(
-                  tooltip: widget.queueOpen ? '收起播放队列' : '播放队列',
-                  icon: Icons.queue_music_rounded,
-                  size: 18,
-                  active: widget.queueOpen,
-                  onPressed: widget.onToggleQueue,
-                ),
-                _BarIconButton(
-                  tooltip: playback.volume <= 0.001 ? '取消静音' : '静音',
-                  icon: _volumeIcon(playback.volume),
-                  size: 17,
-                  onPressed: () => _toggleMute(playback),
-                ),
-                if (showInlineVolumeSlider)
-                  SizedBox(
-                    width: 66,
-                    child: SliderTheme(
-                      data: Theme.of(context).sliderTheme.copyWith(
-                        trackHeight: 2.5,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 4.5,
-                        ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 10,
-                        ),
-                      ),
-                      child: Slider(
-                        value: playback.volume.clamp(0.0, 1.0),
-                        onChanged: (v) =>
-                            unawaited(widget.runtime.playback.setVolume(v)),
-                      ),
+                  // 左段：Apple Music 风格粗实播控组（随机 / 上一首 / 播放暂停 / 下一首 / 循环）
+                  _CapsuleControlButton(
+                    tooltip: playback.shuffle ? '关闭随机播放' : '随机播放',
+                    hitSize: 32,
+                    onPressed: widget.runtime.playback.toggleShuffle,
+                    child: Icon(
+                      Icons.shuffle_rounded,
+                      size: 19,
+                      color: playback.shuffle ? palette.accent : secondaryInk,
                     ),
                   ),
-              ],
-            ),
+                  _CapsuleControlButton(
+                    tooltip: '上一首',
+                    hitSize: 36,
+                    onPressed: hasQueue ? widget.runtime.playback.prev : null,
+                    child: AppleSkipPrevIcon(
+                      size: 22,
+                      color: hasQueue ? primaryInk : disabledInk,
+                    ),
+                  ),
+                  _BarePlayPauseButton(
+                    key: const Key('player-bar-play-pause'),
+                    playing: playback.playing,
+                    loading: playback.loading || playback.buffering,
+                    enabled: hasQueue,
+                    iconSize: 28,
+                    hitSize: 40,
+                    color: hasQueue ? primaryInk : disabledInk,
+                    onPressed: hasQueue
+                        ? () => unawaited(widget.runtime.playback.togglePlay())
+                        : null,
+                  ),
+                  _CapsuleControlButton(
+                    tooltip: '下一首',
+                    hitSize: 36,
+                    onPressed: hasQueue
+                        ? () => widget.runtime.playback.next()
+                        : null,
+                    child: AppleSkipNextIcon(
+                      size: 22,
+                      color: hasQueue ? primaryInk : disabledInk,
+                    ),
+                  ),
+                  _CapsuleControlButton(
+                    tooltip: _repeatTooltip(playback.repeat),
+                    hitSize: 32,
+                    onPressed: widget.runtime.playback.cycleRepeat,
+                    child: Icon(
+                      playback.repeat == RepeatMode.one
+                          ? Icons.repeat_one_rounded
+                          : Icons.repeat_rounded,
+                      size: 19,
+                      color: playback.repeat != RepeatMode.off
+                          ? palette.accent
+                          : secondaryInk,
+                    ),
+                  ),
+
+                  const SizedBox(width: 12),
+
+                  // 中段：圆角封面 + 单行歌名/歌手与等宽时间 + 纤细无球进度轨
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Tooltip(
+                          message: track == null ? '播放详情' : '展开全屏播放页',
+                          child: InkWell(
+                            onTap:
+                                track == null ? null : widget.onOpenNowPlaying,
+                            borderRadius: BorderRadius.circular(9),
+                            child: CoverArt(
+                              source: track?.cover,
+                              size: 40,
+                              borderRadius: 9,
+                              heroTag: widget.enableCoverHero && track != null
+                                  ? 'np-cover-${track.id}'
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              InkWell(
+                                onTap: track == null
+                                    ? null
+                                    : widget.onOpenNowPlaying,
+                                borderRadius: BorderRadius.circular(4),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _trackHeadline(track),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: track == null
+                                              ? secondaryInk
+                                              : primaryInk,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${formatTime(displayPos)} / ${formatTime(playback.duration)}',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: secondaryInk,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              if (playback.error.isNotEmpty)
+                                Text(
+                                  playback.error,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                )
+                              else
+                                _CompactSeekBar(
+                                  value: displayProgress,
+                                  enabled: hasQueue && durationMs > 0,
+                                  activeColor: primaryInk.withValues(
+                                    alpha: palette.isDark ? 0.92 : 0.85,
+                                  ),
+                                  trackColor: primaryInk.withValues(
+                                    alpha: palette.isDark ? 0.20 : 0.16,
+                                  ),
+                                  onChangeStart: (v) =>
+                                      setState(() => _draggingProgress = v),
+                                  onChanged: (v) =>
+                                      setState(() => _draggingProgress = v),
+                                  onChangeEnd: (v) {
+                                    setState(() => _draggingProgress = null);
+                                    _commitSeek(playback, v);
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(width: 10),
+
+                  // 右段：红心 + 播放队列 + 音量控制（高对比清晰图标）
+                  _CapsuleControlButton(
+                    tooltip: track?.source == TrackSource.netease
+                        ? (liked ? '取消喜欢' : '喜欢')
+                        : '仅网易云曲目支持红心',
+                    hitSize: 34,
+                    onPressed: track != null &&
+                            track.source == TrackSource.netease &&
+                            track.ncmId != null
+                        ? () => unawaited(_toggleLike(track))
+                        : null,
+                    child: Icon(
+                      liked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 20,
+                      color: track != null &&
+                              track.source == TrackSource.netease &&
+                              track.ncmId != null
+                          ? (liked ? palette.accent : primaryInk.withValues(alpha: 0.82))
+                          : disabledInk,
+                    ),
+                  ),
+                  _CapsuleControlButton(
+                    tooltip: widget.queueOpen ? '收起播放队列' : '播放队列',
+                    hitSize: 34,
+                    onPressed: widget.onToggleQueue,
+                    child: Icon(
+                      Icons.queue_music_rounded,
+                      size: 21,
+                      color: widget.queueOpen
+                          ? palette.accent
+                          : primaryInk.withValues(alpha: 0.88),
+                    ),
+                  ),
+                  _CapsuleControlButton(
+                    tooltip: playback.volume <= 0.001 ? '取消静音' : '静音',
+                    hitSize: 34,
+                    onPressed: () => _toggleMute(playback),
+                    child: Icon(
+                      _volumeIcon(playback.volume),
+                      size: 20,
+                      color: primaryInk.withValues(alpha: 0.86),
+                    ),
+                  ),
+                  if (showInlineVolumeSlider)
+                    SizedBox(
+                      width: 62,
+                      child: SliderTheme(
+                        data: Theme.of(context).sliderTheme.copyWith(
+                          trackHeight: 3,
+                          activeTrackColor: primaryInk.withValues(alpha: 0.88),
+                          inactiveTrackColor: primaryInk.withValues(alpha: 0.22),
+                          thumbColor: primaryInk,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 4.5,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 10,
+                          ),
+                        ),
+                        child: Slider(
+                          value: playback.volume.clamp(0.0, 1.0),
+                          onChanged: (v) =>
+                              unawaited(widget.runtime.playback.setVolume(v)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -343,7 +399,7 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
     );
   }
 
-  Widget _buildMobileMiniBar({
+  Widget _buildMobileCapsule({
     required BuildContext context,
     required PlaybackState playback,
     required Track? track,
@@ -355,42 +411,49 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
         ? (playback.position.inMilliseconds / durationMs).clamp(0.0, 1.0)
         : 0.0;
 
+    final primaryInk = palette.isDark ? Colors.white : const Color(0xFF141418);
+    final secondaryInk = primaryInk.withValues(
+      alpha: palette.isDark ? 0.68 : 0.64,
+    );
+    final disabledInk = primaryInk.withValues(alpha: 0.30);
+
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          12,
+          14,
           0,
-          12,
-          math.max(12, MediaQuery.paddingOf(context).bottom + 6),
+          14,
+          math.max(12, MediaQuery.paddingOf(context).bottom + 8),
         ),
         child: SizedBox(
           key: const Key('mobile-player-bar'),
-          height: 60,
+          height: 58,
           width: double.infinity,
           child: LiquidGlassSurface(
-            borderRadius: const BorderRadius.all(Radius.circular(20)),
-            bevel: 12,
+            borderRadius: const BorderRadius.all(Radius.circular(999)),
+            bevel: 17,
             child: Stack(
               children: [
                 Material(
                   type: MaterialType.transparency,
                   child: InkWell(
                     onTap: track == null ? null : widget.onOpenNowPlaying,
-                    borderRadius: const BorderRadius.all(Radius.circular(20)),
+                    borderRadius: const BorderRadius.all(Radius.circular(999)),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      padding: const EdgeInsets.fromLTRB(8, 0, 10, 0),
                       child: Row(
                         children: [
+                          // 21px 同心高圆角封面，严丝合缝贴合 58px 胶囊左侧半圆弧度
                           CoverArt(
                             source: track?.cover,
                             size: 42,
-                            borderRadius: 9,
+                            borderRadius: 21,
                             heroTag: widget.enableCoverHero && track != null
                                 ? 'np-cover-${track.id}'
                                 : null,
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 11),
                           Expanded(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -405,14 +468,14 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
                                     color: track == null
-                                        ? palette.textTertiary
-                                        : palette.textPrimary,
+                                        ? secondaryInk
+                                        : primaryInk,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
+                                const SizedBox(height: 1.5),
                                 Text(
                                   playback.error.isNotEmpty
                                       ? playback.error
@@ -425,52 +488,66 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
                                     color: playback.error.isNotEmpty
                                         ? Theme.of(context).colorScheme.error
-                                        : palette.textSecondary,
+                                        : secondaryInk,
                                   ),
                                 ),
                               ],
                             ),
                           ),
                           const SizedBox(width: 4),
-                          _PlayPauseButton(
+                          _BarePlayPauseButton(
+                            key: const Key('player-bar-play-pause'),
                             playing: playback.playing,
                             loading: playback.loading || playback.buffering,
                             enabled: hasQueue,
+                            iconSize: 28,
+                            hitSize: 42,
+                            color: hasQueue ? primaryInk : disabledInk,
                             onPressed: hasQueue
                                 ? () => unawaited(
                                     widget.runtime.playback.togglePlay(),
                                   )
                                 : null,
                           ),
-                          _BarIconButton(
+                          _CapsuleControlButton(
                             tooltip: '下一首',
-                            icon: Icons.skip_next_rounded,
-                            size: 21,
+                            hitSize: 40,
                             onPressed: hasQueue
                                 ? () => widget.runtime.playback.next()
                                 : null,
+                            child: AppleSkipNextIcon(
+                              size: 24,
+                              color: hasQueue ? primaryInk : disabledInk,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
                 ),
-                // 底部细进度线
+                // 底部贴边纤细进度轨：严格避开胶囊左右 29px 半圆弧端区
                 Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 1.5,
+                  left: 30,
+                  right: 30,
+                  bottom: 2.5,
                   child: IgnorePointer(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(99),
                       child: SizedBox(
-                        height: 2.5,
+                        height: 2.2,
                         child: LinearProgressIndicator(
                           value: progress,
-                          backgroundColor: palette.borderSubtle,
-                          valueColor: AlwaysStoppedAnimation(palette.accent),
+                          backgroundColor: primaryInk.withValues(
+                            alpha: palette.isDark ? 0.14 : 0.12,
+                          ),
+                          valueColor: AlwaysStoppedAnimation(
+                            primaryInk.withValues(
+                              alpha: palette.isDark ? 0.85 : 0.78,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -504,58 +581,69 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
   }
 }
 
-class _PlayPauseButton extends StatelessWidget {
-  const _PlayPauseButton({
+/// 无背景圆盘的 Apple Music 风格播放/暂停主按钮：
+/// 静息态完全透明无底盘，仅在悬停/按压时给出轻量柔和圆光与弹性微缩反馈。
+class _BarePlayPauseButton extends StatelessWidget {
+  const _BarePlayPauseButton({
+    super.key,
     required this.playing,
     required this.loading,
     required this.enabled,
+    required this.iconSize,
+    required this.hitSize,
+    required this.color,
     required this.onPressed,
   });
 
   final bool playing;
   final bool loading;
   final bool enabled;
+  final double iconSize;
+  final double hitSize;
+  final Color color;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final palette = context.palette;
     return Tooltip(
       message: playing ? '暂停' : '播放',
       child: SlimPressable(
         enabled: enabled,
-        pressedScale: 0.93,
+        pressedScale: 0.86,
         child: Material(
-          color: enabled ? palette.textPrimary : palette.surfaceRaised,
-          shape: const CircleBorder(),
+          type: MaterialType.transparency,
           child: InkWell(
             onTap: onPressed,
             customBorder: const CircleBorder(),
+            hoverColor: color.withValues(alpha: 0.10),
+            splashColor: color.withValues(alpha: 0.16),
+            highlightColor: color.withValues(alpha: 0.12),
             child: SizedBox(
-              width: 34,
-              height: 34,
+              width: hitSize,
+              height: hitSize,
               child: Center(
                 child: SlimPlayIconSwitcher(
                   child: loading
                       ? SizedBox(
                           key: const ValueKey('loading'),
-                          width: 14,
-                          height: 14,
+                          width: iconSize * 0.72,
+                          height: iconSize * 0.72,
                           child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color:
-                                enabled ? palette.canvas : palette.textTertiary,
+                            strokeWidth: 2.4,
+                            color: color,
                           ),
                         )
-                      : Icon(
-                          playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          key: ValueKey(playing ? 'pause' : 'play'),
-                          size: 20,
-                          color:
-                              enabled ? palette.canvas : palette.textTertiary,
-                        ),
+                      : playing
+                          ? ApplePauseIcon(
+                              key: const ValueKey('pause'),
+                              size: iconSize,
+                              color: color,
+                            )
+                          : ApplePlayIcon(
+                              key: const ValueKey('play'),
+                              size: iconSize,
+                              color: color,
+                            ),
                 ),
               ),
             ),
@@ -566,43 +654,39 @@ class _PlayPauseButton extends StatelessWidget {
   }
 }
 
-class _BarIconButton extends StatelessWidget {
-  const _BarIconButton({
+class _CapsuleControlButton extends StatelessWidget {
+  const _CapsuleControlButton({
     required this.tooltip,
-    required this.icon,
-    required this.size,
+    required this.hitSize,
     required this.onPressed,
-    this.active = false,
+    required this.child,
   });
 
   final String tooltip;
-  final IconData icon;
-  final double size;
+  final double hitSize;
   final VoidCallback? onPressed;
-  final bool active;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final palette = context.palette;
-    final color = onPressed == null
-        ? palette.textTertiary.withValues(alpha: 0.45)
-        : (active ? palette.accent : palette.textSecondary);
+    final hoverBase = context.palette.isDark ? Colors.white : Colors.black;
     return Tooltip(
       message: tooltip,
       child: SlimPressable(
         enabled: onPressed != null,
-        pressedScale: 0.90,
+        pressedScale: 0.88,
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
             onTap: onPressed,
             customBorder: const CircleBorder(),
+            hoverColor: hoverBase.withValues(alpha: 0.09),
+            splashColor: hoverBase.withValues(alpha: 0.14),
+            highlightColor: hoverBase.withValues(alpha: 0.10),
             child: SizedBox(
-              width: 30,
-              height: 30,
-              child: Center(
-                child: Icon(icon, size: size, color: color),
-              ),
+              width: hitSize,
+              height: hitSize,
+              child: Center(child: child),
             ),
           ),
         ),
@@ -611,11 +695,13 @@ class _BarIconButton extends StatelessWidget {
   }
 }
 
-/// 紧凑水平进度条：支持点击与拖拽 seek，悬停不跳动布局。
-class _CompactSeekBar extends StatelessWidget {
+/// 紧凑水平进度条（Apple Music 风格纤细无常驻圆球）：支持点击与拖拽 seek，悬停/拖动微增粗高光。
+class _CompactSeekBar extends StatefulWidget {
   const _CompactSeekBar({
     required this.value,
     required this.enabled,
+    required this.activeColor,
+    required this.trackColor,
     required this.onChangeStart,
     required this.onChanged,
     required this.onChangeEnd,
@@ -623,57 +709,90 @@ class _CompactSeekBar extends StatelessWidget {
 
   final double value;
   final bool enabled;
+  final Color activeColor;
+  final Color trackColor;
   final ValueChanged<double> onChangeStart;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        double ratioFor(Offset localPos) =>
-            width <= 0 ? 0.0 : (localPos.dx / width).clamp(0.0, 1.0);
+  State<_CompactSeekBar> createState() => _CompactSeekBarState();
+}
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled
-              ? (details) => onChangeEnd(ratioFor(details.localPosition))
-              : null,
-          onHorizontalDragStart: enabled
-              ? (details) => onChangeStart(ratioFor(details.localPosition))
-              : null,
-          onHorizontalDragUpdate: enabled
-              ? (details) => onChanged(ratioFor(details.localPosition))
-              : null,
-          onHorizontalDragEnd: enabled ? (_) => onChangeEnd(value) : null,
-          child: SizedBox(
-            height: 14,
-            child: Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: SizedBox(
-                  height: 3.5,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(color: palette.borderStrong),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: value.clamp(0.0, 1.0),
-                        child: ColoredBox(
-                          color: enabled ? palette.accent : palette.textTertiary,
+class _CompactSeekBarState extends State<_CompactSeekBar> {
+  bool _hovered = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final emphasized = widget.enabled && (_hovered || _dragging);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          double ratioFor(Offset localPos) =>
+              width <= 0 ? 0.0 : (localPos.dx / width).clamp(0.0, 1.0);
+
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: widget.enabled
+                ? (details) => widget.onChangeEnd(ratioFor(details.localPosition))
+                : null,
+            onHorizontalDragStart: widget.enabled
+                ? (details) {
+                    setState(() => _dragging = true);
+                    widget.onChangeStart(ratioFor(details.localPosition));
+                  }
+                : null,
+            onHorizontalDragUpdate: widget.enabled
+                ? (details) => widget.onChanged(ratioFor(details.localPosition))
+                : null,
+            onHorizontalDragEnd: widget.enabled
+                ? (_) {
+                    setState(() => _dragging = false);
+                    widget.onChangeEnd(widget.value);
+                  }
+                : null,
+            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            child: SizedBox(
+              height: 14,
+              child: Center(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: AnimatedContainer(
+                    duration: SlimMotion.resolveDuration(
+                      context,
+                      SlimMotion.micro,
+                    ),
+                    curve: SlimMotion.easeOut,
+                    height: emphasized ? 5.0 : 3.5,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: widget.trackColor),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: widget.value.clamp(0.0, 1.0),
+                          child: ColoredBox(
+                            color: widget.enabled
+                                ? widget.activeColor
+                                : widget.trackColor,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

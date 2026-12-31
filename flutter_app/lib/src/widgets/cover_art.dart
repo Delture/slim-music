@@ -11,6 +11,11 @@ const Map<String, String> _neteaseImageHeaders = <String, String>{
   'Referer': 'https://music.163.com/',
 };
 
+/// 若 [url] 属于网易云图片 CDN，则返回所需请求头，否则返回 null。
+Map<String, String>? neteaseImageHeadersFor(String url) {
+  return isNeteaseImageUrl(url) ? _neteaseImageHeaders : null;
+}
+
 /// 判定是否为网易云图片域名（`music.126.net` 及 `*.music.126.net`）。
 bool isNeteaseImageUrl(String url) {
   final raw = url.trim();
