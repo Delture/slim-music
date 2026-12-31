@@ -1,17 +1,34 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 
 import '../bridge/api.dart' as bridge;
 import '../domain/models.dart';
 import 'core_api.dart';
 
+/// Android `content://` 歌词原始字节（base64）；译文可选。
+typedef ContentLyricBytes = ({String lrcB64, String? tlyricB64});
+
+/// 按 URI 读取歌词原始字节；返回 `null` 表示该 URI 无可用歌词。
+typedef ContentLyricReader = Future<ContentLyricBytes?> Function(String uri);
+
+/// 将 base64 编码的歌词字节解析为歌词载荷（译文 sidecar 可选）。
+typedef LocalLyricB64Parser = Future<LyricPayload> Function(
+  String lrcB64, {
+  String? transB64,
+});
+
 /// 生产环境 [CoreApi]：薄封装 FRB 生成的 Rust 绑定，并集中完成
 /// DTO <-> 领域模型转换、错误归一为 [CoreException] 与资源释放。
 ///
 /// 使用前需确保已调用 `await RustLib.init()`（或注入测试用外部库）。
 class RustCoreApi implements CoreApi, LibraryCoreApi {
-  RustCoreApi._(this._handle) {
+  RustCoreApi._(
+    this._handle, {
+    this._readContentLyric,
+    this._parseContentLyricB64,
+  }) {
     _librarySubscription = _handle.subscribeLibraryUpdates().listen(
       (dto) {
         if (_disposed) return;
@@ -34,7 +51,22 @@ class RustCoreApi implements CoreApi, LibraryCoreApi {
     );
   }
 
+  /// 仅用于纯 Dart 单测注入句柄与歌词回调。
+  @visibleForTesting
+  factory RustCoreApi.forTesting({
+    required bridge.CoreHandle handle,
+    ContentLyricReader? readContentLyric,
+    LocalLyricB64Parser? parseContentLyricB64,
+  }) =>
+      RustCoreApi._(
+        handle,
+        readContentLyric: readContentLyric,
+        parseContentLyricB64: parseContentLyricB64,
+      );
+
   final bridge.CoreHandle _handle;
+  final ContentLyricReader? _readContentLyric;
+  final LocalLyricB64Parser? _parseContentLyricB64;
   final StreamController<LibraryUpdate> _libraryUpdates =
       StreamController<LibraryUpdate>.broadcast();
   final Completer<void> _libraryStreamDone = Completer<void>();
@@ -46,13 +78,19 @@ class RustCoreApi implements CoreApi, LibraryCoreApi {
     required String dataDir,
     required String cacheBaseDir,
     bool watchLocalFolders = true,
+    ContentLyricReader? readContentLyric,
+    LocalLyricB64Parser? parseContentLyricB64,
   }) async {
     final handle = await _guard(() => bridge.openCore(
           dataDir: dataDir,
           cacheBaseDir: cacheBaseDir,
           watchLocalFolders: watchLocalFolders,
         ));
-    return RustCoreApi._(handle);
+    return RustCoreApi._(
+      handle,
+      readContentLyric: readContentLyric,
+      parseContentLyricB64: parseContentLyricB64,
+    );
   }
 
   // ==================== 设置与播放会话 ====================
@@ -136,13 +174,59 @@ class RustCoreApi implements CoreApi, LibraryCoreApi {
   @override
   Future<LyricPayload> loadLocalLyric(String path) => _guard(() async {
         if (path.startsWith('content://')) {
-          throw const CoreException(
-            'Android content:// 歌词路径需由宿主读取后解析，不能直接传给 Rust 核心',
+          return _loadContentLyric(
+            path,
+            readContentLyric: _readContentLyric,
+            parseContentLyricB64: _parseContentLyricB64,
           );
         }
         final dto = await _handle.getLocalLyricFile(path: path);
         return _lyricFromDto(dto);
       });
+
+  /// 仅用于纯 Dart 单测验证 `content://` 歌词读取与解析链路。
+  @visibleForTesting
+  static Future<LyricPayload> loadContentLyric(
+    String uri, {
+    ContentLyricReader? readContentLyric,
+    LocalLyricB64Parser? parseContentLyricB64,
+  }) =>
+      _guard(
+        () => _loadContentLyric(
+          uri,
+          readContentLyric: readContentLyric,
+          parseContentLyricB64: parseContentLyricB64,
+        ),
+      );
+
+  static Future<LyricPayload> _loadContentLyric(
+    String uri, {
+    ContentLyricReader? readContentLyric,
+    LocalLyricB64Parser? parseContentLyricB64,
+  }) async {
+    if (readContentLyric == null) {
+      throw const CoreException(
+        'Android content:// 歌词路径需由宿主读取后解析，不能直接传给 Rust 核心',
+      );
+    }
+    final bytes = await readContentLyric(uri);
+    if (bytes == null || bytes.lrcB64.isEmpty) {
+      return const LyricPayload(lines: [], raw: '');
+    }
+    final parser = parseContentLyricB64 ?? _parseLocalLyricB64;
+    return parser(bytes.lrcB64, transB64: bytes.tlyricB64);
+  }
+
+  static Future<LyricPayload> _parseLocalLyricB64(
+    String lrcB64, {
+    String? transB64,
+  }) async {
+    final dto = await bridge.parseLocalLyricB64(
+      lrcB64: lrcB64,
+      transB64: transB64,
+    );
+    return _lyricFromDto(dto);
+  }
 
   // ==================== 认证 ====================
 

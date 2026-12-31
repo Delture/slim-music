@@ -446,106 +446,141 @@ class _SettingsPageState extends State<SettingsPage> {
 
                 const SizedBox(height: 24),
 
-                // 3. 本地音乐文件夹
+                // 3. 本地音乐
                 const _GroupHeading('本地音乐'),
                 _SettingsGroup(
                   children: [
-                    _SettingsRow(
-                      title: '本地音乐目录',
-                      subtitle: '自动增量索引标签与封面，并实时监听文件增删变化',
-                      trailing: Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: library.localScanning
-                                ? null
-                                : () => unawaited(library.scanLocal()),
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: Text(
-                              library.localScanning ? '扫描中…' : '重新扫描',
-                            ),
+                    if (library.usesAndroidLocalSource)
+                      _SettingsRow(
+                        title: '设备媒体库（MediaStore）',
+                        subtitle: library.localNeedsPermission
+                            ? '尚未授予音频读取权限，授权后自动同步本机音频与专辑封面'
+                            : '已索引 ${library.localTracks.length} 首本地曲目，新增或删除音频时自动刷新',
+                        trailing: FilledButton.icon(
+                          onPressed: library.localScanning
+                              ? null
+                              : () => unawaited(
+                                  library.scanLocal(requestPermission: true),
+                                ),
+                          icon: Icon(
+                            library.localNeedsPermission
+                                ? Icons.lock_open_rounded
+                                : Icons.refresh_rounded,
+                            size: 16,
                           ),
-                          FilledButton.icon(
-                            onPressed: _addFolder,
-                            icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-                            label: const Text('添加目录'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (settings.localFolders.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                        child: Text(
-                          '尚未添加任何本地目录',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: palette.textTertiary,
+                          label: Text(
+                            library.localScanning
+                                ? '扫描中…'
+                                : (library.localNeedsPermission
+                                    ? '授权并扫描'
+                                    : '重新扫描'),
                           ),
                         ),
                       )
-                    else
-                      for (var i = 0; i < settings.localFolders.length; i++)
+                    else ...[
+                      _SettingsRow(
+                        title: '本地音乐目录',
+                        subtitle: '自动增量索引标签与封面，并实时监听文件增删变化',
+                        trailing: Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: library.localScanning
+                                  ? null
+                                  : () => unawaited(library.scanLocal()),
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: Text(
+                                library.localScanning ? '扫描中…' : '重新扫描',
+                              ),
+                            ),
+                            FilledButton.icon(
+                              onPressed: _addFolder,
+                              icon: const Icon(
+                                Icons.create_new_folder_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('添加目录'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (settings.localFolders.isEmpty)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.surfaceRaised,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: palette.borderSubtle),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.folder_outlined,
-                                  size: 18,
-                                  color: palette.textSecondary,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        localBaseName(settings.localFolders[i]),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: palette.textPrimary,
-                                        ),
-                                      ),
-                                      Text(
-                                        settings.localFolders[i],
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: palette.textTertiary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: '移除目录',
-                                  icon: Icon(
-                                    Icons.close_rounded,
-                                    size: 17,
-                                    color: palette.textTertiary,
-                                  ),
-                                  onPressed: () => unawaited(_removeFolder(i)),
-                                ),
-                              ],
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          child: Text(
+                            '尚未添加任何本地目录',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: palette.textTertiary,
                             ),
                           ),
-                        ),
+                        )
+                      else
+                        for (var i = 0; i < settings.localFolders.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.surfaceRaised,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: palette.borderSubtle),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.folder_outlined,
+                                    size: 18,
+                                    color: palette.textSecondary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          localBaseName(
+                                            settings.localFolders[i],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: palette.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          settings.localFolders[i],
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: palette.textTertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '移除目录',
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      size: 17,
+                                      color: palette.textTertiary,
+                                    ),
+                                    onPressed: () =>
+                                        unawaited(_removeFolder(i)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                    ],
                   ],
                 ),
 

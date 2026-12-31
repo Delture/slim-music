@@ -569,20 +569,39 @@ class _HomePageState extends State<HomePage> {
         );
       }
     } else if (localTracks.isEmpty) {
-      final hasFolders = session.settings.localFolders.isNotEmpty;
-      body = _EmptyInlineCard(
-        icon: Icons.folder_open_rounded,
-        title: hasFolders ? '所选目录暂未扫描到曲目' : '尚未配置本地音乐目录',
-        subtitle: library.localError.isNotEmpty
-            ? library.localError
-            : (hasFolders
-                ? '确认目录内包含 MP3 / FLAC / M4A / OGG 等音频后重新扫描'
-                : '前往设置添加本地音乐文件夹，即可生成专辑封面墙'),
-        actionLabel: hasFolders ? '立即扫描' : '添加本地目录',
-        onAction: hasFolders
-            ? () => unawaited(library.scanLocal())
-            : () => widget.onNavigate(const SettingsRoute()),
-      );
+      if (library.usesAndroidLocalSource) {
+        final needsPermission = library.localNeedsPermission;
+        body = _EmptyInlineCard(
+          icon: needsPermission
+              ? Icons.lock_open_rounded
+              : Icons.library_music_outlined,
+          title: needsPermission ? '需要音频读取权限' : '暂未发现本机音乐',
+          subtitle: library.localError.isNotEmpty
+              ? library.localError
+              : (needsPermission
+                  ? '授权访问本机音频后即可自动生成专辑、艺人及文件夹封面墙'
+                  : '确认设备媒体库内包含音频文件后点击重新扫描'),
+          actionLabel: needsPermission ? '允许访问音频' : '重新扫描',
+          onAction: () => unawaited(
+            library.scanLocal(requestPermission: true),
+          ),
+        );
+      } else {
+        final hasFolders = session.settings.localFolders.isNotEmpty;
+        body = _EmptyInlineCard(
+          icon: Icons.folder_open_rounded,
+          title: hasFolders ? '所选目录暂未扫描到曲目' : '尚未配置本地音乐目录',
+          subtitle: library.localError.isNotEmpty
+              ? library.localError
+              : (hasFolders
+                  ? '确认目录内包含 MP3 / FLAC / M4A / OGG 等音频后重新扫描'
+                  : '前往设置添加本地音乐文件夹，即可生成专辑封面墙'),
+          actionLabel: hasFolders ? '立即扫描' : '添加本地目录',
+          onAction: hasFolders
+              ? () => unawaited(library.scanLocal())
+              : () => widget.onNavigate(const SettingsRoute()),
+        );
+      }
     } else {
       final grouping = switch (_localTab) {
         HomeLocalTab.album => LocalGrouping.album,
@@ -596,7 +615,11 @@ class _HomePageState extends State<HomePage> {
         HomeLocalTab.folder => LocalDetailKind.folder,
         HomeLocalTab.localPlaylists => LocalDetailKind.album,
       };
-      final groups = groupLocalTracks(localTracks, grouping);
+      final groups = groupLocalTracks(
+        localTracks,
+        grouping,
+        folderOf: library.localFolderOf,
+      );
 
       body = _CoverCardGrid(
         columns: columns,

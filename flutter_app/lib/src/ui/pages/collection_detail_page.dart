@@ -426,7 +426,11 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
             }
           }
         } else {
-          final groups = groupLocalTracks(library.localTracks, route.grouping!);
+          final groups = groupLocalTracks(
+            library.localTracks,
+            route.grouping!,
+            folderOf: library.localFolderOf,
+          );
           LocalGroup? hit;
           for (final g in groups) {
             if (g.key == groupKey) {

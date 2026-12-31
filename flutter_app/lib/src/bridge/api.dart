@@ -25,6 +25,15 @@ Future<CoreHandle> openCore({
   watchLocalFolders: watchLocalFolders,
 );
 
+/// 解析宿主读取的本地歌词原始字节（base64），复用核心层的编码探测与译文 sidecar 合并。
+Future<LyricPayloadDto> parseLocalLyricB64({
+  required String lrcB64,
+  String? transB64,
+}) => RustLib.instance.api.crateApiParseLocalLyricB64(
+  lrcB64: lrcB64,
+  transB64: transB64,
+);
+
 /// 为曲目预计算搜索 / 排序键，保留输入顺序（本机歌单与「我喜欢的音乐」依赖原有顺序）。
 Future<List<LocalTrackDto>> localEnrich({required List<TrackDto> tracks}) =>
     RustLib.instance.api.crateApiLocalEnrich(tracks: tracks);

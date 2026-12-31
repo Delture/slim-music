@@ -8,7 +8,7 @@ use flutter_rust_bridge::frb;
 use slim_core::cache::{CacheHit, CacheStats, PlaySrc};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use slim_core::local::ApplyResult;
-use slim_core::local::LocalTrack;
+use slim_core::local::{lyric_from_b64_pair, LocalTrack};
 use slim_core::local_playlists::LocalPlaylist;
 use slim_core::model::{LyricPayload, Playlist, Profile, Source, Track};
 use slim_core::ncm::QrKey;
@@ -777,6 +777,15 @@ impl CoreHandle {
             Ok(())
         }
     }
+}
+
+/// 解析宿主读取的本地歌词原始字节（base64），复用核心层的编码探测与译文 sidecar 合并。
+pub fn parse_local_lyric_b64(
+    lrc_b64: String,
+    trans_b64: Option<String>,
+) -> LyricPayloadDto {
+    let payload = lyric_from_b64_pair(&lrc_b64, trans_b64.as_deref());
+    LyricPayloadDto::from(&payload)
 }
 
 /// 为曲目预计算搜索 / 排序键，保留输入顺序（本机歌单与「我喜欢的音乐」依赖原有顺序）。

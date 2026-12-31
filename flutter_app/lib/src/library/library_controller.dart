@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/core_api.dart';
 import '../domain/models.dart';
+import 'android_local_source.dart';
 import 'library_query.dart';
 
 /// 网易云歌单曲目的不可变状态快照。
@@ -38,17 +39,25 @@ class LibraryController extends ChangeNotifier {
     required Profile? Function() readProfile,
     required Future<void> Function() refreshProfile,
     required VoidCallback clearLyricCache,
+    AndroidLocalSource? androidLocalSource,
   }) : _core = core,
        _sessionChanges = sessionChanges,
        _readProfile = readProfile,
        _refreshProfile = refreshProfile,
-       _clearLyricCache = clearLyricCache {
+       _clearLyricCache = clearLyricCache,
+       _androidLocalSource = androidLocalSource {
     _lastUserId = _readProfile()?.userId;
     _sessionChanges.addListener(_onSessionChanged);
     _librarySubscription = libraryUpdates.listen(
       _onLibraryUpdate,
       onError: (Object _, StackTrace _) {},
     );
+    if (_androidLocalSource != null) {
+      _androidChangesSubscription = _androidLocalSource.changes.listen(
+        (_) => _onAndroidLibraryChanged(),
+        onError: (Object _, StackTrace _) {},
+      );
+    }
   }
 
   final LibraryCoreApi _core;
@@ -56,16 +65,21 @@ class LibraryController extends ChangeNotifier {
   final Profile? Function() _readProfile;
   final Future<void> Function() _refreshProfile;
   final VoidCallback _clearLyricCache;
+  final AndroidLocalSource? _androidLocalSource;
 
   late final StreamSubscription<LibraryUpdate> _librarySubscription;
+  StreamSubscription<void>? _androidChangesSubscription;
 
   bool _disposed = false;
   int? _lastUserId;
 
   // 本地曲库与本地歌单。
   List<LocalTrack> _localTracks = const <LocalTrack>[];
+  Map<String, String> _localFolders = const <String, String>{};
+  Map<String, int> _localAlbumIds = const <String, int>{};
   bool _localReady = false;
   bool _localScanning = false;
+  bool _localNeedsPermission = false;
   String _localError = '';
   List<LocalPlaylist> _localPlaylists = const <LocalPlaylist>[];
   bool _localPlaylistsLoaded = false;
@@ -73,6 +87,14 @@ class LibraryController extends ChangeNotifier {
   int _localScanToken = 0;
   int _localReloadSeq = 0;
   Future<void>? _scanInflight;
+  int _scanInflightGen = -1;
+  bool _scanInflightQuiet = false;
+  bool _scanInflightRequestsPermission = false;
+  bool _androidPendingQuietRescan = false;
+  bool _androidUpgradePending = false;
+  bool _androidUpgradeQuiet = false;
+  bool _androidUpgradeRequestPermission = false;
+  Completer<void>? _androidUpgradeCompleter;
   final _SerialQueue _localPlaylistQueue = _SerialQueue();
 
   // 网易云账号代际与请求序号。
@@ -122,9 +144,17 @@ class LibraryController extends ChangeNotifier {
   List<LocalTrack> get localTracks => _localTracks;
   bool get localReady => _localReady;
   bool get localScanning => _localScanning;
+  bool get localNeedsPermission => _localNeedsPermission;
   String get localError => _localError;
+  bool get usesAndroidLocalSource => _androidLocalSource != null;
   List<LocalPlaylist> get localPlaylists => _localPlaylists;
   bool get localPlaylistsLoaded => _localPlaylistsLoaded;
+
+  String localFolderOf(LocalTrack track) {
+    final folder = _localFolders[track.track.id];
+    if (folder != null && folder.isNotEmpty) return folder;
+    return localDirOf(track.track.path ?? '');
+  }
 
   List<Track> get dailyTracks => _dailyTracks;
   bool get dailyLoading => _dailyLoading;
@@ -154,6 +184,18 @@ class LibraryController extends ChangeNotifier {
   Future<void> init() async {
     final gen = _localGen;
     Future<void> loadLocal() async {
+      if (_androidLocalSource != null) {
+        if (_disposed) return;
+        _localReady = true;
+        _notify();
+        unawaited(
+          scanLocal(
+            quiet: true,
+            requestPermission: false,
+          ).catchError((Object _) {}),
+        );
+        return;
+      }
       try {
         final tracks = await _core.loadLocalCached();
         if (_disposed) return;
@@ -196,6 +238,17 @@ class LibraryController extends ChangeNotifier {
     _disposed = true;
     _sessionChanges.removeListener(_onSessionChanged);
     unawaited(_librarySubscription.cancel());
+    final androidSub = _androidChangesSubscription;
+    _androidChangesSubscription = null;
+    if (androidSub != null) {
+      unawaited(androidSub.cancel());
+    }
+    final pendingUpgrade = _androidUpgradeCompleter;
+    _androidUpgradeCompleter = null;
+    _androidUpgradePending = false;
+    if (pendingUpgrade != null && !pendingUpgrade.isCompleted) {
+      pendingUpgrade.complete();
+    }
     super.dispose();
   }
 
@@ -206,8 +259,14 @@ class LibraryController extends ChangeNotifier {
   // ==================== 本地曲库 ====================
 
   /// 扫描本地曲库；同代际并发调用复用同一 Future，失败保留旧列表。
-  Future<void> scanLocal({bool quiet = false}) {
+  Future<void> scanLocal({bool quiet = false, bool? requestPermission}) {
     if (_disposed) return Future<void>.value();
+    if (_androidLocalSource != null) {
+      return _scanLocalAndroid(
+        quiet: quiet,
+        requestPermission: requestPermission ?? !quiet,
+      );
+    }
     final existing = _scanInflight;
     if (existing != null) return existing;
     final gen = _localGen;
@@ -246,8 +305,261 @@ class LibraryController extends ChangeNotifier {
     return future;
   }
 
+  Future<void> _scanLocalAndroid({
+    required bool quiet,
+    required bool requestPermission,
+  }) {
+    if (_disposed) return Future<void>.value();
+    final gen = _localGen;
+    final existing = _scanInflight;
+    if (existing != null && _scanInflightGen == gen) {
+      final covered =
+          (!_scanInflightQuiet || quiet) &&
+          (_scanInflightRequestsPermission || !requestPermission);
+      if (covered) return existing;
+      return _queueAndroidUpgrade(
+        quiet: quiet,
+        requestPermission: requestPermission,
+      );
+    }
+    return _startAndroidScan(
+      gen: gen,
+      quiet: quiet,
+      requestPermission: requestPermission,
+    );
+  }
+
+  Future<void> _queueAndroidUpgrade({
+    required bool quiet,
+    required bool requestPermission,
+  }) {
+    if (!_androidUpgradePending) {
+      _androidUpgradePending = true;
+      _androidUpgradeQuiet = quiet;
+      _androidUpgradeRequestPermission = requestPermission;
+      _androidUpgradeCompleter = Completer<void>();
+    } else {
+      _androidUpgradeQuiet = _androidUpgradeQuiet && quiet;
+      _androidUpgradeRequestPermission =
+          _androidUpgradeRequestPermission || requestPermission;
+    }
+    if (!quiet) {
+      _localScanning = true;
+      _localError = '';
+      _notify();
+    }
+    return _androidUpgradeCompleter!.future;
+  }
+
+  Future<void> _startAndroidScan({
+    required int gen,
+    required bool quiet,
+    required bool requestPermission,
+  }) {
+    final source = _androidLocalSource;
+    if (source == null) return Future<void>.value();
+    final scanToken = ++_localScanToken;
+    _scanInflightGen = gen;
+    _scanInflightQuiet = quiet;
+    _scanInflightRequestsPermission = requestPermission;
+    if (!quiet) {
+      _localScanning = true;
+      _localError = '';
+      _notify();
+    }
+    late final Future<void> future;
+    future =
+        () async {
+          try {
+            final result = await source.query(
+              requestPermission: requestPermission,
+            );
+            if (_disposed) return;
+            if (gen != _localGen || scanToken != _localScanToken) return;
+            if (result.needsPermission) {
+              _localNeedsPermission = true;
+              _localError = quiet ? '' : '未授予音频读取权限';
+              _localReady = true;
+              if (!quiet) _localScanning = false;
+              _notify();
+              return;
+            }
+            await _commitAndroidTracks(
+              result.items,
+              gen: gen,
+              scanToken: scanToken,
+              quiet: quiet,
+            );
+          } catch (error) {
+            if (_disposed) return;
+            if (gen != _localGen || scanToken != _localScanToken) return;
+            _localError = _errorText(error);
+            _localReady = true;
+            if (!quiet) _localScanning = false;
+            _notify();
+          }
+        }().whenComplete(() {
+          if (identical(_scanInflight, future)) {
+            _scanInflight = null;
+            _scanInflightGen = -1;
+            _scanInflightQuiet = false;
+            _scanInflightRequestsPermission = false;
+          }
+          _scheduleAndroidFollowUps();
+        });
+    _scanInflight = future;
+    return future;
+  }
+
+  Future<void> _commitAndroidTracks(
+    List<AndroidLocalTrack> items, {
+    required int gen,
+    required int scanToken,
+    required bool quiet,
+  }) async {
+    final tracks = <Track>[for (final item in items) item.track];
+    List<LocalTrack> enriched;
+    try {
+      final result = await _core.enrichTracks(tracks);
+      if (_disposed || gen != _localGen || scanToken != _localScanToken) {
+        return;
+      }
+      enriched = _matchesTrackIds(result, tracks)
+          ? result
+          : _fallbackEnrichTracks(tracks);
+    } catch (_) {
+      if (_disposed || gen != _localGen || scanToken != _localScanToken) {
+        return;
+      }
+      enriched = _fallbackEnrichTracks(tracks);
+    }
+    final folders = <String, String>{
+      for (final item in items) item.track.id: item.folder,
+    };
+    final albumIds = <String, int>{
+      for (final item in items) item.track.id: item.albumId,
+    };
+    _localTracks = List<LocalTrack>.unmodifiable(enriched);
+    _localFolders = Map<String, String>.unmodifiable(folders);
+    _localAlbumIds = Map<String, int>.unmodifiable(albumIds);
+    _localNeedsPermission = false;
+    _localError = '';
+    _localReady = true;
+    if (!quiet) _localScanning = false;
+    _notify();
+    final hasMissingCover = items.any((item) {
+      final cover = item.track.cover;
+      return cover == null || cover.startsWith('content://');
+    });
+    if (hasMissingCover) {
+      unawaited(_backfillAndroidCovers(gen: gen, scanToken: scanToken));
+    }
+  }
+
+  List<LocalTrack> _fallbackEnrichTracks(List<Track> tracks) {
+    return <LocalTrack>[
+      for (final track in tracks)
+        LocalTrack(
+          track: track,
+          searchKey: normalizeSearch(
+            <String>[track.title, ...track.artists, track.album].join(' '),
+          ),
+          sortKey: normalizeSearch(track.title),
+          artistKeys: <String>[
+            for (final artist in track.artists) normalizeSearch(artist),
+          ],
+        ),
+    ];
+  }
+
+  Future<void> _backfillAndroidCovers({
+    required int gen,
+    required int scanToken,
+  }) async {
+    final source = _androidLocalSource;
+    if (source == null) return;
+    final Map<int, String> covers;
+    try {
+      covers = await source.loadAlbumCovers();
+    } catch (_) {
+      return;
+    }
+    if (_disposed || covers.isEmpty) return;
+    if (gen != _localGen || scanToken != _localScanToken) return;
+    final current = _localTracks;
+    if (current.isEmpty) return;
+    final albumIds = _localAlbumIds;
+    var changed = false;
+    final updated = <LocalTrack>[];
+    for (final local in current) {
+      final track = local.track;
+      final albumId = albumIds[track.id];
+      final nextCover = albumId == null ? null : covers[albumId];
+      if (nextCover == null || nextCover.isEmpty || nextCover == track.cover) {
+        updated.add(local);
+        continue;
+      }
+      changed = true;
+      updated.add(
+        LocalTrack(
+          track: track.copyWith(cover: nextCover),
+          searchKey: local.searchKey,
+          sortKey: local.sortKey,
+          artistKeys: local.artistKeys,
+        ),
+      );
+    }
+    if (!changed) return;
+    if (_disposed || gen != _localGen || scanToken != _localScanToken) return;
+    _localTracks = List<LocalTrack>.unmodifiable(updated);
+    _notify();
+  }
+
+  void _onAndroidLibraryChanged() {
+    if (_disposed) return;
+    if (_scanInflight != null || _localScanning) {
+      _androidPendingQuietRescan = true;
+      return;
+    }
+    unawaited(scanLocal(quiet: true, requestPermission: false));
+  }
+
+  void _scheduleAndroidFollowUps() {
+    if (_disposed) return;
+    if (_scanInflight != null) return;
+    if (_androidUpgradePending) {
+      final quiet = _androidUpgradeQuiet;
+      final requestPermission = _androidUpgradeRequestPermission;
+      final completer = _androidUpgradeCompleter;
+      _androidUpgradePending = false;
+      _androidUpgradeQuiet = false;
+      _androidUpgradeRequestPermission = false;
+      _androidUpgradeCompleter = null;
+      _androidPendingQuietRescan = false;
+      final next = _startAndroidScan(
+        gen: _localGen,
+        quiet: quiet,
+        requestPermission: requestPermission,
+      );
+      if (completer != null) {
+        unawaited(
+          next.whenComplete(() {
+            if (!completer.isCompleted) completer.complete();
+          }),
+        );
+      }
+      return;
+    }
+    if (_androidPendingQuietRescan) {
+      _androidPendingQuietRescan = false;
+      unawaited(scanLocal(quiet: true, requestPermission: false));
+    }
+  }
+
   void _onLibraryUpdate(LibraryUpdate update) {
-    if (_disposed || !update.libraryChanged) return;
+    if (_disposed || _androidLocalSource != null || !update.libraryChanged) {
+      return;
+    }
     final gen = _localGen;
     final scanToken = _localScanToken;
     final reloadSeq = ++_localReloadSeq;
@@ -272,6 +584,7 @@ class LibraryController extends ChangeNotifier {
   /// 文件夹设置变化后重新校准本地曲库：先读取裁剪后的索引，再按需强制新扫描。
   Future<void> syncLocalAfterFoldersChanged({required bool hasFolders}) async {
     if (_disposed) return;
+    if (_androidLocalSource != null) return;
     final gen = ++_localGen;
     _localScanToken++;
     _scanInflight = null;

@@ -1,6 +1,7 @@
 // ignore_for_file: prefer_initializing_formals
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -11,12 +12,16 @@ import 'bridge/frb_generated.dart';
 import 'core/core_api.dart';
 import 'core/rust_core_api.dart';
 import 'diagnostics/play_log_service.dart';
+import 'library/android_local_source.dart';
 import 'library/library_controller.dart';
+import 'platform/android_bridge.dart';
 import 'platform/app_paths.dart';
+import 'platform/system_media_bridge.dart';
+import 'platform/system_media_sync.dart';
 import 'playback/playback_controller.dart';
 import 'session/session_controller.dart';
 
-/// 应用运行时容器：集中装配核心端口、音频后端、会话、曲库与播放状态机，
+/// 应用运行时容器：集中装配核心端口、音频后端、会话、曲库、播放状态机与平台桥接，
 /// 并在关闭时按依赖逆序释放资源。
 class AppRuntime {
   AppRuntime._({
@@ -28,6 +33,8 @@ class AppRuntime {
     required this.library,
     required this.playLog,
     required VoidCallback playbackListener,
+    this.androidBridge,
+    this.systemMediaSync,
   }) : _playbackListener = playbackListener;
 
   final CoreApi core;
@@ -37,31 +44,69 @@ class AppRuntime {
   final PlaybackController playback;
   final LibraryController library;
   final PlayLogService playLog;
+  final AndroidBridge? androidBridge;
+  final SystemMediaSync? systemMediaSync;
   final VoidCallback _playbackListener;
 
   bool _disposed = false;
 
-  /// 生产启动：初始化 Rust 桥接与 media_kit，按平台存量路径打开核心并恢复会话。
+  /// 生产启动：初始化 Rust 桥接、media_kit 与目标平台桥接，按存量路径打开核心并恢复会话。
   static Future<AppRuntime> openProduction({
     bool watchLocalFolders = true,
   }) async {
     MediaKit.ensureInitialized();
     await RustLib.init();
     final paths = await resolveAppPaths();
-    final core = await RustCoreApi.open(
-      dataDir: paths.dataDir,
-      cacheBaseDir: paths.cacheBaseDir,
-      watchLocalFolders: watchLocalFolders,
-    );
+
+    AndroidBridge? androidBridge;
+    SystemMediaBridge? systemMediaBridge;
+    AndroidLocalSource? androidLocalSource;
+    ContentLyricReader? contentLyricReader;
+
+    if (Platform.isAndroid) {
+      final bridge = MethodChannelAndroidBridge();
+      await bridge.connect();
+      androidBridge = bridge;
+      systemMediaBridge = AndroidSystemMediaBridge(bridge);
+      androidLocalSource = AndroidLocalLibrarySource(bridge);
+      contentLyricReader = (String uri) async {
+        final raw = await bridge.readLrc(uri);
+        if (raw.lrcB64.isEmpty) return null;
+        return (
+          lrcB64: raw.lrcB64,
+          tlyricB64: raw.tlyricB64.isEmpty ? null : raw.tlyricB64,
+        );
+      };
+    }
+
+    RustCoreApi? core;
     try {
+      core = await RustCoreApi.open(
+        dataDir: paths.dataDir,
+        cacheBaseDir: paths.cacheBaseDir,
+        watchLocalFolders: !Platform.isAndroid && watchLocalFolders,
+        readContentLyric: contentLyricReader,
+      );
       final audioBackend = MediaKitAudioBackend();
       return await create(
         core: core,
         libraryCore: core,
         audioBackend: audioBackend,
+        androidBridge: androidBridge,
+        systemMediaBridge: systemMediaBridge,
+        androidLocalSource: androidLocalSource,
       );
     } catch (_) {
-      await core.dispose();
+      if (core != null) {
+        try {
+          await core.dispose();
+        } catch (_) {}
+      }
+      if (androidBridge != null) {
+        try {
+          await androidBridge.close();
+        } catch (_) {}
+      }
       rethrow;
     }
   }
@@ -71,12 +116,16 @@ class AppRuntime {
     required CoreApi core,
     required LibraryCoreApi libraryCore,
     required AudioBackend audioBackend,
+    AndroidBridge? androidBridge,
+    SystemMediaBridge? systemMediaBridge,
+    AndroidLocalSource? androidLocalSource,
     bool awaitRestore = false,
   }) async {
     final playLog = PlayLogService(core: libraryCore);
     SessionController? session;
     PlaybackController? playback;
     LibraryController? library;
+    SystemMediaSync? systemMediaSync;
     VoidCallback? playbackListener;
 
     try {
@@ -145,9 +194,18 @@ class AppRuntime {
         readProfile: () => sessionController.profile,
         refreshProfile: sessionController.refreshProfile,
         clearLyricCache: sessionController.clearLyricCache,
+        androidLocalSource: androidLocalSource,
       );
       library = libraryController;
       await libraryController.init();
+
+      if (systemMediaBridge != null) {
+        systemMediaSync = SystemMediaSync(
+          playback: playbackController,
+          bridge: systemMediaBridge,
+        );
+        systemMediaSync.start();
+      }
 
       final restoreFuture = playbackController.restoreSession();
       if (awaitRestore) {
@@ -156,7 +214,8 @@ class AppRuntime {
         unawaited(restoreFuture);
       }
 
-      if (sessionController.settings.localFolders.isNotEmpty) {
+      if (androidLocalSource == null &&
+          sessionController.settings.localFolders.isNotEmpty) {
         unawaited(libraryController.scanLocal(quiet: true));
       }
       if (sessionController.state.isLoggedIn) {
@@ -173,8 +232,16 @@ class AppRuntime {
         library: libraryController,
         playLog: playLog,
         playbackListener: onPlaybackChanged,
+        androidBridge: androidBridge,
+        systemMediaSync: systemMediaSync,
       );
     } catch (_) {
+      final createdSync = systemMediaSync;
+      if (createdSync != null) {
+        try {
+          await createdSync.detach();
+        } catch (_) {}
+      }
       final listener = playbackListener;
       final createdPlayback = playback;
       if (listener != null && createdPlayback != null) {
@@ -183,6 +250,11 @@ class AppRuntime {
       if (createdPlayback != null) {
         await createdPlayback.dispose();
       }
+      if (createdSync != null) {
+        try {
+          await createdSync.dispose();
+        } catch (_) {}
+      }
       library?.dispose();
       await playLog.dispose();
       session?.dispose();
@@ -190,14 +262,21 @@ class AppRuntime {
     }
   }
 
+  /// 按依赖逆序释放：
+  /// 1) 停止系统媒体同步监听 -> 2) 释放播放器停止真实音频 ->
+  /// 3) 清理原生媒体会话 -> 4) 释放曲库、日志与会话 ->
+  /// 5) 释放 Rust 核心 -> 6) 关闭共享平台桥。
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    await systemMediaSync?.detach();
     playback.removeListener(_playbackListener);
     await playback.dispose();
+    await systemMediaSync?.dispose();
     library.dispose();
     await playLog.dispose();
     session.dispose();
     await core.dispose();
+    await androidBridge?.close();
   }
 }

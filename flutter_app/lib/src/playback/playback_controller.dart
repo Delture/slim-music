@@ -45,25 +45,25 @@ class PlaybackController extends ChangeNotifier {
     double initialVolume = 0.8,
     bool initialShuffle = false,
     RepeatMode initialRepeat = RepeatMode.off,
-  })  : _core = core,
-        _audioBackend = audioBackend,
-        _onPlaybackPrefsChanged = onPlaybackPrefsChanged,
-        _logger = logger ?? diagnosticLogger,
-        _random = random,
-        _state = PlaybackState(
-          queue: const [],
-          order: const [],
-          pos: -1,
-          playing: false,
-          loading: false,
-          buffering: false,
-          shuffle: initialShuffle,
-          repeat: initialRepeat,
-          position: Duration.zero,
-          duration: Duration.zero,
-          volume: clampVolume(initialVolume),
-          error: '',
-        );
+  }) : _core = core,
+       _audioBackend = audioBackend,
+       _onPlaybackPrefsChanged = onPlaybackPrefsChanged,
+       _logger = logger ?? diagnosticLogger,
+       _random = random,
+       _state = PlaybackState(
+         queue: const [],
+         order: const [],
+         pos: -1,
+         playing: false,
+         loading: false,
+         buffering: false,
+         shuffle: initialShuffle,
+         repeat: initialRepeat,
+         position: Duration.zero,
+         duration: Duration.zero,
+         volume: clampVolume(initialVolume),
+         error: '',
+       );
 
   final CoreApi _core;
   final AudioBackend _audioBackend;
@@ -73,6 +73,20 @@ class PlaybackController extends ChangeNotifier {
 
   PlaybackState _state;
   PlaybackState get state => _state;
+
+  int _userIntentVersion = 0;
+
+  /// 用户 / 外部主动操作版本号；焦点暂停与恢复不递增。
+  int get userIntentVersion => _userIntentVersion;
+
+  static const double _duckVolumeFactor = 0.25;
+
+  bool _outputDucked = false;
+  bool get outputDucked => _outputDucked;
+
+  double get _effectiveOutputVolume => _outputDucked
+      ? clampVolume(_state.volume * _duckVolumeFactor)
+      : _state.volume;
 
   bool _disposed = false;
 
@@ -194,13 +208,10 @@ class PlaybackController extends ChangeNotifier {
     final oldSub = _handleSub;
     _handleSub = null;
     if (oldSub != null) unawaited(oldSub.cancel());
-    _handleSub = handle.events.listen(
-      (event) {
-        if (_disposed || !identical(handle, _handle)) return;
-        _onAudioEvent(event);
-      },
-      onError: (Object _) {},
-    );
+    _handleSub = handle.events.listen((event) {
+      if (_disposed || !identical(handle, _handle)) return;
+      _onAudioEvent(event);
+    }, onError: (Object _) {});
   }
 
   void _releaseHandle() {
@@ -237,6 +248,7 @@ class PlaybackController extends ChangeNotifier {
 
   void playList(List<Track> list, {int startIndex = 0}) {
     if (_disposed) return;
+    _userIntentVersion++;
     final copy = List<Track>.of(list);
     _autoSkipCount = 0;
     if (copy.isEmpty) {
@@ -270,6 +282,7 @@ class PlaybackController extends ChangeNotifier {
     final newQueue = [..._state.queue, track];
     final newOrder = [..._state.order, newQueue.length - 1];
     if (_state.pos < 0) {
+      _userIntentVersion++;
       _updateState(
         queue: List<Track>.unmodifiable(newQueue),
         order: List<int>.unmodifiable(newOrder),
@@ -306,9 +319,10 @@ class PlaybackController extends ChangeNotifier {
   /// 按当前显示顺序直接跳转到队列指定位置（不破坏现有随机序）。
   void playQueueIndex(int displayIndex) {
     if (_disposed) return;
+    _userIntentVersion++;
     if (displayIndex < 0 || displayIndex >= _state.order.length) return;
     if (displayIndex == _state.pos) {
-      unawaited(play());
+      unawaited(_playInternal());
       return;
     }
     _autoSkipCount = 0;
@@ -324,7 +338,11 @@ class PlaybackController extends ChangeNotifier {
   void removeQueueTrack(int displayIndex) {
     if (_disposed) return;
     final wasPlaying = _state.playing;
-    final result = computeRemoveQueue(_displayedQueue(), _state.pos, displayIndex);
+    final result = computeRemoveQueue(
+      _displayedQueue(),
+      _state.pos,
+      displayIndex,
+    );
     if (result == null) return;
     if (result.list.isEmpty) {
       _haltPlayback();
@@ -388,13 +406,31 @@ class PlaybackController extends ChangeNotifier {
     _updateState(volume: next);
     if (persist) _onPrefsChanged(volume: next);
     try {
-      await _audioBackend.setVolume(next);
+      await _audioBackend.setVolume(_effectiveOutputVolume);
     } catch (_) {
       // 音量下发给底层失败不阻塞 UI 状态。
     }
   }
 
+  /// 临时降音只改变实际输出音量，不修改 [PlaybackState.volume] 也不持久化。
+  Future<void> setOutputDucked(bool ducked) async {
+    if (_disposed) return;
+    if (_outputDucked == ducked) return;
+    _outputDucked = ducked;
+    try {
+      await _audioBackend.setVolume(_effectiveOutputVolume);
+    } catch (_) {
+      // 降音下发失败不阻塞焦点处理。
+    }
+  }
+
   Future<void> seek(Duration position) async {
+    if (_disposed) return;
+    _userIntentVersion++;
+    await _seekInternal(position);
+  }
+
+  Future<void> _seekInternal(Duration position) async {
     if (_disposed) return;
     final target = position.isNegative ? Duration.zero : position;
     _updateState(position: target);
@@ -413,6 +449,18 @@ class PlaybackController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> play() async {
+    if (_disposed) return;
+    _userIntentVersion++;
+    await _playInternal();
+  }
+
+  /// 焦点恢复触发的播放：不递增 [userIntentVersion]。
+  Future<void> playForFocus() async {
+    if (_disposed) return;
+    await _playInternal();
+  }
+
+  Future<void> _playInternal() async {
     if (_disposed) return;
     final cur = _state.current;
     if (cur == null) return;
@@ -440,6 +488,18 @@ class PlaybackController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
+    if (_disposed) return;
+    _userIntentVersion++;
+    await _pauseInternal();
+  }
+
+  /// 焦点丢失 / 耳机拔出触发的暂停：不递增 [userIntentVersion]。
+  Future<void> pauseForFocus() async {
+    if (_disposed) return;
+    await _pauseInternal();
+  }
+
+  Future<void> _pauseInternal() async {
     if (_disposed) return;
     if (_state.current == null) return;
     final inFlightAutoplay = _loadInFlight && _loadAutoplay;
@@ -472,6 +532,12 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> togglePlay() async {
     if (_disposed) return;
+    _userIntentVersion++;
+    await _togglePlayInternal();
+  }
+
+  Future<void> _togglePlayInternal() async {
+    if (_disposed) return;
     final cur = _state.current;
     if (cur == null) return;
 
@@ -494,14 +560,15 @@ class PlaybackController extends ChangeNotifier {
     }
     // ④ 按当前意图切换播放 / 暂停 / 重载。
     if (_state.playing) {
-      await pause();
+      await _pauseInternal();
     } else {
-      await play();
+      await _playInternal();
     }
   }
 
   void next({bool auto = false}) {
     if (_disposed) return;
+    if (!auto) _userIntentVersion++;
     if (_state.order.isEmpty) return;
     if (auto && _state.repeat == RepeatMode.one) {
       final cur = _state.current;
@@ -557,11 +624,12 @@ class PlaybackController extends ChangeNotifier {
 
   void prev() {
     if (_disposed) return;
+    _userIntentVersion++;
     if (_state.order.isEmpty) return;
     final cur = _state.current;
     final loadedCurrent = cur != null && _loadedId == cur.id;
     if (loadedCurrent && _state.position > _prevSeekThreshold) {
-      seek(Duration.zero);
+      unawaited(_seekInternal(Duration.zero));
       _schedulePersist(300);
       return;
     }
@@ -648,7 +716,10 @@ class PlaybackController extends ChangeNotifier {
   // 加载与句柄
   // ---------------------------------------------------------------------------
 
-  Future<PlaySource?> _resolveSrc(Track track, {required bool forceRefresh}) async {
+  Future<PlaySource?> _resolveSrc(
+    Track track, {
+    required bool forceRefresh,
+  }) async {
     if (track.source == TrackSource.local && track.path != null) {
       return FilePlaySource(track.path!, fromCache: false);
     }
@@ -660,10 +731,7 @@ class PlaybackController extends ChangeNotifier {
       if (got == null) return null;
       if (got is FilePlaySource) return got;
       if (got is UrlPlaySource) {
-        return UrlPlaySource(
-          _normalizeUrl(got.url),
-          fromCache: got.fromCache,
-        );
+        return UrlPlaySource(_normalizeUrl(got.url), fromCache: got.fromCache);
       }
     }
     return null;
@@ -699,8 +767,9 @@ class PlaybackController extends ChangeNotifier {
     _loadAutoplay = autoplay;
     _loadInFlight = true;
     if (!fromRecovery) _recoverAttempts = 0;
-    final target =
-        seekTo != null && seekTo > Duration.zero ? seekTo : Duration.zero;
+    final target = seekTo != null && seekTo > Duration.zero
+        ? seekTo
+        : Duration.zero;
     _updateState(
       loading: true,
       error: '',
@@ -759,13 +828,8 @@ class PlaybackController extends ChangeNotifier {
           return;
         }
         _autoSkipCount++;
-        _updateState(
-          error: '无法播放「${track.title}」（无版权或需要 VIP），已跳过',
-        );
-        _log('no_url', {
-          'id': track.id,
-          'autoSkipCount': _autoSkipCount,
-        });
+        _updateState(error: '无法播放「${track.title}」（无版权或需要 VIP），已跳过');
+        _log('no_url', {'id': track.id, 'autoSkipCount': _autoSkipCount});
         await _advanceAutoSkip();
         return;
       }
@@ -824,10 +888,7 @@ class PlaybackController extends ChangeNotifier {
       _playingFromUrl = false;
       _updateState(playing: false, buffering: false);
       if (!retried && isTransientPlayError(e)) {
-        _log('load_retry', {
-          'id': track.id,
-          'err': _sanitizeLog(e.toString()),
-        });
+        _log('load_retry', {'id': track.id, 'err': _sanitizeLog(e.toString())});
         await _retryDelay();
         if (!_isCurrentToken(token)) return;
         await _loadCurrent(
@@ -840,13 +901,8 @@ class PlaybackController extends ChangeNotifier {
         );
         return;
       }
-      _updateState(
-        error: friendlyPlayError(e, title: track.title),
-      );
-      _log('load_fail', {
-        'id': track.id,
-        'err': _sanitizeLog(e.toString()),
-      });
+      _updateState(error: friendlyPlayError(e, title: track.title));
+      _log('load_fail', {'id': track.id, 'err': _sanitizeLog(e.toString())});
       _schedulePersist(400);
     } finally {
       if (token == _loadToken) {
@@ -903,9 +959,7 @@ class PlaybackController extends ChangeNotifier {
           seekTo: _state.position > Duration.zero ? _state.position : null,
         );
       } else {
-        _updateState(
-          error: friendlyPlayError(e, title: _state.current?.title),
-        );
+        _updateState(error: friendlyPlayError(e, title: _state.current?.title));
         _schedulePersist(300);
       }
     }
@@ -1025,10 +1079,12 @@ class PlaybackController extends ChangeNotifier {
     if (_recoverAttempts < _maxRecover) {
       final force = _recoverAttempts > 0;
       _recoverAttempts++;
-      unawaited(_recoverPlayback(
-        forceRefresh: force,
-        seekTo: _state.position > Duration.zero ? _state.position : null,
-      ));
+      unawaited(
+        _recoverPlayback(
+          forceRefresh: force,
+          seekTo: _state.position > Duration.zero ? _state.position : null,
+        ),
+      );
       return;
     }
     _clearStallWatch();
@@ -1187,18 +1243,11 @@ class PlaybackController extends ChangeNotifier {
       _lastTickPosition = _state.position;
       _attachHandle(newHandle);
       if (oldHandle != null) _runAsync(() => oldHandle.dispose());
-      _updateState(
-        position: _state.position,
-        buffering: false,
-        playing: false,
-      );
+      _updateState(position: _state.position, buffering: false, playing: false);
       _schedulePersist(400);
       _log('promote_done', {'id': track.id});
     } catch (e) {
-      _log('promote_fail', {
-        'id': track.id,
-        'err': _sanitizeLog(e.toString()),
-      });
+      _log('promote_fail', {'id': track.id, 'err': _sanitizeLog(e.toString())});
     } finally {
       _swappingCount = math.max(0, _swappingCount - 1);
       _promotingCache = false;
@@ -1279,9 +1328,8 @@ class PlaybackController extends ChangeNotifier {
         pos: _state.pos,
         currentTime: _state.position,
       );
-      Future<void>.sync(() => _core.savePlaybackSession(snapshot)).catchError(
-        (Object _) {},
-      );
+      Future<void>.sync(() => _core.savePlaybackSession(snapshot))
+          .catchError((Object _) {});
     });
   }
 

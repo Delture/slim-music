@@ -9,7 +9,7 @@
   - **UI 与渲染**：Flutter（3.50+ stable），采用 MD3 × Liquid Glass 融合视觉与视觉优先卡片主页（详见 [design/README.md](../design/README.md)）；
   - **业务核心**：抽离现有 [src-tauri/src/](../src-tauri/src/) 中的纯 Rust 核心为 `crates/slim-core/`，通过 `flutter_rust_bridge` v2 供 Flutter 调用；
   - **音频解码与播放**：统一采用 **`media_kit`**，解决原 WebView `<audio>` 各端解码能力不一致的问题，换取三端一致的格式支持与播放体验；
-  - **系统媒体集成**：Android 端配合 `audio_service`（后台服务 / 锁屏 / 通知栏 / 耳机键）并迁移现有 `SlimNativePlugin.kt` 的 MediaStore 扫描逻辑；桌面端配合系统托盘、窗口管理、单实例与系统媒体控制，更新检查复用现有 GitHub `latest.json` 机制。
+  - **系统媒体集成**：Android 端使用自研轻量前台服务 `SlimMediaService`（`MediaSessionCompat` + 通知栏/锁屏/耳机线控 + 音频焦点与拔耳机暂停，音频播放仍由 `media_kit` 独占）配合 `SlimAndroidBridge` 迁移现有 `SlimNativePlugin.kt` 的 MediaStore 扫描、封面缓存、`.lrc` 读取与 APK 更新逻辑；桌面端配合系统托盘、无边框/透明标题栏、单实例与系统媒体控制，更新检查复用现有 GitHub `latest.json` 机制。
 - **Liquid Glass 三端策略**：
   - macOS（Metal）与 Android（Vulkan/GLES）基于 Impeller 启用自定义 GLSL Fragment Shader（中心清透 + 边缘折射 + 高光边）；
   - Windows 运行时探测 `ui.ImageFilter.isShaderFilterSupported`，不可用时自动降级为清透低模糊 + 高光描边，确保低占用与稳定运行。

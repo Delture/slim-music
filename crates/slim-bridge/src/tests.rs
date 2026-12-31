@@ -999,3 +999,105 @@ fn stage3a_cache_stats_clear_and_play_log_roundtrip() {
     assert_eq!(handle.read_play_log(), "重新开始\n");
     handle.clear_play_log().unwrap();
 }
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[usize::from(b0 >> 2)] as char);
+        out.push(TABLE[usize::from(((b0 & 0x03) << 4) | (b1 >> 4))] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[usize::from(((b1 & 0x0F) << 2) | (b2 >> 6))] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[usize::from(b2 & 0x3F)] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[test]
+fn parse_local_lyric_b64_decodes_utf8_lrc() {
+    let lrc = "[00:01.00]第一行\n[00:03.50]第二行";
+    let dto = parse_local_lyric_b64(base64_encode(lrc.as_bytes()), None);
+    assert_eq!(dto.lines.len(), 2);
+    assert_eq!(dto.lines[0].time_ms, 1000);
+    assert_eq!(dto.lines[0].text, "第一行");
+    assert_eq!(dto.lines[1].time_ms, 3500);
+    assert_eq!(dto.lines[1].text, "第二行");
+    assert_eq!(dto.raw, lrc);
+    assert_eq!(dto.translated, None);
+}
+
+#[test]
+fn parse_local_lyric_b64_detects_gbk_bytes() {
+    // GBK 编码的 "[00:01.00]你好"。
+    const GBK: &[u8] = &[
+        91, 48, 48, 58, 48, 49, 46, 48, 48, 93, 196, 227, 186, 195,
+    ];
+    let dto = parse_local_lyric_b64(base64_encode(GBK), None);
+    assert_eq!(dto.lines.len(), 1);
+    assert_eq!(dto.lines[0].time_ms, 1000);
+    assert_eq!(dto.lines[0].text, "你好");
+}
+
+#[test]
+fn parse_local_lyric_b64_detects_utf16_bytes() {
+    let lrc = "[00:02.00]UTF16歌词";
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in lrc.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let dto = parse_local_lyric_b64(base64_encode(&bytes), None);
+    assert_eq!(dto.lines.len(), 1);
+    assert_eq!(dto.lines[0].time_ms, 2000);
+    assert_eq!(dto.lines[0].text, "UTF16歌词");
+}
+
+#[test]
+fn parse_local_lyric_b64_merges_translation_sidecar() {
+    let lrc = "[00:01.00]Hello\n[00:02.00]World";
+    let trans = "[00:01.00]你好\n[00:02.00]世界";
+    let dto = parse_local_lyric_b64(
+        base64_encode(lrc.as_bytes()),
+        Some(base64_encode(trans.as_bytes())),
+    );
+    assert_eq!(dto.lines.len(), 2);
+    assert_eq!(dto.lines[0].text, "Hello");
+    assert_eq!(dto.lines[0].translation.as_deref(), Some("你好"));
+    assert_eq!(dto.lines[1].text, "World");
+    assert_eq!(dto.lines[1].translation.as_deref(), Some("世界"));
+    assert_eq!(dto.translated.as_deref(), Some(trans));
+}
+
+#[test]
+fn parse_local_lyric_b64_returns_empty_payload_for_empty_or_invalid_base64() {
+    let empty = parse_local_lyric_b64(String::new(), None);
+    assert!(empty.lines.is_empty());
+    assert_eq!(empty.raw, "");
+    assert_eq!(empty.translated, None);
+
+    let empty_with_trans = parse_local_lyric_b64(String::new(), Some(String::new()));
+    assert_eq!(empty_with_trans, empty);
+
+    let invalid = parse_local_lyric_b64("@@@not-base64@@@".to_string(), None);
+    assert_eq!(invalid, empty);
+
+    // 译文 base64 非法时安全忽略译文，不破坏主歌词。
+    let dto = parse_local_lyric_b64(
+        base64_encode(b"[00:01.00]Hi"),
+        Some("@@@invalid-trans@@@".to_string()),
+    );
+    assert_eq!(dto.lines.len(), 1);
+    assert_eq!(dto.lines[0].text, "Hi");
+    assert_eq!(dto.lines[0].translation, None);
+    assert_eq!(dto.translated, None);
+}

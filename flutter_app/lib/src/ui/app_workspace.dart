@@ -89,11 +89,18 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final hasInAppBack = _queueOpen || _nowPlayingOpen || _canPop;
+    final androidBridge = widget.runtime.androidBridge;
 
     return PopScope(
-      canPop: !_queueOpen && !_nowPlayingOpen && !_canPop,
+      canPop: !hasInAppBack && androidBridge == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handleBackAction();
+        if (didPop) return;
+        if (hasInAppBack) {
+          _handleBackAction();
+        } else if (androidBridge != null) {
+          unawaited(androidBridge.moveToBack().catchError((Object _) {}));
+        }
       },
       child: CallbackShortcuts(
         bindings: <ShortcutActivator, VoidCallback>{

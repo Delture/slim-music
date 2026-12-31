@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:slim_music/src/core/core_api.dart';
 import 'package:slim_music/src/domain/models.dart';
+import 'package:slim_music/src/library/android_local_source.dart';
 import 'package:slim_music/src/library/library_controller.dart';
 
 import 'support/fake_library_core_api.dart';
@@ -66,8 +67,79 @@ Future<void> pump() async {
   await Future<void>.delayed(Duration.zero);
 }
 
+class FakeAndroidLocalSource implements AndroidLocalSource {
+  final StreamController<void> changesController =
+      StreamController<void>.broadcast();
+
+  Future<AndroidLocalQuery> Function(bool requestPermission)? onQuery;
+  Future<Map<int, String>> Function()? onLoadAlbumCovers;
+  final List<bool> queryCalls = <bool>[];
+  int loadAlbumCoversCalls = 0;
+
+  @override
+  Stream<void> get changes => changesController.stream;
+
+  @override
+  Future<AndroidLocalQuery> query({required bool requestPermission}) {
+    queryCalls.add(requestPermission);
+    final handler = onQuery;
+    if (handler != null) return handler(requestPermission);
+    return Future<AndroidLocalQuery>.value(
+      const AndroidLocalQuery(
+        items: <AndroidLocalTrack>[],
+        needsPermission: false,
+      ),
+    );
+  }
+
+  @override
+  Future<Map<int, String>> loadAlbumCovers() {
+    loadAlbumCoversCalls++;
+    final handler = onLoadAlbumCovers;
+    if (handler != null) return handler();
+    return Future<Map<int, String>>.value(const <int, String>{});
+  }
+
+  void emitChange() {
+    if (!changesController.isClosed) changesController.add(null);
+  }
+
+  Future<void> close() => changesController.close();
+}
+
+AndroidLocalTrack androidLocalItem({
+  required String uri,
+  required String title,
+  String artist = '安卓歌手',
+  String album = '安卓专辑',
+  String folder = '/Music/安卓专辑',
+  int albumId = 1,
+  String? cover,
+  String? path,
+  String? id,
+}) {
+  return AndroidLocalTrack(
+    track: Track(
+      id: id ?? 'local:$uri',
+      source: TrackSource.local,
+      title: title,
+      artists: <String>[artist],
+      album: album,
+      durationMs: 180000,
+      cover: cover,
+      path: path ?? uri,
+    ),
+    folder: folder,
+    albumId: albumId,
+  );
+}
+
 class _Harness {
-  _Harness({Profile? initialProfile}) : profile = initialProfile {
+  _Harness({
+    Profile? initialProfile,
+    FakeAndroidLocalSource? androidLocalSource,
+  }) : profile = initialProfile,
+       androidSource = androidLocalSource {
     controller = LibraryController(
       core: fake,
       libraryUpdates: updates.stream,
@@ -81,10 +153,12 @@ class _Harness {
         clearLyricCalls++;
         onClearLyric?.call();
       },
+      androidLocalSource: androidSource,
     );
   }
 
   final FakeLibraryCoreApi fake = FakeLibraryCoreApi();
+  final FakeAndroidLocalSource? androidSource;
   final StreamController<LibraryUpdate> updates =
       StreamController<LibraryUpdate>.broadcast();
   final ValueNotifier<int> sessionTick = ValueNotifier<int>(0);
@@ -104,6 +178,7 @@ class _Harness {
     controller.dispose();
     sessionTick.dispose();
     await updates.close();
+    await androidSource?.close();
     await fake.close();
   }
 }
@@ -1491,6 +1566,496 @@ void main() {
       expect(await future, 803);
       expect(h.fake.loadDailyRecommendCalls, 1);
       expect(h.fake.loadMyPlaylistsCalls, [true]);
+    });
+  });
+
+  group('Android 本地曲库源', () {
+    test('init 静默查询且不读桌面缓存，保留本地歌单与目录映射', () async {
+      final source = FakeAndroidLocalSource();
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/1',
+        title: '安卓第一首',
+        folder: 'Music/专辑',
+        albumId: 7,
+      );
+      source.onQuery = (requestPermission) async {
+        expect(requestPermission, isFalse);
+        return AndroidLocalQuery(
+          items: <AndroidLocalTrack>[item],
+          needsPermission: false,
+        );
+      };
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+      h.fake.localPlaylists = <LocalPlaylist>[localPlaylist('pl-a', '安卓歌单')];
+
+      await h.controller.init();
+      await pump();
+
+      expect(h.controller.usesAndroidLocalSource, isTrue);
+      expect(h.fake.loadLocalCachedCalls, 0);
+      expect(h.fake.loadLocalPlaylistsCalls, 1);
+      expect(source.queryCalls, <bool>[false]);
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localNeedsPermission, isFalse);
+      expect(h.controller.localTracks.single.track.id, item.track.id);
+      expect(
+        h.controller.localFolderOf(h.controller.localTracks.single),
+        'Music/专辑',
+      );
+      expect(h.fake.enrichTracksCalls, 1);
+      expect(h.controller.localPlaylists.single.name, '安卓歌单');
+    });
+
+    test('init 不等待静默查询即可立即完成并标记 localReady', () async {
+      final source = FakeAndroidLocalSource();
+      final queryGate = Completer<AndroidLocalQuery>();
+      source.onQuery = (_) => queryGate.future;
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+      h.fake.localPlaylists = <LocalPlaylist>[
+        localPlaylist('pl-first', '首帧歌单'),
+      ];
+
+      await h.controller.init().timeout(const Duration(milliseconds: 500));
+
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localScanning, isFalse);
+      expect(h.controller.localTracks, isEmpty);
+      expect(source.queryCalls, <bool>[false]);
+      expect(queryGate.isCompleted, isFalse);
+      expect(h.fake.loadLocalCachedCalls, 0);
+      expect(h.fake.loadLocalPlaylistsCalls, 1);
+      expect(h.controller.localPlaylistsLoaded, isTrue);
+      expect(h.controller.localPlaylists.single.name, '首帧歌单');
+
+      queryGate.complete(
+        const AndroidLocalQuery(
+          items: <AndroidLocalTrack>[],
+          needsPermission: false,
+        ),
+      );
+      await pump();
+    });
+
+    test('localFolderOf 缺少映射或映射为空时回退路径目录', () async {
+      final source = FakeAndroidLocalSource();
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/1',
+        title: 'A',
+        folder: '',
+        path: '/music/sub/a.mp3',
+      );
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[item],
+        needsPermission: false,
+      );
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      await h.controller.init();
+      await pump();
+
+      expect(
+        h.controller.localFolderOf(h.controller.localTracks.single),
+        '/music/sub',
+      );
+      final detached = localEntry(
+        Track(
+          id: 'local:/other/b.mp3',
+          source: TrackSource.local,
+          title: 'B',
+          artists: const <String>[],
+          album: '',
+          durationMs: 1000,
+          path: '/other/b.mp3',
+        ),
+      );
+      expect(h.controller.localFolderOf(detached), '/other');
+    });
+
+    test('静默查询发现未授权，手动 scanLocal 请求权限；拒绝时保留旧列表并提示', () async {
+      final source = FakeAndroidLocalSource();
+      final manualGate = Completer<AndroidLocalQuery>();
+      var call = 0;
+      source.onQuery = (_) {
+        call++;
+        if (call == 1) {
+          return Future<AndroidLocalQuery>.value(
+            const AndroidLocalQuery(
+              items: <AndroidLocalTrack>[],
+              needsPermission: true,
+            ),
+          );
+        }
+        return manualGate.future;
+      };
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      await h.controller.init();
+      await pump();
+
+      expect(source.queryCalls, <bool>[false]);
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localNeedsPermission, isTrue);
+      expect(h.controller.localError, '');
+      expect(h.controller.localTracks, isEmpty);
+
+      final manualFuture = h.controller.scanLocal();
+      expect(source.queryCalls, <bool>[false, true]);
+      expect(h.controller.localScanning, isTrue);
+      expect(h.controller.localError, '');
+
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/2',
+        title: '授权后',
+        cover: '/cache/ok.jpg',
+      );
+      manualGate.complete(
+        AndroidLocalQuery(
+          items: <AndroidLocalTrack>[item],
+          needsPermission: false,
+        ),
+      );
+      await manualFuture;
+
+      expect(h.controller.localScanning, isFalse);
+      expect(h.controller.localNeedsPermission, isFalse);
+      expect(h.controller.localError, '');
+      expect(h.controller.localTracks.single.track.title, '授权后');
+
+      source.onQuery = (_) async => const AndroidLocalQuery(
+        items: <AndroidLocalTrack>[],
+        needsPermission: true,
+      );
+      await h.controller.scanLocal();
+
+      expect(h.controller.localTracks.single.track.title, '授权后');
+      expect(h.controller.localNeedsPermission, isTrue);
+      expect(h.controller.localError, '未授予音频读取权限');
+      expect(h.controller.localScanning, isFalse);
+    });
+
+    test('忽略 Rust libraryUpdates，文件夹同步在 Android 模式下不执行', () async {
+      final source = FakeAndroidLocalSource();
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/1',
+        title: 'A',
+        cover: '/cache/a.jpg',
+      );
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[item],
+        needsPermission: false,
+      );
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      await h.controller.init();
+      await pump();
+      h.updates.add(
+        const LibraryUpdate(libraryChanged: true, lyricsChanged: <String>[]),
+      );
+      await pump();
+
+      expect(h.fake.loadLocalCachedCalls, 0);
+      expect(source.queryCalls, <bool>[false]);
+
+      await h.controller.syncLocalAfterFoldersChanged(hasFolders: true);
+
+      expect(h.fake.loadLocalCachedCalls, 0);
+      expect(h.fake.scanLocalCalls, 0);
+      expect(source.queryCalls, <bool>[false]);
+      expect(h.controller.localTracks.single.track.id, item.track.id);
+    });
+
+    test('enrichTracks 失败时用 normalizeSearch 兜底，不阻断曲库提交', () async {
+      final source = FakeAndroidLocalSource();
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/1',
+        title: '晴天',
+        artist: '周杰伦',
+        album: '叶惠美',
+        cover: '/cache/qingtian.jpg',
+      );
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[item],
+        needsPermission: false,
+      );
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+      h.fake.onEnrichTracks = (_) async =>
+          throw const CoreException('enrich failed');
+
+      await h.controller.scanLocal();
+
+      final local = h.controller.localTracks.single;
+      expect(local.track.title, '晴天');
+      expect(local.searchKey, '晴天 周杰伦 叶惠美');
+      expect(local.sortKey, '晴天');
+      expect(local.artistKeys, <String>['周杰伦']);
+      expect(h.controller.localError, '');
+      expect(h.controller.localNeedsPermission, isFalse);
+      expect(h.controller.localReady, isTrue);
+    });
+
+    test('Changes 变更在空闲时触发静默扫描，扫描中合并为一次尾随静默扫描', () async {
+      final source = FakeAndroidLocalSource();
+      final firstGate = Completer<AndroidLocalQuery>();
+      var call = 0;
+      source.onQuery = (_) {
+        call++;
+        if (call == 1) return firstGate.future;
+        return Future<AndroidLocalQuery>.value(
+          AndroidLocalQuery(
+            items: <AndroidLocalTrack>[
+              androidLocalItem(
+                uri: 'content://media/external/audio/media/2',
+                title: '新曲目',
+                cover: '/cache/new.jpg',
+              ),
+            ],
+            needsPermission: false,
+          ),
+        );
+      };
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      source.emitChange();
+      await pump();
+      expect(source.queryCalls, <bool>[false]);
+      expect(h.controller.localScanning, isFalse);
+
+      source.emitChange();
+      source.emitChange();
+      await pump();
+      expect(source.queryCalls, <bool>[false]);
+
+      firstGate.complete(
+        AndroidLocalQuery(
+          items: <AndroidLocalTrack>[
+            androidLocalItem(
+              uri: 'content://media/external/audio/media/1',
+              title: '旧曲目',
+              cover: '/cache/old.jpg',
+            ),
+          ],
+          needsPermission: false,
+        ),
+      );
+      await pump();
+      await pump();
+
+      expect(source.queryCalls, <bool>[false, false]);
+      expect(h.controller.localTracks.single.track.title, '新曲目');
+      expect(h.controller.localScanning, isFalse);
+    });
+
+    test('静默 inflight 被手动扫描升级，等待完成后请求权限并完成手动结果', () async {
+      final source = FakeAndroidLocalSource();
+      final quietGate = Completer<AndroidLocalQuery>();
+      final manualGate = Completer<AndroidLocalQuery>();
+      var call = 0;
+      source.onQuery = (_) {
+        call++;
+        if (call == 1) return quietGate.future;
+        return manualGate.future;
+      };
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      final quietFuture = h.controller.scanLocal(
+        quiet: true,
+        requestPermission: false,
+      );
+      final quietFuture2 = h.controller.scanLocal(
+        quiet: true,
+        requestPermission: false,
+      );
+      expect(identical(quietFuture, quietFuture2), isTrue);
+      expect(source.queryCalls, <bool>[false]);
+
+      final manualFuture = h.controller.scanLocal();
+      expect(h.controller.localScanning, isTrue);
+
+      quietGate.complete(
+        const AndroidLocalQuery(
+          items: <AndroidLocalTrack>[],
+          needsPermission: true,
+        ),
+      );
+      await pump();
+      expect(source.queryCalls, <bool>[false, true]);
+      expect(h.controller.localNeedsPermission, isTrue);
+      expect(h.controller.localScanning, isTrue);
+
+      final item = androidLocalItem(
+        uri: 'content://media/external/audio/media/3',
+        title: '升级授权后',
+        cover: '/cache/upgraded.jpg',
+      );
+      manualGate.complete(
+        AndroidLocalQuery(
+          items: <AndroidLocalTrack>[item],
+          needsPermission: false,
+        ),
+      );
+      await Future.wait<void>([quietFuture, manualFuture]);
+
+      expect(h.controller.localTracks.single.track.title, '升级授权后');
+      expect(h.controller.localNeedsPermission, isFalse);
+      expect(h.controller.localScanning, isFalse);
+    });
+
+    test('封面后台回填只替换 cover 且不重算富化键；已有本地封面不触发加载', () async {
+      final source = FakeAndroidLocalSource();
+      final coverGate = Completer<Map<int, String>>();
+      source.onLoadAlbumCovers = () => coverGate.future;
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[
+          androidLocalItem(
+            uri: 'content://media/external/audio/media/1',
+            title: 'A',
+            albumId: 1,
+            cover: 'content://media/external/audio/albumart/1',
+          ),
+          androidLocalItem(
+            uri: 'content://media/external/audio/media/2',
+            title: 'B',
+            albumId: 2,
+            cover: null,
+          ),
+          androidLocalItem(
+            uri: 'content://media/external/audio/media/3',
+            title: 'C',
+            albumId: 3,
+            cover: '/cache/c3.jpg',
+          ),
+        ],
+        needsPermission: false,
+      );
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+      h.fake.onEnrichTracks = (tracks) async => <LocalTrack>[
+        for (var i = 0; i < tracks.length; i++)
+          LocalTrack(
+            track: tracks[i],
+            searchKey: 'custom-search-$i',
+            sortKey: 'custom-sort-$i',
+            artistKeys: <String>['custom-artist-$i'],
+          ),
+      ];
+
+      await h.controller.scanLocal();
+      expect(source.loadAlbumCoversCalls, 1);
+
+      var notifications = 0;
+      h.controller.addListener(() => notifications++);
+      coverGate.complete(<int, String>{
+        1: '/cache/a1.jpg',
+        2: '/cache/a2.jpg',
+        3: '/cache/c3.jpg',
+      });
+      await pump();
+
+      final tracks = h.controller.localTracks;
+      expect(tracks[0].track.cover, '/cache/a1.jpg');
+      expect(tracks[1].track.cover, '/cache/a2.jpg');
+      expect(tracks[2].track.cover, '/cache/c3.jpg');
+      for (var i = 0; i < tracks.length; i++) {
+        expect(tracks[i].searchKey, 'custom-search-$i');
+        expect(tracks[i].sortKey, 'custom-sort-$i');
+        expect(tracks[i].artistKeys, <String>['custom-artist-$i']);
+      }
+      expect(notifications, 1);
+
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[
+          androidLocalItem(
+            uri: 'content://media/external/audio/media/9',
+            title: '已有封面',
+            albumId: 9,
+            cover: '/cache/d9.jpg',
+          ),
+        ],
+        needsPermission: false,
+      );
+      await h.controller.scanLocal();
+      expect(source.loadAlbumCoversCalls, 1);
+    });
+
+    test('旧扫描的封面回填晚到不会覆盖新扫描结果，封面异常静默忽略', () async {
+      final source = FakeAndroidLocalSource();
+      final staleGate = Completer<Map<int, String>>();
+      final freshGate = Completer<Map<int, String>>();
+      var coverCall = 0;
+      source.onLoadAlbumCovers = () {
+        coverCall++;
+        return coverCall == 1 ? staleGate.future : freshGate.future;
+      };
+      var queryCall = 0;
+      source.onQuery = (_) async {
+        queryCall++;
+        if (queryCall == 1) {
+          return AndroidLocalQuery(
+            items: <AndroidLocalTrack>[
+              androidLocalItem(
+                uri: 'content://media/external/audio/media/1',
+                title: '旧扫描',
+                albumId: 7,
+                cover: 'content://art/7',
+              ),
+            ],
+            needsPermission: false,
+          );
+        }
+        return AndroidLocalQuery(
+          items: <AndroidLocalTrack>[
+            androidLocalItem(
+              uri: 'content://media/external/audio/media/2',
+              title: '新扫描',
+              albumId: 7,
+              cover: 'content://art/7',
+            ),
+          ],
+          needsPermission: false,
+        );
+      };
+      final h = _Harness(androidLocalSource: source);
+      addTearDown(h.dispose);
+
+      await h.controller.scanLocal();
+      expect(source.loadAlbumCoversCalls, 1);
+      await h.controller.scanLocal();
+      expect(source.loadAlbumCoversCalls, 2);
+
+      staleGate.complete(<int, String>{7: '/cache/stale7.jpg'});
+      await pump();
+      expect(h.controller.localTracks.single.track.title, '新扫描');
+      expect(h.controller.localTracks.single.track.cover, 'content://art/7');
+
+      freshGate.complete(<int, String>{7: '/cache/fresh7.jpg'});
+      await pump();
+      expect(h.controller.localTracks.single.track.cover, '/cache/fresh7.jpg');
+
+      source.onLoadAlbumCovers = () async =>
+          throw const CoreException('covers failed');
+      source.onQuery = (_) async => AndroidLocalQuery(
+        items: <AndroidLocalTrack>[
+          androidLocalItem(
+            uri: 'content://media/external/audio/media/3',
+            title: '异常仍保留曲库',
+            albumId: 8,
+            cover: 'content://art/8',
+          ),
+        ],
+        needsPermission: false,
+      );
+      await h.controller.scanLocal();
+      await pump();
+      expect(h.controller.localTracks.single.track.title, '异常仍保留曲库');
+      expect(h.controller.localError, '');
     });
   });
 }

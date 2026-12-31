@@ -141,8 +141,10 @@ void main() {
         final openCall = env.audio.openCalls.single;
         expect(openCall.autoplay, isTrue);
         expect(openCall.startAt, Duration.zero);
-        expect((openCall.source as NetworkAudioSource).url,
-            'https://cdn.test/b.mp3');
+        expect(
+          (openCall.source as NetworkAudioSource).url,
+          'https://cdn.test/b.mp3',
+        );
         expect(env.controller.state.playing, isTrue);
         expect(env.controller.state.pos, 1);
         expect(env.controller.state.current?.id, b.id);
@@ -229,7 +231,10 @@ void main() {
         final b = neteaseTrack(312, title: 'B', durationMs: 300000);
         env.controller.playList([a, b], startIndex: 0);
         settle(fake);
-        env.controller.applyPlaybackPrefs(shuffle: false, repeat: RepeatMode.one);
+        env.controller.applyPlaybackPrefs(
+          shuffle: false,
+          repeat: RepeatMode.one,
+        );
         final h1 = env.audio.handles[0];
         h1.emitPosition(const Duration(seconds: 120));
         expect(env.controller.state.playing, isTrue);
@@ -363,8 +368,10 @@ void main() {
         settle(fake);
         expect(env.audio.openCalls, hasLength(1));
         expect(env.audio.openCalls.single.source, isA<FileAudioSource>());
-        expect((env.audio.openCalls.single.source as FileAudioSource).path,
-            '/music/c.flac');
+        expect(
+          (env.audio.openCalls.single.source as FileAudioSource).path,
+          '/music/c.flac',
+        );
         expect(env.audio.openCalls.single.autoplay, isTrue);
         expect(env.controller.state.playing, isTrue);
         expect(env.controller.state.current?.id, c.id);
@@ -677,7 +684,10 @@ void main() {
         expect(env.controller.state.pos, 0);
         expect(env.controller.state.playing, isFalse);
         expect(env.controller.state.loading, isFalse);
-        expect(env.controller.state.position, const Duration(milliseconds: 87500));
+        expect(
+          env.controller.state.position,
+          const Duration(milliseconds: 87500),
+        );
         expect(env.controller.state.duration, const Duration(seconds: 269));
         expect(env.core.savedSessions, isEmpty);
 
@@ -1096,7 +1106,10 @@ void main() {
         fake.elapse(const Duration(milliseconds: 1));
         settle(fake);
         expect(env.core.savedSessions, hasLength(1));
-        expect(env.core.savedSessions.single.currentTime, const Duration(seconds: 12));
+        expect(
+          env.core.savedSessions.single.currentTime,
+          const Duration(seconds: 12),
+        );
 
         // 2s 冷却窗口内的后续进度不重复安排
         h1.emitPosition(const Duration(seconds: 13));
@@ -1111,7 +1124,10 @@ void main() {
         fake.elapse(const Duration(milliseconds: 1500));
         settle(fake);
         expect(env.core.savedSessions, hasLength(2));
-        expect(env.core.savedSessions.last.currentTime, const Duration(seconds: 14));
+        expect(
+          env.core.savedSessions.last.currentTime,
+          const Duration(seconds: 14),
+        );
         env.disposeInside(fake);
       });
     });
@@ -1123,9 +1139,9 @@ void main() {
         final env = TestEnv();
         final a = neteaseTrack(1001, title: 'A', durationMs: 200000);
         env.core.loadSourceHandler = (id, refresh) async => UrlPlaySource(
-              'HTTP://cdn.test/stream.mp3?sign=SECRET',
-              fromCache: false,
-            );
+          'HTTP://cdn.test/stream.mp3?sign=SECRET',
+          fromCache: false,
+        );
         env.controller.playList([a], startIndex: 0);
         settle(fake);
         expect(env.audio.openCalls, hasLength(1));
@@ -1397,6 +1413,202 @@ void main() {
         settle(fake);
         expect(env.controller.state.playing, isTrue);
         expect(env.audio.openCalls.length, openCountBefore);
+        env.disposeInside(fake);
+      });
+    });
+  });
+
+  group('userIntentVersion 与焦点/降音扩展', () {
+    test('用户入口各递增一次，auto next 与焦点控制不递增', () {
+      fakeAsync((fake) {
+        final env = TestEnv();
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        final b = localTrack('b', title: 'B', durationMs: 200000);
+        final c = localTrack('c', title: 'C', durationMs: 200000);
+        expect(env.controller.userIntentVersion, 0);
+
+        env.controller.playList([a, b], startIndex: 0);
+        expect(env.controller.userIntentVersion, 1);
+        settle(fake);
+
+        env.controller.next(auto: true);
+        expect(env.controller.userIntentVersion, 1);
+        settle(fake);
+        expect(env.controller.state.current?.id, b.id);
+
+        env.controller.next();
+        expect(env.controller.userIntentVersion, 2);
+        settle(fake);
+
+        env.controller.enqueue(c);
+        expect(env.controller.userIntentVersion, 2);
+        settle(fake);
+
+        unawaited(env.controller.pause());
+        settle(fake);
+        expect(env.controller.userIntentVersion, 3);
+
+        unawaited(env.controller.play());
+        settle(fake);
+        expect(env.controller.userIntentVersion, 4);
+
+        unawaited(env.controller.togglePlay());
+        settle(fake);
+        expect(env.controller.state.playing, isFalse);
+        expect(env.controller.userIntentVersion, 5);
+
+        unawaited(env.controller.togglePlay());
+        settle(fake);
+        expect(env.controller.state.playing, isTrue);
+        expect(env.controller.userIntentVersion, 6);
+
+        unawaited(env.controller.seek(const Duration(seconds: 5)));
+        settle(fake);
+        expect(env.controller.userIntentVersion, 7);
+
+        env.controller.playQueueIndex(env.controller.state.pos);
+        expect(env.controller.userIntentVersion, 8);
+        settle(fake);
+
+        env.controller.playQueueIndex(0);
+        expect(env.controller.userIntentVersion, 9);
+        settle(fake);
+
+        env.controller.prev();
+        expect(env.controller.userIntentVersion, 10);
+        settle(fake);
+
+        unawaited(env.controller.pauseForFocus());
+        settle(fake);
+        expect(env.controller.userIntentVersion, 10);
+        expect(env.controller.state.playing, isFalse);
+
+        unawaited(env.controller.playForFocus());
+        settle(fake);
+        expect(env.controller.userIntentVersion, 10);
+        expect(env.controller.state.playing, isTrue);
+
+        // 空队列 enqueue 自动起播递增一次；非空入队不递增。
+        final env2 = TestEnv();
+        env2.controller.enqueue(a);
+        expect(env2.controller.userIntentVersion, 1);
+        settle(fake);
+        env2.controller.enqueue(b);
+        expect(env2.controller.userIntentVersion, 1);
+        env2.disposeInside(fake);
+
+        // prev 在 >3s 时内部 seek(0) 也只递增一次。
+        final env3 = TestEnv();
+        env3.controller.playList([a], startIndex: 0);
+        settle(fake);
+        final versionBeforePrev = env3.controller.userIntentVersion;
+        final h3 = env3.audio.handles[0];
+        h3.emitPosition(const Duration(seconds: 30));
+        env3.controller.prev();
+        expect(env3.controller.userIntentVersion, versionBeforePrev + 1);
+        settle(fake);
+        expect(h3.seekCalls, contains(Duration.zero));
+
+        env.disposeInside(fake);
+        env3.disposeInside(fake);
+      });
+    });
+
+    test('setOutputDucked 仅缩放实际输出音量，不改状态、不持久化', () {
+      fakeAsync((fake) {
+        final env = TestEnv(initialVolume: 0.8);
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        env.controller.playList([a], startIndex: 0);
+        settle(fake);
+        env.audio.volumeCalls.clear();
+        env.prefEvents.clear();
+
+        unawaited(env.controller.setOutputDucked(true));
+        settle(fake);
+        expect(env.controller.outputDucked, isTrue);
+        expect(env.controller.state.volume, 0.8);
+        expect(env.audio.volume, 0.2);
+        expect(env.audio.volumeCalls, [0.2]);
+        expect(env.prefEvents, isEmpty);
+
+        unawaited(env.controller.setVolume(0.5));
+        settle(fake);
+        expect(env.controller.state.volume, 0.5);
+        expect(env.prefEvents.last.volume, 0.5);
+        expect(env.audio.volume, 0.125);
+        expect(env.audio.volumeCalls.last, 0.125);
+
+        unawaited(env.controller.setVolume(8));
+        settle(fake);
+        expect(env.controller.state.volume, 1);
+        expect(env.audio.volume, 0.25);
+
+        final prefCount = env.prefEvents.length;
+        unawaited(env.controller.setOutputDucked(false));
+        settle(fake);
+        expect(env.controller.outputDucked, isFalse);
+        expect(env.controller.state.volume, 1);
+        expect(env.audio.volume, 1);
+        expect(env.prefEvents.length, prefCount);
+
+        unawaited(env.controller.setVolume(0.4));
+        settle(fake);
+        expect(env.controller.state.volume, 0.4);
+        expect(env.audio.volume, 0.4);
+        env.disposeInside(fake);
+      });
+    });
+
+    test('pauseForFocus/playForFocus 复用底层播放暂停逻辑且不改变用户意图版本', () {
+      fakeAsync((fake) {
+        final env = TestEnv();
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        env.controller.playList([a], startIndex: 0);
+        settle(fake);
+        final h1 = env.audio.handles[0];
+        final version = env.controller.userIntentVersion;
+
+        unawaited(env.controller.pauseForFocus());
+        settle(fake);
+        expect(env.controller.state.playing, isFalse);
+        expect(h1.pauseCalls, 1);
+        expect(env.controller.userIntentVersion, version);
+
+        unawaited(env.controller.playForFocus());
+        settle(fake);
+        expect(env.controller.state.playing, isTrue);
+        expect(h1.playCalls, 1);
+        expect(env.controller.userIntentVersion, version);
+
+        unawaited(env.controller.pause());
+        settle(fake);
+        expect(env.controller.userIntentVersion, version + 1);
+
+        env.disposeInside(fake);
+
+        final emptyEnv = TestEnv();
+        unawaited(emptyEnv.controller.pauseForFocus());
+        unawaited(emptyEnv.controller.playForFocus());
+        settle(fake);
+        expect(emptyEnv.controller.userIntentVersion, 0);
+        expect(emptyEnv.controller.state.playing, isFalse);
+        emptyEnv.disposeInside(fake);
+      });
+    });
+
+    test('togglePlay 在 140ms 防抖期间也只递增一次用户意图版本', () {
+      fakeAsync((fake) {
+        final env = TestEnv();
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        final b = localTrack('b', title: 'B', durationMs: 200000);
+        env.controller.playList([a, b], startIndex: 0);
+        settle(fake);
+        env.controller.next();
+        final afterNext = env.controller.userIntentVersion;
+        unawaited(env.controller.togglePlay());
+        expect(env.controller.userIntentVersion, afterNext + 1);
+        settle(fake);
+        expect(env.controller.state.playing, isTrue);
         env.disposeInside(fake);
       });
     });

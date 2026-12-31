@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1359432980;
+  int get rustContentHash => -228308638;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -253,6 +253,11 @@ abstract class RustLibApi extends BaseApi {
     required String dataDir,
     required String cacheBaseDir,
     required bool watchLocalFolders,
+  });
+
+  Future<LyricPayloadDto> crateApiParseLocalLyricB64({
+    required String lrcB64,
+    String? transB64,
   });
 
   RustArcIncrementStrongCountFnType
@@ -1712,6 +1717,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiOpenCoreConstMeta => const TaskConstMeta(
     debugName: "open_core",
     argNames: ["dataDir", "cacheBaseDir", "watchLocalFolders"],
+  );
+
+  @override
+  Future<LyricPayloadDto> crateApiParseLocalLyricB64({
+    required String lrcB64,
+    String? transB64,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lrcB64, serializer);
+          sse_encode_opt_String(transB64, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 40,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_lyric_payload_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiParseLocalLyricB64ConstMeta,
+        argValues: [lrcB64, transB64],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiParseLocalLyricB64ConstMeta => const TaskConstMeta(
+    debugName: "parse_local_lyric_b64",
+    argNames: ["lrcB64", "transB64"],
   );
 
   RustArcIncrementStrongCountFnType

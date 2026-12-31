@@ -129,11 +129,26 @@ class SlimMusicShellApp extends StatefulWidget {
 
 class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
   late GlassRenderMode _glassMode;
+  Brightness? _lastSyncedSystemBarBrightness;
 
   @override
   void initState() {
     super.initState();
     _glassMode = widget.initialGlassMode;
+  }
+
+  void _syncAndroidSystemBar(Brightness brightness) {
+    final androidBridge = widget.runtime.androidBridge;
+    if (androidBridge == null) return;
+    if (_lastSyncedSystemBarBrightness == brightness) return;
+    _lastSyncedSystemBarBrightness = brightness;
+    final isLight = brightness == Brightness.light;
+    final background = isLight ? '#F5F5F7' : '#1F1F1F';
+    unawaited(
+      androidBridge
+          .setSystemBarTheme(background: background, light: isLight)
+          .catchError((Object _) {}),
+    );
   }
 
   @override
@@ -156,10 +171,15 @@ class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
             glassMode: _glassMode,
           ),
           themeMode: themeModeFor(settings.themeAppearance),
-          home: SlimMusicWorkspace(
-            runtime: widget.runtime,
-            glassMode: _glassMode,
-            onGlassModeChanged: (mode) => setState(() => _glassMode = mode),
+          home: Builder(
+            builder: (innerContext) {
+              _syncAndroidSystemBar(Theme.of(innerContext).brightness);
+              return SlimMusicWorkspace(
+                runtime: widget.runtime,
+                glassMode: _glassMode,
+                onGlassModeChanged: (mode) => setState(() => _glassMode = mode),
+              );
+            },
           ),
         );
       },
