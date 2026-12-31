@@ -52,3 +52,51 @@ abstract interface class CoreApi {
 
   Future<void> dispose();
 }
+
+/// 曲库、网易云内容、本地歌单与缓存日志操作端口；`libraryUpdates` 由调用方构造注入。
+abstract interface class LibraryCoreApi {
+  // 认证
+  Future<QrKey> loginQrKey();
+  Future<int> loginQrCheck(String key);
+
+  // 网易云内容
+  Future<List<Track>> loadDailyRecommend();
+  Future<CacheHit<List<Playlist>>> loadMyPlaylists({bool refresh = false});
+  Future<CacheHit<List<Track>>> loadPlaylistTracks(
+    int id, {
+    bool refresh = false,
+    bool liked = false,
+    int? uid,
+  });
+  Future<List<Track>> searchNetease(String keywords, {int offset = 0});
+  Future<int> createNeteasePlaylist(String name);
+  Future<void> deleteNeteasePlaylist(int id);
+  Future<void> setNeteasePlaylistSubscribed(int id, {required bool subscribed});
+
+  // 本地曲库与本地歌单
+  Future<List<LocalTrack>> loadLocalCached();
+  Future<List<LocalTrack>> scanLocal();
+  Future<List<LocalTrack>> enrichTracks(List<Track> tracks);
+  Future<List<LocalPlaylist>> loadLocalPlaylists();
+  Future<LocalPlaylist> createLocalPlaylist(String name);
+  Future<LocalPlaylist> renameLocalPlaylist(String id, String name);
+  Future<void> deleteLocalPlaylist(String id);
+  Future<LocalPlaylist> addLocalPlaylistTrack(String id, Track track);
+  Future<LocalPlaylist> removeLocalPlaylistTrack(
+    String id,
+    String trackId, {
+    int? index,
+  });
+  Future<LocalPlaylist> moveLocalPlaylistTrack(
+    String id, {
+    required int from,
+    required int to,
+  });
+
+  // 缓存与日志
+  Future<CacheStats> loadCacheStats();
+  Future<CacheStats> clearCache();
+  Future<void> appendPlayLog(String text);
+  Future<String> readPlayLog();
+  Future<void> clearPlayLog();
+}

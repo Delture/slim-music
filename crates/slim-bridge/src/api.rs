@@ -5,10 +5,13 @@
 
 use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
-use slim_core::cache::PlaySrc;
+use slim_core::cache::{CacheHit, CacheStats, PlaySrc};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use slim_core::local::ApplyResult;
-use slim_core::model::{LyricPayload, Profile, Source, Track};
+use slim_core::local::LocalTrack;
+use slim_core::local_playlists::LocalPlaylist;
+use slim_core::model::{LyricPayload, Playlist, Profile, Source, Track};
+use slim_core::ncm::QrKey;
 use slim_core::paths::AppPaths;
 use slim_core::settings::{PlaybackSession, Settings};
 use slim_core::slim::{CoreOptions, SlimCore};
@@ -97,6 +100,62 @@ pub struct LibraryUpdateDto {
     pub lyrics_changed: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QrKeyDto {
+    pub key: String,
+    pub svg: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistDto {
+    pub id: i64,
+    pub name: String,
+    pub cover: Option<String>,
+    pub track_count: i64,
+    pub is_liked: bool,
+    pub owned: bool,
+    pub subscribed: bool,
+    pub creator_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTrackDto {
+    pub track: TrackDto,
+    pub search_key: String,
+    pub sort_key: String,
+    pub artist_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPlaylistDto {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<TrackDto>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistCacheHitDto {
+    pub data: Vec<PlaylistDto>,
+    pub from_cache: bool,
+    pub age_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackCacheHitDto {
+    pub data: Vec<TrackDto>,
+    pub from_cache: bool,
+    pub age_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheStatsDto {
+    pub total_bytes: i64,
+    pub meta_bytes: i64,
+    pub audio_bytes: i64,
+    pub audio_files: i64,
+}
+
 // ==================== 数值转换与 DTO 映射 ====================
 
 fn saturating_u64_to_i64(v: u64) -> i64 {
@@ -105,6 +164,20 @@ fn saturating_u64_to_i64(v: u64) -> i64 {
 
 fn saturating_usize_to_i64(v: usize) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+fn checked_u32(v: i64, label: &str) -> Result<u32, String> {
+    if v < 0 {
+        return Err(format!("{label} 不能为负数: {v}"));
+    }
+    u32::try_from(v).map_err(|_| format!("{label} 超出 u32 范围: {v}"))
+}
+
+fn checked_usize(v: i64, label: &str) -> Result<usize, String> {
+    if v < 0 {
+        return Err(format!("{label} 不能为负数: {v}"));
+    }
+    usize::try_from(v).map_err(|_| format!("{label} 超出目标平台范围: {v}"))
 }
 
 fn normalize_current_time(v: f64) -> f64 {
@@ -322,6 +395,83 @@ impl From<PlaySrc> for PlaySourceDto {
     }
 }
 
+impl From<&QrKey> for QrKeyDto {
+    fn from(qr: &QrKey) -> Self {
+        Self {
+            key: qr.key.clone(),
+            svg: qr.svg.clone(),
+        }
+    }
+}
+
+impl From<&Playlist> for PlaylistDto {
+    fn from(p: &Playlist) -> Self {
+        Self {
+            id: p.id,
+            name: p.name.clone(),
+            cover: p.cover.clone(),
+            track_count: p.track_count.max(0),
+            is_liked: p.is_liked,
+            owned: p.owned,
+            subscribed: p.subscribed,
+            creator_id: p.creator_id,
+        }
+    }
+}
+
+impl From<&LocalTrack> for LocalTrackDto {
+    fn from(t: &LocalTrack) -> Self {
+        Self {
+            track: TrackDto::from(&t.track),
+            search_key: t.search_key.clone(),
+            sort_key: t.sort_key.clone(),
+            artist_keys: t.artist_keys.clone(),
+        }
+    }
+}
+
+impl From<&LocalPlaylist> for LocalPlaylistDto {
+    fn from(p: &LocalPlaylist) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            tracks: p.tracks.iter().map(TrackDto::from).collect(),
+            updated_at: saturating_u64_to_i64(p.updated_at),
+        }
+    }
+}
+
+impl From<&CacheHit<Vec<Playlist>>> for PlaylistCacheHitDto {
+    fn from(hit: &CacheHit<Vec<Playlist>>) -> Self {
+        Self {
+            data: hit.data.iter().map(PlaylistDto::from).collect(),
+            from_cache: hit.from_cache,
+            age_secs: saturating_u64_to_i64(hit.age_secs),
+        }
+    }
+}
+
+impl From<&CacheHit<Vec<Track>>> for TrackCacheHitDto {
+    fn from(hit: &CacheHit<Vec<Track>>) -> Self {
+        Self {
+            data: hit.data.iter().map(TrackDto::from).collect(),
+            from_cache: hit.from_cache,
+            age_secs: saturating_u64_to_i64(hit.age_secs),
+        }
+    }
+}
+
+impl From<&CacheStats> for CacheStatsDto {
+    fn from(s: &CacheStats) -> Self {
+        Self {
+            total_bytes: saturating_u64_to_i64(s.total_bytes),
+            meta_bytes: saturating_u64_to_i64(s.meta_bytes),
+            audio_bytes: saturating_u64_to_i64(s.audio_bytes),
+            audio_files: saturating_u64_to_i64(u64::from(s.audio_files)),
+        }
+    }
+}
+
 // ==================== 生命周期 ====================
 
 /// 桌面端默认应用数据/缓存目录（对齐 Tauri 2 的 `dev.slimmusic.app` 路径）。
@@ -405,6 +555,65 @@ impl CoreHandle {
         core.prefetch_song_audio(ncm_id).await
     }
 
+    // ==================== 认证与网易云内容 ====================
+
+    pub async fn login_qr_key(&self) -> Result<QrKeyDto, String> {
+        let core = self.core.clone();
+        let qr = core.login_qr_key().await?;
+        Ok(QrKeyDto::from(&qr))
+    }
+
+    pub async fn login_qr_check(&self, key: String) -> Result<i64, String> {
+        let core = self.core.clone();
+        core.login_qr_check(key).await
+    }
+
+    pub async fn daily_recommend(&self) -> Result<Vec<TrackDto>, String> {
+        let core = self.core.clone();
+        let tracks = core.daily_recommend().await?;
+        Ok(tracks.iter().map(TrackDto::from).collect())
+    }
+
+    pub async fn search(&self, keywords: String, offset: i64) -> Result<Vec<TrackDto>, String> {
+        let core = self.core.clone();
+        let offset = checked_u32(offset, "search.offset")?;
+        let tracks = core.search(keywords, offset).await?;
+        Ok(tracks.iter().map(TrackDto::from).collect())
+    }
+
+    pub async fn my_playlists(&self, refresh: bool) -> Result<PlaylistCacheHitDto, String> {
+        let core = self.core.clone();
+        let hit = core.my_playlists(refresh).await?;
+        Ok(PlaylistCacheHitDto::from(&hit))
+    }
+
+    pub async fn playlist_tracks(
+        &self,
+        id: i64,
+        refresh: bool,
+        liked: bool,
+        uid: Option<i64>,
+    ) -> Result<TrackCacheHitDto, String> {
+        let core = self.core.clone();
+        let hit = core.playlist_tracks(id, refresh, liked, uid).await?;
+        Ok(TrackCacheHitDto::from(&hit))
+    }
+
+    pub async fn playlist_create(&self, name: String) -> Result<i64, String> {
+        let core = self.core.clone();
+        core.playlist_create(name).await
+    }
+
+    pub async fn playlist_delete(&self, id: i64) -> Result<(), String> {
+        let core = self.core.clone();
+        core.playlist_delete(id).await
+    }
+
+    pub async fn playlist_subscribe(&self, id: i64, subscribe: bool) -> Result<(), String> {
+        let core = self.core.clone();
+        core.playlist_subscribe(id, subscribe).await
+    }
+
     // ==================== 会话 / 账号 ====================
 
     pub async fn profile(&self) -> Result<Option<ProfileDto>, String> {
@@ -441,6 +650,109 @@ impl CoreHandle {
         Ok(LyricPayloadDto::from(&payload))
     }
 
+    // ==================== 本地曲库与本地歌单 ====================
+
+    pub fn local_cached(&self) -> Vec<LocalTrackDto> {
+        self.core
+            .local_cached()
+            .iter()
+            .map(LocalTrackDto::from)
+            .collect()
+    }
+
+    pub fn scan_local(&self) -> Vec<LocalTrackDto> {
+        self.core
+            .scan_local()
+            .iter()
+            .map(LocalTrackDto::from)
+            .collect()
+    }
+
+    pub fn local_playlists_list(&self) -> Vec<LocalPlaylistDto> {
+        self.core
+            .local_playlists_list()
+            .iter()
+            .map(LocalPlaylistDto::from)
+            .collect()
+    }
+
+    pub fn local_playlist_create(&self, name: String) -> Result<LocalPlaylistDto, String> {
+        let playlist = self.core.local_playlist_create(name)?;
+        Ok(LocalPlaylistDto::from(&playlist))
+    }
+
+    pub fn local_playlist_rename(
+        &self,
+        id: String,
+        name: String,
+    ) -> Result<LocalPlaylistDto, String> {
+        let playlist = self.core.local_playlist_rename(id, name)?;
+        Ok(LocalPlaylistDto::from(&playlist))
+    }
+
+    pub fn local_playlist_delete(&self, id: String) -> Result<(), String> {
+        self.core.local_playlist_delete(id)
+    }
+
+    pub fn local_playlist_add_track(
+        &self,
+        id: String,
+        track: TrackDto,
+    ) -> Result<LocalPlaylistDto, String> {
+        let track = Track::try_from(track)?;
+        let playlist = self.core.local_playlist_add_track(id, track)?;
+        Ok(LocalPlaylistDto::from(&playlist))
+    }
+
+    pub fn local_playlist_remove_track(
+        &self,
+        id: String,
+        track_id: String,
+        index: Option<i64>,
+    ) -> Result<LocalPlaylistDto, String> {
+        let index = match index {
+            Some(v) => Some(checked_usize(v, "remove_track.index")?),
+            None => None,
+        };
+        let playlist = self.core.local_playlist_remove_track(id, track_id, index)?;
+        Ok(LocalPlaylistDto::from(&playlist))
+    }
+
+    pub fn local_playlist_move_track(
+        &self,
+        id: String,
+        from: i64,
+        to: i64,
+    ) -> Result<LocalPlaylistDto, String> {
+        let from = checked_usize(from, "move_track.from")?;
+        let to = checked_usize(to, "move_track.to")?;
+        let playlist = self.core.local_playlist_move_track(id, from, to)?;
+        Ok(LocalPlaylistDto::from(&playlist))
+    }
+
+    // ==================== 缓存与播放日志 ====================
+
+    pub fn cache_stats(&self) -> CacheStatsDto {
+        CacheStatsDto::from(&self.core.cache_stats())
+    }
+
+    pub fn cache_clear(&self) -> Result<CacheStatsDto, String> {
+        let stats = self.core.cache_clear()?;
+        Ok(CacheStatsDto::from(&stats))
+    }
+
+    pub fn append_play_log(&self, text: String) -> Result<(), String> {
+        self.core.append_play_log(&text)
+    }
+
+    pub fn read_play_log(&self) -> String {
+        self.core.read_play_log()
+    }
+
+    pub fn clear_play_log(&self) -> Result<(), String> {
+        self.core.clear_play_log()
+    }
+
     // ==================== 曲库更新广播 ====================
 
     pub fn subscribe_library_updates(
@@ -465,6 +777,18 @@ impl CoreHandle {
             Ok(())
         }
     }
+}
+
+/// 为曲目预计算搜索 / 排序键，保留输入顺序（本机歌单与「我喜欢的音乐」依赖原有顺序）。
+pub fn local_enrich(tracks: Vec<TrackDto>) -> Result<Vec<LocalTrackDto>, String> {
+    let tracks = tracks
+        .into_iter()
+        .map(Track::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SlimCore::local_enrich(tracks)
+        .iter()
+        .map(LocalTrackDto::from)
+        .collect())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

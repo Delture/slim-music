@@ -233,4 +233,178 @@ void main() {
     await api.dispose();
     await api.dispose();
   });
+
+  test('FFI 冒烟：本地歌单 CRUD、enrich、缓存统计与播放日志', () async {
+    final tempDir = await Directory.systemTemp.createTemp(
+      'slim-music-ffi-library-',
+    );
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final dataDir = Directory('${tempDir.path}/data')
+      ..createSync(recursive: true);
+    final cacheDir = Directory('${tempDir.path}/cache')
+      ..createSync(recursive: true);
+    final api = await RustCoreApi.open(
+      dataDir: dataDir.path,
+      cacheBaseDir: cacheDir.path,
+      watchLocalFolders: false,
+    );
+    addTearDown(() async {
+      await api.dispose();
+    });
+
+    // 本地曲库初始为空且返回不可变列表。
+    final cached = await api.loadLocalCached();
+    expect(cached, isEmpty);
+    expect(() => cached.clear(), throwsUnsupportedError);
+    final scanned = await api.scanLocal();
+    expect(scanned, isEmpty);
+
+    // enrich 保留输入顺序、生成排序/搜索键，并校验非法曲目。
+    final localTrack = _sampleLocalTrack();
+    const neteaseTrack = Track(
+      id: 'ncm:42',
+      source: TrackSource.netease,
+      title: 'Cloud Song',
+      artists: ['Cloud Artist'],
+      album: 'Cloud Album',
+      durationMs: 200000,
+      ncmId: 42,
+    );
+    final enriched = await api.enrichTracks([localTrack, neteaseTrack]);
+    expect(enriched.length, 2);
+    expect(enriched[0].track, localTrack);
+    expect(enriched[1].track, neteaseTrack);
+    expect(enriched[0].searchKey, isNotEmpty);
+    expect(enriched[0].sortKey, isNotEmpty);
+    expect(enriched[0].artistKeys, isNotEmpty);
+    expect(enriched[1].searchKey, isNotEmpty);
+    expect(() => enriched.add(enriched.first), throwsUnsupportedError);
+    expect(
+      () => enriched.first.artistKeys.add('x'),
+      throwsUnsupportedError,
+    );
+    await expectLater(
+      () => api.enrichTracks([
+        localTrack.copyWith(durationMs: -1),
+      ]),
+      throwsA(isA<CoreException>()),
+    );
+
+    // 本地歌单创建、重命名、增删移动与持久化列表。
+    expect(await api.loadLocalPlaylists(), isEmpty);
+    final created = await api.createLocalPlaylist('  我的歌单  ');
+    expect(created.id, isNotEmpty);
+    expect(created.name, '我的歌单');
+    expect(created.tracks, isEmpty);
+    expect(created.updatedAt, greaterThanOrEqualTo(0));
+    final playlistId = created.id;
+
+    final renamed = await api.renameLocalPlaylist(playlistId, '新名字');
+    expect(renamed.id, playlistId);
+    expect(renamed.name, '新名字');
+
+    await api.addLocalPlaylistTrack(playlistId, localTrack);
+    final withBoth = await api.addLocalPlaylistTrack(playlistId, neteaseTrack);
+    expect(withBoth.tracks, [localTrack, neteaseTrack]);
+
+    final moved = await api.moveLocalPlaylistTrack(
+      playlistId,
+      from: 0,
+      to: 1,
+    );
+    expect(moved.tracks, [neteaseTrack, localTrack]);
+
+    final removed = await api.removeLocalPlaylistTrack(
+      playlistId,
+      localTrack.id,
+      index: 1,
+    );
+    expect(removed.tracks, [neteaseTrack]);
+
+    final playlists = await api.loadLocalPlaylists();
+    expect(playlists.length, 1);
+    expect(playlists.single.id, playlistId);
+    expect(playlists.single.name, '新名字');
+    expect(playlists.single.tracks, [neteaseTrack]);
+    expect(playlists.single.updatedAt, greaterThanOrEqualTo(0));
+    expect(() => playlists.add(playlists.first), throwsUnsupportedError);
+
+    await api.deleteLocalPlaylist(playlistId);
+    expect(await api.loadLocalPlaylists(), isEmpty);
+
+    // 非法参数与底层错误统一归一为 CoreException。
+    await expectLater(
+      () => api.createLocalPlaylist('   '),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      () => api.deleteLocalPlaylist(playlistId),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      () => api.removeLocalPlaylistTrack(playlistId, 'ncm:1', index: -1),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      () => api.moveLocalPlaylistTrack(playlistId, from: -1, to: 0),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      () => api.searchNetease('song', offset: -1),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      () => api.searchNetease('song', offset: 0x100000000),
+      throwsA(isA<CoreException>()),
+    );
+
+    // 缓存统计、清理与非负归一。
+    final audioCacheFile = File('${cacheDir.path}/cache/audio/7_exhigh.mp3')
+      ..writeAsBytesSync([1, 2, 3, 4, 5]);
+    final metaCacheFile = File('${cacheDir.path}/cache/meta/playlists.json')
+      ..writeAsStringSync('{"savedAt":1700000000,"data":[]}');
+    expect(audioCacheFile.existsSync(), isTrue);
+    expect(metaCacheFile.existsSync(), isTrue);
+
+    final stats = await api.loadCacheStats();
+    expect(stats.audioFiles, 1);
+    expect(stats.audioBytes, 5);
+    expect(stats.metaBytes, metaCacheFile.lengthSync());
+    expect(stats.totalBytes, stats.metaBytes + stats.audioBytes);
+
+    final cleared = await api.clearCache();
+    expect(cleared.totalBytes, 0);
+    expect(cleared.metaBytes, 0);
+    expect(cleared.audioBytes, 0);
+    expect(cleared.audioFiles, 0);
+    expect(audioCacheFile.existsSync(), isFalse);
+    expect(metaCacheFile.existsSync(), isFalse);
+    expect(await api.loadCacheStats(), cleared);
+
+    // 播放日志追加、读取、清空。
+    expect(await api.readPlayLog(), isEmpty);
+    await api.appendPlayLog('line-1\n');
+    await api.appendPlayLog('line-2\n');
+    expect(await api.readPlayLog(), 'line-1\nline-2\n');
+    await api.clearPlayLog();
+    expect(await api.readPlayLog(), isEmpty);
+  });
+}
+
+Track _sampleLocalTrack() {
+  return const Track(
+    id: 'local:/music/sample.mp3',
+    source: TrackSource.local,
+    title: 'Sample Song',
+    artists: ['Artist A'],
+    album: 'Sample Album',
+    durationMs: 185000,
+    path: '/music/sample.mp3',
+    addedMs: 1700000000123,
+  );
 }

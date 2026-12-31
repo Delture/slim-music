@@ -274,6 +274,12 @@ class SessionController extends ChangeNotifier {
 
   // ==================== 歌词竞态与缓存 ====================
 
+  /// 清空歌词内存缓存供后续重新加载；不清空当前已显示的歌词。
+  void clearLyricCache() {
+    if (_disposed) return;
+    _lyricCache.clear();
+  }
+
   /// 加载指定曲目的歌词：切歌立即清空旧显示歌词；只接受当前请求与当前曲目的响应。
   Future<void> loadLyricForTrack(Track? track, {bool forceRefresh = false}) async {
     if (_disposed) return;

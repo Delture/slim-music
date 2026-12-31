@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `normalize_current_time`, `pump_library_updates`, `saturating_u64_to_i64`, `saturating_usize_to_i64`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`
+// These functions are ignored because they are not marked as `pub`: `checked_u32`, `checked_usize`, `normalize_current_time`, `pump_library_updates`, `saturating_u64_to_i64`, `saturating_usize_to_i64`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`
 
 /// 桌面端默认应用数据/缓存目录（对齐 Tauri 2 的 `dev.slimmusic.app` 路径）。
 Future<AppPathsDto> defaultDesktopPaths() =>
@@ -25,8 +25,22 @@ Future<CoreHandle> openCore({
   watchLocalFolders: watchLocalFolders,
 );
 
+/// 为曲目预计算搜索 / 排序键，保留输入顺序（本机歌单与「我喜欢的音乐」依赖原有顺序）。
+Future<List<LocalTrackDto>> localEnrich({required List<TrackDto> tracks}) =>
+    RustLib.instance.api.crateApiLocalEnrich(tracks: tracks);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreHandle>>
 abstract class CoreHandle implements RustOpaqueInterface {
+  Future<void> appendPlayLog({required String text});
+
+  Future<CacheStatsDto> cacheClear();
+
+  Future<CacheStatsDto> cacheStats();
+
+  Future<void> clearPlayLog();
+
+  Future<List<TrackDto>> dailyRecommend();
+
   Future<LyricPayloadDto> getLocalLyricFile({required String path});
 
   Future<LyricPayloadDto> getLyric({required int ncmId});
@@ -39,15 +53,73 @@ abstract class CoreHandle implements RustOpaqueInterface {
 
   Future<List<int>> likedIds();
 
+  Future<List<LocalTrackDto>> localCached();
+
+  Future<LocalPlaylistDto> localPlaylistAddTrack({
+    required String id,
+    required TrackDto track,
+  });
+
+  Future<LocalPlaylistDto> localPlaylistCreate({required String name});
+
+  Future<void> localPlaylistDelete({required String id});
+
+  Future<LocalPlaylistDto> localPlaylistMoveTrack({
+    required String id,
+    required int from,
+    required int to,
+  });
+
+  Future<LocalPlaylistDto> localPlaylistRemoveTrack({
+    required String id,
+    required String trackId,
+    int? index,
+  });
+
+  Future<LocalPlaylistDto> localPlaylistRename({
+    required String id,
+    required String name,
+  });
+
+  Future<List<LocalPlaylistDto>> localPlaylistsList();
+
+  Future<int> loginQrCheck({required String key});
+
+  Future<QrKeyDto> loginQrKey();
+
   Future<void> logout();
+
+  Future<PlaylistCacheHitDto> myPlaylists({required bool refresh});
+
+  Future<int> playlistCreate({required String name});
+
+  Future<void> playlistDelete({required int id});
+
+  Future<void> playlistSubscribe({required int id, required bool subscribe});
+
+  Future<TrackCacheHitDto> playlistTracks({
+    required int id,
+    required bool refresh,
+    required bool liked,
+    int? uid,
+  });
 
   Future<bool> prefetchSongAudio({required int ncmId});
 
   Future<ProfileDto?> profile();
 
+  Future<String> readPlayLog();
+
   Future<void> savePlaybackSession({required PlaybackSessionDto session});
 
   Future<void> saveSettings({required SettingsDto settings});
+
+  Future<List<LocalTrackDto>> scanLocal();
+
+  Future<List<TrackDto>> search({
+    required String keywords,
+    required int offset,
+  });
 
   Future<PlaySourceDto?> songPlaySrc({
     required int ncmId,
@@ -75,6 +147,37 @@ class AppPathsDto {
           cacheBaseDir == other.cacheBaseDir;
 }
 
+class CacheStatsDto {
+  final int totalBytes;
+  final int metaBytes;
+  final int audioBytes;
+  final int audioFiles;
+
+  const CacheStatsDto({
+    required this.totalBytes,
+    required this.metaBytes,
+    required this.audioBytes,
+    required this.audioFiles,
+  });
+
+  @override
+  int get hashCode =>
+      totalBytes.hashCode ^
+      metaBytes.hashCode ^
+      audioBytes.hashCode ^
+      audioFiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CacheStatsDto &&
+          runtimeType == other.runtimeType &&
+          totalBytes == other.totalBytes &&
+          metaBytes == other.metaBytes &&
+          audioBytes == other.audioBytes &&
+          audioFiles == other.audioFiles;
+}
+
 class LibraryUpdateDto {
   final bool libraryChanged;
   final List<String> lyricsChanged;
@@ -94,6 +197,65 @@ class LibraryUpdateDto {
           runtimeType == other.runtimeType &&
           libraryChanged == other.libraryChanged &&
           lyricsChanged == other.lyricsChanged;
+}
+
+class LocalPlaylistDto {
+  final String id;
+  final String name;
+  final List<TrackDto> tracks;
+  final int updatedAt;
+
+  const LocalPlaylistDto({
+    required this.id,
+    required this.name,
+    required this.tracks,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ tracks.hashCode ^ updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalPlaylistDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          tracks == other.tracks &&
+          updatedAt == other.updatedAt;
+}
+
+class LocalTrackDto {
+  final TrackDto track;
+  final String searchKey;
+  final String sortKey;
+  final List<String> artistKeys;
+
+  const LocalTrackDto({
+    required this.track,
+    required this.searchKey,
+    required this.sortKey,
+    required this.artistKeys,
+  });
+
+  @override
+  int get hashCode =>
+      track.hashCode ^
+      searchKey.hashCode ^
+      sortKey.hashCode ^
+      artistKeys.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalTrackDto &&
+          runtimeType == other.runtimeType &&
+          track == other.track &&
+          searchKey == other.searchKey &&
+          sortKey == other.sortKey &&
+          artistKeys == other.artistKeys;
 }
 
 class LyricLineDto {
@@ -203,6 +365,77 @@ class PlaybackSessionDto {
           wasPlaying == other.wasPlaying;
 }
 
+class PlaylistCacheHitDto {
+  final List<PlaylistDto> data;
+  final bool fromCache;
+  final int ageSecs;
+
+  const PlaylistCacheHitDto({
+    required this.data,
+    required this.fromCache,
+    required this.ageSecs,
+  });
+
+  @override
+  int get hashCode => data.hashCode ^ fromCache.hashCode ^ ageSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistCacheHitDto &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          fromCache == other.fromCache &&
+          ageSecs == other.ageSecs;
+}
+
+class PlaylistDto {
+  final int id;
+  final String name;
+  final String? cover;
+  final int trackCount;
+  final bool isLiked;
+  final bool owned;
+  final bool subscribed;
+  final int creatorId;
+
+  const PlaylistDto({
+    required this.id,
+    required this.name,
+    this.cover,
+    required this.trackCount,
+    required this.isLiked,
+    required this.owned,
+    required this.subscribed,
+    required this.creatorId,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      cover.hashCode ^
+      trackCount.hashCode ^
+      isLiked.hashCode ^
+      owned.hashCode ^
+      subscribed.hashCode ^
+      creatorId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          cover == other.cover &&
+          trackCount == other.trackCount &&
+          isLiked == other.isLiked &&
+          owned == other.owned &&
+          subscribed == other.subscribed &&
+          creatorId == other.creatorId;
+}
+
 class ProfileDto {
   final int userId;
   final String nickname;
@@ -221,6 +454,24 @@ class ProfileDto {
           userId == other.userId &&
           nickname == other.nickname &&
           avatar == other.avatar;
+}
+
+class QrKeyDto {
+  final String key;
+  final String svg;
+
+  const QrKeyDto({required this.key, required this.svg});
+
+  @override
+  int get hashCode => key.hashCode ^ svg.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QrKeyDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          svg == other.svg;
 }
 
 class SettingsDto {
@@ -272,6 +523,30 @@ class SettingsDto {
           audioCacheMaxMb == other.audioCacheMaxMb &&
           accent == other.accent &&
           themeAppearance == other.themeAppearance;
+}
+
+class TrackCacheHitDto {
+  final List<TrackDto> data;
+  final bool fromCache;
+  final int ageSecs;
+
+  const TrackCacheHitDto({
+    required this.data,
+    required this.fromCache,
+    required this.ageSecs,
+  });
+
+  @override
+  int get hashCode => data.hashCode ^ fromCache.hashCode ^ ageSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackCacheHitDto &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          fromCache == other.fromCache &&
+          ageSecs == other.ageSecs;
 }
 
 class TrackDto {

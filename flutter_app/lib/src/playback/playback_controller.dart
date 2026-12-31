@@ -111,9 +111,15 @@ class PlaybackController extends ChangeNotifier {
 
   bool get _wantsPlayback => _state.playing;
 
-  Duration _trackDuration(Track track) => Duration(
-        milliseconds: track.durationMs > 0 ? track.durationMs : 0,
-      );
+  static const int _maxTrackDurationMs = 9000000000000;
+
+  Duration _trackDuration(Track track) {
+    final ms = track.durationMs;
+    if (ms <= 0) return Duration.zero;
+    return Duration(
+      milliseconds: ms > _maxTrackDurationMs ? _maxTrackDurationMs : ms,
+    );
+  }
 
   void _updateState({
     List<Track>? queue,

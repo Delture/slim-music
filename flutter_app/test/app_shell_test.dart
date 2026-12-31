@@ -1,16 +1,46 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/core/core_api.dart';
+import 'package:slim_music/src/diagnostics/play_log_service.dart';
 import 'package:slim_music/src/domain/models.dart';
+import 'package:slim_music/src/library/library_controller.dart';
 
+import 'library/support/fake_library_core_api.dart';
 import 'playback/support/fakes.dart';
 
 class _ShellCoreApi extends FakeCoreApi {
   Profile? mockProfile;
+  int localLyricLoads = 0;
+  final StreamController<LibraryUpdate> _libraryUpdates =
+      StreamController<LibraryUpdate>.broadcast();
+
+  bool get hasLibraryUpdateListener => _libraryUpdates.hasListener;
+
+  Future<void> close() => _libraryUpdates.close();
 
   @override
   Future<Profile?> loadProfile() async => mockProfile;
+
+  @override
+  Future<LyricPayload> loadLocalLyric(String path) async {
+    localLyricLoads++;
+    return LyricPayload(
+      lines: [LyricLine(time: Duration.zero, text: '歌词：$path')],
+      raw: '歌词：$path',
+    );
+  }
+
+  @override
+  Stream<LibraryUpdate> get libraryUpdates => _libraryUpdates.stream;
+}
+
+class _FailingSettingsCoreApi extends _ShellCoreApi {
+  @override
+  Future<Settings> loadSettings() async =>
+      throw StateError('loadSettings failed');
 }
 
 void main() {
@@ -32,9 +62,11 @@ void main() {
         wasPlaying: false,
       );
     final backend = FakeAudioBackend();
+    addTearDown(core.close);
 
     final runtime = await AppRuntime.create(
       core: core,
+      libraryCore: FakeLibraryCoreApi(),
       audioBackend: backend,
       awaitRestore: true,
     );
@@ -69,11 +101,14 @@ void main() {
         wasPlaying: false,
       );
     final backend = FakeAudioBackend();
+    final libraryCore = FakeLibraryCoreApi();
+    addTearDown(core.close);
 
     await tester.pumpWidget(
       SlimMusicBootstrapApp(
         runtimeLoader: () => AppRuntime.create(
           core: core,
+          libraryCore: libraryCore,
           audioBackend: backend,
           awaitRestore: true,
         ),
@@ -88,5 +123,120 @@ void main() {
     await tester.tap(find.byTooltip('播放'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('暂停'), findsOneWidget);
+  });
+
+  test('AppRuntime 非空装配 library/playLog，日志回调连通且清缓存联动歌词缓存', () async {
+    final core = _ShellCoreApi();
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: libraryCore,
+      audioBackend: backend,
+      awaitRestore: true,
+    );
+    addTearDown(runtime.dispose);
+
+    expect(runtime.libraryCore, same(libraryCore));
+    expect(runtime.library, isA<LibraryController>());
+    expect(runtime.playLog, isA<PlayLogService>());
+
+    // 播放诊断日志回调已连通：播放器产生日志并刷盘到 LibraryCoreApi。
+    await runtime.playback.seek(const Duration(milliseconds: 3200));
+    await runtime.playLog.flush();
+    expect(libraryCore.appendPlayLogCalls, isNotEmpty);
+    expect(libraryCore.playLog, contains('[seek]'));
+    expect(libraryCore.playLog, contains('"positionMs":3200'));
+
+    // 清缓存联动 session.clearLyricCache：保留当前显示歌词但作废内存缓存。
+    final lyricTrack = localTrack('lyric-cache');
+    await runtime.session.loadLyricForTrack(lyricTrack);
+    expect(core.localLyricLoads, 1);
+    expect(runtime.session.displayedLyric, isNotNull);
+    expect(runtime.session.displayedLyricTrackId, lyricTrack.id);
+
+    await runtime.library.clearCache();
+    expect(runtime.library.cacheStats, libraryCore.clearedCacheStats);
+    expect(runtime.session.displayedLyric, isNotNull);
+    expect(runtime.session.displayedLyricTrackId, lyricTrack.id);
+    expect(core.localLyricLoads, 1);
+
+    await runtime.session.loadLyricForTrack(lyricTrack);
+    expect(core.localLyricLoads, 2);
+  });
+
+  test('AppRuntime.dispose 释放资源且不残留监听', () async {
+    final core = _ShellCoreApi();
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: libraryCore,
+      audioBackend: backend,
+      awaitRestore: true,
+    );
+    expect(core.hasLibraryUpdateListener, isTrue);
+
+    await runtime.playback.seek(const Duration(seconds: 1));
+    await runtime.dispose();
+
+    expect(core.disposed, isTrue);
+    expect(backend.disposed, isTrue);
+    expect(backend.disposeCalls, 1);
+    expect(core.hasLibraryUpdateListener, isFalse);
+    expect(libraryCore.playLog, contains('[seek]'));
+    final appendsAfterDispose = libraryCore.appendPlayLogCalls.length;
+
+    await runtime.dispose();
+    expect(backend.disposeCalls, 1);
+
+    runtime.playLog.log('after_dispose', {'id': 1});
+    await runtime.playLog.flush();
+    expect(libraryCore.appendPlayLogCalls.length, appendsAfterDispose);
+  });
+
+  test('AppRuntime 创建后按本地文件夹与登录态后台预热曲库', () async {
+    final core = _ShellCoreApi()
+      ..settings = const Settings(localFolders: ['/music'])
+      ..mockProfile = const Profile(userId: 7, nickname: '测试');
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: libraryCore,
+      audioBackend: backend,
+      awaitRestore: true,
+    );
+    addTearDown(runtime.dispose);
+
+    await Future<void>.delayed(Duration.zero);
+    expect(libraryCore.scanLocalCalls, 1);
+    expect(libraryCore.loadMyPlaylistsCalls, [false]);
+    expect(libraryCore.loadDailyRecommendCalls, 1);
+  });
+
+  test('AppRuntime.create 初始化失败时清理已创建资源', () async {
+    final core = _FailingSettingsCoreApi();
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+
+    await expectLater(
+      AppRuntime.create(
+        core: core,
+        libraryCore: libraryCore,
+        audioBackend: backend,
+        awaitRestore: true,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(backend.disposed, isTrue);
+    expect(backend.disposeCalls, 1);
+    expect(core.hasLibraryUpdateListener, isFalse);
+    expect(core.disposed, isFalse);
   });
 }

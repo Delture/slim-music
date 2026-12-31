@@ -76,7 +76,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SettingsDto dco_decode_box_autoadd_settings_dto(dynamic raw);
 
   @protected
+  TrackDto dco_decode_box_autoadd_track_dto(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  CacheStatsDto dco_decode_cache_stats_dto(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -94,13 +100,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<LocalPlaylistDto> dco_decode_list_local_playlist_dto(dynamic raw);
+
+  @protected
+  List<LocalTrackDto> dco_decode_list_local_track_dto(dynamic raw);
+
+  @protected
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
+
+  @protected
+  List<PlaylistDto> dco_decode_list_playlist_dto(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<TrackDto> dco_decode_list_track_dto(dynamic raw);
+
+  @protected
+  LocalPlaylistDto dco_decode_local_playlist_dto(dynamic raw);
+
+  @protected
+  LocalTrackDto dco_decode_local_track_dto(dynamic raw);
 
   @protected
   LyricLineDto dco_decode_lyric_line_dto(dynamic raw);
@@ -130,10 +151,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackSessionDto dco_decode_playback_session_dto(dynamic raw);
 
   @protected
+  PlaylistCacheHitDto dco_decode_playlist_cache_hit_dto(dynamic raw);
+
+  @protected
+  PlaylistDto dco_decode_playlist_dto(dynamic raw);
+
+  @protected
   ProfileDto dco_decode_profile_dto(dynamic raw);
 
   @protected
+  QrKeyDto dco_decode_qr_key_dto(dynamic raw);
+
+  @protected
   SettingsDto dco_decode_settings_dto(dynamic raw);
+
+  @protected
+  TrackCacheHitDto dco_decode_track_cache_hit_dto(dynamic raw);
 
   @protected
   TrackDto dco_decode_track_dto(dynamic raw);
@@ -205,7 +238,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SettingsDto sse_decode_box_autoadd_settings_dto(SseDeserializer deserializer);
 
   @protected
+  TrackDto sse_decode_box_autoadd_track_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  CacheStatsDto sse_decode_cache_stats_dto(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -223,15 +262,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<LocalPlaylistDto> sse_decode_list_local_playlist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LocalTrackDto> sse_decode_list_local_track_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<LyricLineDto> sse_decode_list_lyric_line_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PlaylistDto> sse_decode_list_playlist_dto(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<TrackDto> sse_decode_list_track_dto(SseDeserializer deserializer);
+
+  @protected
+  LocalPlaylistDto sse_decode_local_playlist_dto(SseDeserializer deserializer);
+
+  @protected
+  LocalTrackDto sse_decode_local_track_dto(SseDeserializer deserializer);
 
   @protected
   LyricLineDto sse_decode_lyric_line_dto(SseDeserializer deserializer);
@@ -267,10 +325,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlaylistCacheHitDto sse_decode_playlist_cache_hit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaylistDto sse_decode_playlist_dto(SseDeserializer deserializer);
+
+  @protected
   ProfileDto sse_decode_profile_dto(SseDeserializer deserializer);
 
   @protected
+  QrKeyDto sse_decode_qr_key_dto(SseDeserializer deserializer);
+
+  @protected
   SettingsDto sse_decode_settings_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackCacheHitDto sse_decode_track_cache_hit_dto(SseDeserializer deserializer);
 
   @protected
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
@@ -360,7 +432,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_track_dto(
+    TrackDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cache_stats_dto(CacheStatsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -384,8 +465,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_local_playlist_dto(
+    List<LocalPlaylistDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_local_track_dto(
+    List<LocalTrackDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_lyric_line_dto(
     List<LyricLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_playlist_dto(
+    List<PlaylistDto> self,
     SseSerializer serializer,
   );
 
@@ -397,6 +496,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_track_dto(List<TrackDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_local_playlist_dto(
+    LocalPlaylistDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_track_dto(LocalTrackDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_lyric_line_dto(LyricLineDto self, SseSerializer serializer);
@@ -438,10 +546,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_playlist_cache_hit_dto(
+    PlaylistCacheHitDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playlist_dto(PlaylistDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_profile_dto(ProfileDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_qr_key_dto(QrKeyDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_settings_dto(SettingsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_track_cache_hit_dto(
+    TrackCacheHitDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);

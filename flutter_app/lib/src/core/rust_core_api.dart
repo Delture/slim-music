@@ -10,7 +10,7 @@ import 'core_api.dart';
 /// DTO <-> 领域模型转换、错误归一为 [CoreException] 与资源释放。
 ///
 /// 使用前需确保已调用 `await RustLib.init()`（或注入测试用外部库）。
-class RustCoreApi implements CoreApi {
+class RustCoreApi implements CoreApi, LibraryCoreApi {
   RustCoreApi._(this._handle) {
     _librarySubscription = _handle.subscribeLibraryUpdates().listen(
       (dto) {
@@ -144,6 +144,213 @@ class RustCoreApi implements CoreApi {
         return _lyricFromDto(dto);
       });
 
+  // ==================== 认证 ====================
+
+  @override
+  Future<QrKey> loginQrKey() => _guard(() async {
+        final dto = await _handle.loginQrKey();
+        return QrKey(key: dto.key, svg: dto.svg);
+      });
+
+  @override
+  Future<int> loginQrCheck(String key) => _guard(() async {
+        return _handle.loginQrCheck(key: key);
+      });
+
+  // ==================== 网易云内容 ====================
+
+  @override
+  Future<List<Track>> loadDailyRecommend() => _guard(() async {
+        final dtos = await _handle.dailyRecommend();
+        return List<Track>.unmodifiable(dtos.map(_trackFromDto));
+      });
+
+  @override
+  Future<CacheHit<List<Playlist>>> loadMyPlaylists({
+    bool refresh = false,
+  }) =>
+      _guard(() async {
+        final dto = await _handle.myPlaylists(refresh: refresh);
+        return CacheHit<List<Playlist>>(
+          data: List<Playlist>.unmodifiable(dto.data.map(_playlistFromDto)),
+          fromCache: dto.fromCache,
+          ageSecs: _nonNegative(dto.ageSecs),
+        );
+      });
+
+  @override
+  Future<CacheHit<List<Track>>> loadPlaylistTracks(
+    int id, {
+    bool refresh = false,
+    bool liked = false,
+    int? uid,
+  }) =>
+      _guard(() async {
+        final dto = await _handle.playlistTracks(
+          id: id,
+          refresh: refresh,
+          liked: liked,
+          uid: uid,
+        );
+        return CacheHit<List<Track>>(
+          data: List<Track>.unmodifiable(dto.data.map(_trackFromDto)),
+          fromCache: dto.fromCache,
+          ageSecs: _nonNegative(dto.ageSecs),
+        );
+      });
+
+  @override
+  Future<List<Track>> searchNetease(String keywords, {int offset = 0}) =>
+      _guard(() async {
+        if (offset < 0 || offset > 0xFFFFFFFF) {
+          throw CoreException('搜索 offset 超出 u32 范围: $offset');
+        }
+        final dtos = await _handle.search(keywords: keywords, offset: offset);
+        return List<Track>.unmodifiable(dtos.map(_trackFromDto));
+      });
+
+  @override
+  Future<int> createNeteasePlaylist(String name) => _guard(() async {
+        return _handle.playlistCreate(name: name);
+      });
+
+  @override
+  Future<void> deleteNeteasePlaylist(int id) => _guard(() async {
+        await _handle.playlistDelete(id: id);
+      });
+
+  @override
+  Future<void> setNeteasePlaylistSubscribed(
+    int id, {
+    required bool subscribed,
+  }) =>
+      _guard(() async {
+        await _handle.playlistSubscribe(id: id, subscribe: subscribed);
+      });
+
+  // ==================== 本地曲库与本地歌单 ====================
+
+  @override
+  Future<List<LocalTrack>> loadLocalCached() => _guard(() async {
+        final dtos = await _handle.localCached();
+        return List<LocalTrack>.unmodifiable(dtos.map(_localTrackFromDto));
+      });
+
+  @override
+  Future<List<LocalTrack>> scanLocal() => _guard(() async {
+        final dtos = await _handle.scanLocal();
+        return List<LocalTrack>.unmodifiable(dtos.map(_localTrackFromDto));
+      });
+
+  @override
+  Future<List<LocalTrack>> enrichTracks(List<Track> tracks) => _guard(() async {
+        final dtos = await bridge.localEnrich(
+          tracks: tracks.map(_trackToDto).toList(growable: false),
+        );
+        return List<LocalTrack>.unmodifiable(dtos.map(_localTrackFromDto));
+      });
+
+  @override
+  Future<List<LocalPlaylist>> loadLocalPlaylists() => _guard(() async {
+        final dtos = await _handle.localPlaylistsList();
+        return List<LocalPlaylist>.unmodifiable(
+          dtos.map(_localPlaylistFromDto),
+        );
+      });
+
+  @override
+  Future<LocalPlaylist> createLocalPlaylist(String name) => _guard(() async {
+        final dto = await _handle.localPlaylistCreate(name: name);
+        return _localPlaylistFromDto(dto);
+      });
+
+  @override
+  Future<LocalPlaylist> renameLocalPlaylist(String id, String name) =>
+      _guard(() async {
+        final dto = await _handle.localPlaylistRename(id: id, name: name);
+        return _localPlaylistFromDto(dto);
+      });
+
+  @override
+  Future<void> deleteLocalPlaylist(String id) => _guard(() async {
+        await _handle.localPlaylistDelete(id: id);
+      });
+
+  @override
+  Future<LocalPlaylist> addLocalPlaylistTrack(String id, Track track) =>
+      _guard(() async {
+        final dto = await _handle.localPlaylistAddTrack(
+          id: id,
+          track: _trackToDto(track),
+        );
+        return _localPlaylistFromDto(dto);
+      });
+
+  @override
+  Future<LocalPlaylist> removeLocalPlaylistTrack(
+    String id,
+    String trackId, {
+    int? index,
+  }) =>
+      _guard(() async {
+        if (index != null && index < 0) {
+          throw CoreException('移除本地歌单曲目的 index 不能为负数: $index');
+        }
+        final dto = await _handle.localPlaylistRemoveTrack(
+          id: id,
+          trackId: trackId,
+          index: index,
+        );
+        return _localPlaylistFromDto(dto);
+      });
+
+  @override
+  Future<LocalPlaylist> moveLocalPlaylistTrack(
+    String id, {
+    required int from,
+    required int to,
+  }) =>
+      _guard(() async {
+        if (from < 0 || to < 0) {
+          throw CoreException('移动本地歌单曲目的位置不能为负数: from=$from, to=$to');
+        }
+        final dto = await _handle.localPlaylistMoveTrack(
+          id: id,
+          from: from,
+          to: to,
+        );
+        return _localPlaylistFromDto(dto);
+      });
+
+  // ==================== 缓存与日志 ====================
+
+  @override
+  Future<CacheStats> loadCacheStats() => _guard(() async {
+        final dto = await _handle.cacheStats();
+        return _cacheStatsFromDto(dto);
+      });
+
+  @override
+  Future<CacheStats> clearCache() => _guard(() async {
+        final dto = await _handle.cacheClear();
+        return _cacheStatsFromDto(dto);
+      });
+
+  @override
+  Future<void> appendPlayLog(String text) => _guard(() async {
+        await _handle.appendPlayLog(text: text);
+      });
+
+  @override
+  Future<String> readPlayLog() => _guard(() async {
+        return _handle.readPlayLog();
+      });
+
+  @override
+  Future<void> clearPlayLog() => _guard(() async {
+        await _handle.clearPlayLog();
+      });
+
   // ==================== 曲库更新广播 ====================
 
   @override
@@ -182,6 +389,8 @@ class RustCoreApi implements CoreApi {
     if (error is AnyhowException) return CoreException(error.message);
     return CoreException(error.toString());
   }
+
+  static int _nonNegative(int value) => value < 0 ? 0 : value;
 
   static double _normalizeVolume(double value) {
     if (!value.isFinite) return 0.8;
@@ -380,11 +589,55 @@ class RustCoreApi implements CoreApi {
     };
   }
 
+  static Playlist _playlistFromDto(bridge.PlaylistDto dto) {
+    return Playlist(
+      id: dto.id,
+      name: dto.name,
+      cover: dto.cover,
+      trackCount: _nonNegative(dto.trackCount),
+      isLiked: dto.isLiked,
+      owned: dto.owned,
+      subscribed: dto.subscribed,
+      creatorId: dto.creatorId,
+    );
+  }
+
+  static LocalTrack _localTrackFromDto(bridge.LocalTrackDto dto) {
+    return LocalTrack.fromTrack(
+      _trackFromDto(dto.track),
+      searchKey: dto.searchKey,
+      sortKey: dto.sortKey,
+      artistKeys: List<String>.unmodifiable(dto.artistKeys),
+    );
+  }
+
+  static LocalPlaylist _localPlaylistFromDto(bridge.LocalPlaylistDto dto) {
+    return LocalPlaylist(
+      id: dto.id,
+      name: dto.name,
+      tracks: List<Track>.unmodifiable(dto.tracks.map(_trackFromDto)),
+      updatedAt: _nonNegative(dto.updatedAt),
+    );
+  }
+
+  static CacheStats _cacheStatsFromDto(bridge.CacheStatsDto dto) {
+    return CacheStats(
+      totalBytes: _nonNegative(dto.totalBytes),
+      metaBytes: _nonNegative(dto.metaBytes),
+      audioBytes: _nonNegative(dto.audioBytes),
+      audioFiles: _nonNegative(dto.audioFiles),
+    );
+  }
+
   static LyricPayload _lyricFromDto(bridge.LyricPayloadDto dto) {
+    const maxLyricTimeMs = 9000000000000;
     return LyricPayload(
       lines: List<LyricLine>.unmodifiable(
         dto.lines.map((line) {
-          final ms = line.timeMs < 0 ? 0 : line.timeMs;
+          final rawMs = line.timeMs;
+          final ms = rawMs < 0
+              ? 0
+              : (rawMs > maxLyricTimeMs ? maxLyricTimeMs : rawMs);
           return LyricLine(
             time: Duration(milliseconds: ms),
             text: line.text,

@@ -360,4 +360,255 @@ class LibraryUpdate {
   int get hashCode => Object.hash(libraryChanged, Object.hashAll(lyricsChanged));
 }
 
+/// 网易云登录二维码（key 用于轮询，svg 用于渲染）。
+@immutable
+class QrKey {
+  const QrKey({required this.key, required this.svg});
+
+  final String key;
+  final String svg;
+
+  String get loginUrl => 'https://music.163.com/login?codekey=$key';
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is QrKey && other.key == key && other.svg == svg;
+  }
+
+  @override
+  int get hashCode => Object.hash(key, svg);
+
+  @override
+  String toString() => 'QrKey(key: $key)';
+}
+
+/// 网易云歌单摘要。
+@immutable
+class Playlist {
+  const Playlist({
+    required this.id,
+    required this.name,
+    this.cover,
+    required this.trackCount,
+    required this.isLiked,
+    required this.owned,
+    required this.subscribed,
+    required this.creatorId,
+  });
+
+  final int id;
+  final String name;
+  final String? cover;
+  final int trackCount;
+  final bool isLiked;
+  final bool owned;
+  final bool subscribed;
+  final int creatorId;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is Playlist &&
+        other.id == id &&
+        other.name == name &&
+        other.cover == cover &&
+        other.trackCount == trackCount &&
+        other.isLiked == isLiked &&
+        other.owned == owned &&
+        other.subscribed == subscribed &&
+        other.creatorId == creatorId;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        name,
+        cover,
+        trackCount,
+        isLiked,
+        owned,
+        subscribed,
+        creatorId,
+      );
+
+  @override
+  String toString() => 'Playlist(id: $id, name: $name)';
+}
+
+/// 本地曲目：组合 [Track] 并附带后端预计算的搜索 / 排序 / 艺人分组键。
+@immutable
+class LocalTrack {
+  LocalTrack({
+    required this.track,
+    required this.searchKey,
+    required this.sortKey,
+    required List<String> artistKeys,
+  }) : artistKeys = List<String>.unmodifiable(artistKeys);
+
+  factory LocalTrack.fromTrack(
+    Track track, {
+    required String searchKey,
+    required String sortKey,
+    required List<String> artistKeys,
+  }) {
+    return LocalTrack(
+      track: track,
+      searchKey: searchKey,
+      sortKey: sortKey,
+      artistKeys: artistKeys,
+    );
+  }
+
+  final Track track;
+  final String searchKey;
+  final String sortKey;
+  final List<String> artistKeys;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is LocalTrack &&
+        other.track == track &&
+        other.searchKey == searchKey &&
+        other.sortKey == sortKey &&
+        listEquals(other.artistKeys, artistKeys);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        track,
+        searchKey,
+        sortKey,
+        Object.hashAll(artistKeys),
+      );
+
+  @override
+  String toString() =>
+      'LocalTrack(track: $track, searchKey: $searchKey, sortKey: $sortKey)';
+}
+
+/// 本地歌单（对应 local_playlists.json）。
+@immutable
+class LocalPlaylist {
+  LocalPlaylist({
+    required this.id,
+    required this.name,
+    required List<Track> tracks,
+    required this.updatedAt,
+  }) : tracks = List<Track>.unmodifiable(tracks);
+
+  final String id;
+  final String name;
+  final List<Track> tracks;
+  final int updatedAt;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is LocalPlaylist &&
+        other.id == id &&
+        other.name == name &&
+        listEquals(other.tracks, tracks) &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        name,
+        Object.hashAll(tracks),
+        updatedAt,
+      );
+
+  @override
+  String toString() =>
+      'LocalPlaylist(id: $id, name: $name, tracks: ${tracks.length})';
+}
+
+/// 带缓存元信息的返回结果；[data] 为列表时按元素结构比较相等。
+@immutable
+class CacheHit<T> {
+  const CacheHit({
+    required this.data,
+    required this.fromCache,
+    required this.ageSecs,
+  });
+
+  final T data;
+  final bool fromCache;
+  final int ageSecs;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is CacheHit<T> &&
+        _structuralEquals(other.data, data) &&
+        other.fromCache == fromCache &&
+        other.ageSecs == ageSecs;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(_structuralHash(data), fromCache, ageSecs);
+
+  @override
+  String toString() =>
+      'CacheHit(fromCache: $fromCache, ageSecs: $ageSecs, data: $data)';
+}
+
+/// 缓存占用统计。
+@immutable
+class CacheStats {
+  const CacheStats({
+    required this.totalBytes,
+    required this.metaBytes,
+    required this.audioBytes,
+    required this.audioFiles,
+  });
+
+  final int totalBytes;
+  final int metaBytes;
+  final int audioBytes;
+  final int audioFiles;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is CacheStats &&
+        other.totalBytes == totalBytes &&
+        other.metaBytes == metaBytes &&
+        other.audioBytes == audioBytes &&
+        other.audioFiles == audioFiles;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(totalBytes, metaBytes, audioBytes, audioFiles);
+
+  @override
+  String toString() =>
+      'CacheStats(totalBytes: $totalBytes, metaBytes: $metaBytes, '
+      'audioBytes: $audioBytes, audioFiles: $audioFiles)';
+}
+
+bool _structuralEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_structuralEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+int _structuralHash(Object? value) {
+  if (value is List) {
+    return Object.hashAll(value.map(_structuralHash));
+  }
+  return value?.hashCode ?? 0;
+}
+
 const Object _unset = Object();

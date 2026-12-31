@@ -1,0 +1,1496 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:slim_music/src/core/core_api.dart';
+import 'package:slim_music/src/domain/models.dart';
+import 'package:slim_music/src/library/library_controller.dart';
+
+import 'support/fake_library_core_api.dart';
+
+Track ncmTrack(int id, {String? title}) => Track(
+  id: 'ncm:$id',
+  source: TrackSource.netease,
+  title: title ?? '云歌曲$id',
+  artists: const ['云歌手'],
+  album: '云专辑',
+  durationMs: 200000,
+  ncmId: id,
+);
+
+Track localTrack(String name) => Track(
+  id: 'local:/music/$name.mp3',
+  source: TrackSource.local,
+  title: name,
+  artists: const ['本地歌手'],
+  album: '本地专辑',
+  durationMs: 180000,
+  path: '/music/$name.mp3',
+);
+
+LocalTrack localEntry(Track track, {String? searchKey}) => LocalTrack(
+  track: track,
+  searchKey:
+      searchKey ??
+      '${track.title} ${track.artists.join(' ')} ${track.album}'.toLowerCase(),
+  sortKey: track.title.toLowerCase(),
+  artistKeys: const ['本地歌手'],
+);
+
+Playlist playlist(
+  int id, {
+  String? name,
+  int trackCount = 0,
+  bool isLiked = false,
+  bool owned = true,
+  bool subscribed = false,
+  int creatorId = 0,
+}) => Playlist(
+  id: id,
+  name: name ?? '云歌单$id',
+  trackCount: trackCount,
+  isLiked: isLiked,
+  owned: owned,
+  subscribed: subscribed,
+  creatorId: creatorId,
+);
+
+LocalPlaylist localPlaylist(
+  String id,
+  String name, {
+  List<Track> tracks = const <Track>[],
+}) => LocalPlaylist(id: id, name: name, tracks: tracks, updatedAt: 1000);
+
+Future<void> pump() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+class _Harness {
+  _Harness({Profile? initialProfile}) : profile = initialProfile {
+    controller = LibraryController(
+      core: fake,
+      libraryUpdates: updates.stream,
+      sessionChanges: sessionTick,
+      readProfile: () => profile,
+      refreshProfile: () async {
+        refreshProfileCalls++;
+        if (onRefreshProfile != null) await onRefreshProfile!();
+      },
+      clearLyricCache: () {
+        clearLyricCalls++;
+        onClearLyric?.call();
+      },
+    );
+  }
+
+  final FakeLibraryCoreApi fake = FakeLibraryCoreApi();
+  final StreamController<LibraryUpdate> updates =
+      StreamController<LibraryUpdate>.broadcast();
+  final ValueNotifier<int> sessionTick = ValueNotifier<int>(0);
+  Profile? profile;
+  int refreshProfileCalls = 0;
+  int clearLyricCalls = 0;
+  Future<void> Function()? onRefreshProfile;
+  VoidCallback? onClearLyric;
+  late final LibraryController controller;
+
+  void switchProfile(Profile? next) {
+    profile = next;
+    sessionTick.value++;
+  }
+
+  Future<void> dispose() async {
+    controller.dispose();
+    sessionTick.dispose();
+    await updates.close();
+    await fake.close();
+  }
+}
+
+void main() {
+  group('本地曲库', () {
+    test('init 并行读取缓存索引与本地歌单并快速就绪，不触发扫描', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final cached = localEntry(localTrack('A'));
+      h.fake.localCachedTracks = [cached];
+      h.fake.localPlaylists = [localPlaylist('pl-1', '我的歌单')];
+
+      await h.controller.init();
+
+      expect(h.fake.loadLocalCachedCalls, 1);
+      expect(h.fake.loadLocalPlaylistsCalls, 1);
+      expect(h.fake.scanLocalCalls, 0);
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localPlaylistsLoaded, isTrue);
+      expect(h.controller.localTracks, [cached]);
+      expect(h.controller.localPlaylists.length, 1);
+      expect(h.controller.localPlaylists.single.name, '我的歌单');
+      expect(h.controller.localError, '');
+    });
+
+    test('init 读取失败记录错误但不阻塞启动', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.fake.onLoadLocalCached = () async =>
+          throw const CoreException('index missing');
+      h.fake.onLoadLocalPlaylists = () async =>
+          throw const CoreException('playlists missing');
+
+      await h.controller.init();
+
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localPlaylistsLoaded, isTrue);
+      expect(h.controller.localTracks, isEmpty);
+      expect(h.controller.localPlaylists, isEmpty);
+      expect(h.controller.localError, isNotEmpty);
+    });
+
+    test('scanLocal 并发复用同代际 Future 并切换扫描状态', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final oldTrack = localEntry(localTrack('Old'));
+      h.fake.localCachedTracks = [oldTrack];
+      await h.controller.init();
+
+      final gate = Completer<List<LocalTrack>>();
+      h.fake.onScanLocal = () => gate.future;
+      final future1 = h.controller.scanLocal();
+      final future2 = h.controller.scanLocal();
+
+      expect(identical(future1, future2), isTrue);
+      expect(h.fake.scanLocalCalls, 1);
+      expect(h.controller.localScanning, isTrue);
+      expect(h.controller.localError, '');
+
+      final fresh = [
+        localEntry(localTrack('New1')),
+        localEntry(localTrack('New2')),
+      ];
+      gate.complete(fresh);
+      await future1;
+
+      expect(h.controller.localScanning, isFalse);
+      expect(h.controller.localReady, isTrue);
+      expect(h.controller.localTracks, fresh);
+    });
+
+    test('scanLocal 失败保留旧列表并记录错误，quiet 不切换扫描态', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final oldTrack = localEntry(localTrack('Keep'));
+      h.fake.localCachedTracks = [oldTrack];
+      await h.controller.init();
+
+      h.fake.onScanLocal = () async => throw const CoreException('scan failed');
+      await h.controller.scanLocal();
+
+      expect(h.controller.localTracks, [oldTrack]);
+      expect(h.controller.localError, 'scan failed');
+      expect(h.controller.localScanning, isFalse);
+
+      final gate = Completer<List<LocalTrack>>();
+      h.fake.onScanLocal = () => gate.future;
+      final quietFuture = h.controller.scanLocal(quiet: true);
+      expect(h.controller.localScanning, isFalse);
+      final refreshed = [localEntry(localTrack('QuietNew'))];
+      gate.complete(refreshed);
+      await quietFuture;
+      expect(h.controller.localTracks, refreshed);
+      expect(h.controller.localError, '');
+      expect(h.controller.localScanning, isFalse);
+    });
+
+    test('libraryUpdates 仅 libraryChanged 重读缓存，忽略 lyricsChanged', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final first = localEntry(localTrack('First'));
+      h.fake.localCachedTracks = [first];
+      await h.controller.init();
+
+      final updated = localEntry(localTrack('Updated'));
+      h.fake.localCachedTracks = [updated];
+      h.updates.add(
+        const LibraryUpdate(libraryChanged: false, lyricsChanged: ['/a.lrc']),
+      );
+      await pump();
+      expect(h.fake.loadLocalCachedCalls, 1);
+      expect(h.controller.localTracks, [first]);
+
+      h.updates.add(
+        const LibraryUpdate(libraryChanged: true, lyricsChanged: []),
+      );
+      await pump();
+      expect(h.fake.loadLocalCachedCalls, 2);
+      expect(h.controller.localTracks, [updated]);
+    });
+
+    test('libraryUpdates 扫描期间不覆盖扫描结果，晚到缓存也丢弃', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final oldTrack = localEntry(localTrack('Old'));
+      h.fake.localCachedTracks = [oldTrack];
+      await h.controller.init();
+
+      // 事件在扫描进行中到达：读取缓存但不得覆盖扫描结果。
+      final scanGate = Completer<List<LocalTrack>>();
+      h.fake.onScanLocal = () => scanGate.future;
+      final scanFuture = h.controller.scanLocal();
+      h.updates.add(
+        const LibraryUpdate(libraryChanged: true, lyricsChanged: []),
+      );
+      await pump();
+      expect(h.controller.localTracks, [oldTrack]);
+
+      final fresh = [localEntry(localTrack('Fresh'))];
+      scanGate.complete(fresh);
+      await scanFuture;
+      expect(h.controller.localTracks, fresh);
+
+      // 事件触发的缓存读取晚于新扫描完成：同样不得覆盖。
+      final cachedGate = Completer<List<LocalTrack>>();
+      h.fake.onLoadLocalCached = () => cachedGate.future;
+      h.updates.add(
+        const LibraryUpdate(libraryChanged: true, lyricsChanged: []),
+      );
+      await pump();
+      final scanGate2 = Completer<List<LocalTrack>>();
+      h.fake.onScanLocal = () => scanGate2.future;
+      final scanFuture2 = h.controller.scanLocal();
+      final fresh2 = [localEntry(localTrack('Fresh2'))];
+      scanGate2.complete(fresh2);
+      await scanFuture2;
+      expect(h.controller.localTracks, fresh2);
+
+      cachedGate.complete([localEntry(localTrack('StaleCached'))]);
+      await pump();
+      expect(h.controller.localTracks, fresh2);
+    });
+
+    test(
+      'syncLocalAfterFoldersChanged(hasFolders:false) 立即裁剪且不扫描，旧扫描丢弃',
+      () async {
+        final h = _Harness();
+        addTearDown(h.dispose);
+        final oldTrack = localEntry(localTrack('Old'));
+        h.fake.localCachedTracks = [oldTrack];
+        await h.controller.init();
+
+        final oldScanGate = Completer<List<LocalTrack>>();
+        h.fake.onScanLocal = () => oldScanGate.future;
+        final oldScanFuture = h.controller.scanLocal();
+        expect(h.controller.localScanning, isTrue);
+
+        final trimmed = localEntry(localTrack('Trimmed'));
+        h.fake.localCachedTracks = [trimmed];
+        await h.controller.syncLocalAfterFoldersChanged(hasFolders: false);
+
+        expect(h.fake.scanLocalCalls, 1);
+        expect(h.controller.localTracks, [trimmed]);
+        expect(h.controller.localScanning, isFalse);
+
+        oldScanGate.complete([localEntry(localTrack('StaleScan'))]);
+        await oldScanFuture;
+        expect(h.controller.localTracks, [trimmed]);
+        expect(h.controller.localScanning, isFalse);
+      },
+    );
+
+    test('syncLocalAfterFoldersChanged(hasFolders:true) 断开旧扫描并等待新扫描', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final oldTrack = localEntry(localTrack('Old'));
+      h.fake.localCachedTracks = [oldTrack];
+      await h.controller.init();
+
+      final oldScanGate = Completer<List<LocalTrack>>();
+      final newScanGate = Completer<List<LocalTrack>>();
+      var scanCall = 0;
+      h.fake.onScanLocal = () {
+        scanCall++;
+        return scanCall == 1 ? oldScanGate.future : newScanGate.future;
+      };
+      final oldScanFuture = h.controller.scanLocal();
+      expect(h.fake.scanLocalCalls, 1);
+
+      final trimmed = localEntry(localTrack('Trimmed'));
+      h.fake.localCachedTracks = [trimmed];
+      var syncDone = false;
+      final syncFuture = h.controller.syncLocalAfterFoldersChanged(
+        hasFolders: true,
+      );
+      unawaited(syncFuture.then((_) => syncDone = true));
+      await pump();
+
+      expect(h.fake.scanLocalCalls, 2);
+      expect(h.controller.localTracks, [trimmed]);
+      expect(syncDone, isFalse);
+
+      oldScanGate.complete([localEntry(localTrack('StaleOldScan'))]);
+      await oldScanFuture;
+      expect(h.controller.localScanning, isTrue);
+      expect(syncDone, isFalse);
+      expect(h.controller.localTracks, [trimmed]);
+
+      final fresh = [
+        localEntry(localTrack('Fresh1')),
+        localEntry(localTrack('Fresh2')),
+      ];
+      newScanGate.complete(fresh);
+      await syncFuture;
+      expect(syncDone, isTrue);
+      expect(h.controller.localTracks, fresh);
+      expect(h.controller.localScanning, isFalse);
+    });
+  });
+
+  group('本地歌单 CRUD', () {
+    test('串行执行且每次成功后同步内存快照', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      await h.controller.init();
+
+      final created = await h.controller.createLocalPlaylist('新歌单');
+      expect(h.controller.localPlaylists, [created]);
+
+      final renamed = await h.controller.renameLocalPlaylist(
+        created.id,
+        '改名歌单',
+      );
+      expect(renamed.name, '改名歌单');
+      expect(h.controller.localPlaylists.single.name, '改名歌单');
+
+      final t1 = localTrack('T1');
+      final t2 = localTrack('T2');
+      await h.controller.addLocalPlaylistTrack(created.id, t1);
+      await h.controller.addLocalPlaylistTrack(created.id, t2);
+      await h.controller.addLocalPlaylistTrack(created.id, t1);
+      expect(h.controller.localPlaylists.single.tracks.map((t) => t.id), [
+        t1.id,
+        t2.id,
+        t1.id,
+      ]);
+
+      await h.controller.removeLocalPlaylistTrack(created.id, t1.id, index: 2);
+      expect(h.fake.removeLocalPlaylistTrackCalls.last, (created.id, t1.id, 2));
+      expect(h.controller.localPlaylists.single.tracks.map((t) => t.id), [
+        t1.id,
+        t2.id,
+      ]);
+
+      await h.controller.moveLocalPlaylistTrack(created.id, from: 0, to: 1);
+      expect(h.fake.moveLocalPlaylistTrackCalls.last, (created.id, 0, 1));
+      expect(h.controller.localPlaylists.single.tracks.map((t) => t.id), [
+        t2.id,
+        t1.id,
+      ]);
+
+      await h.controller.refreshLocalPlaylists();
+      expect(h.controller.localPlaylists.single.name, '改名歌单');
+
+      await h.controller.deleteLocalPlaylist(created.id);
+      expect(h.controller.localPlaylists, isEmpty);
+    });
+
+    test('写操作严格串行且失败不改状态也不阻断后续队列', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final seed = localPlaylist('pl-1', '原歌单');
+      h.fake.localPlaylists = [seed];
+      await h.controller.init();
+
+      final renameGate = Completer<void>();
+      final order = <String>[];
+      h.fake.onRenameLocalPlaylist = (id, name) async {
+        order.add('rename-start');
+        await renameGate.future;
+        order.add('rename-end');
+        return LocalPlaylist(
+          id: id,
+          name: name,
+          tracks: const <Track>[],
+          updatedAt: 2000,
+        );
+      };
+      h.fake.onDeleteLocalPlaylist = (id) async {
+        order.add('delete:$id');
+      };
+
+      final renameFuture = h.controller.renameLocalPlaylist('pl-1', '新名字');
+      final deleteFuture = h.controller.deleteLocalPlaylist('pl-1');
+      await pump();
+      expect(order, ['rename-start']);
+      renameGate.complete();
+      await renameFuture;
+      await deleteFuture;
+      expect(order, ['rename-start', 'rename-end', 'delete:pl-1']);
+      expect(h.controller.localPlaylists, isEmpty);
+
+      h.fake.localPlaylists = [localPlaylist('pl-2', '原歌单2')];
+      await h.controller.refreshLocalPlaylists();
+      var shouldFail = true;
+      h.fake.onRenameLocalPlaylist = (id, name) async {
+        if (shouldFail) throw const CoreException('rename failed');
+        return LocalPlaylist(
+          id: id,
+          name: name,
+          tracks: const <Track>[],
+          updatedAt: 3000,
+        );
+      };
+      await expectLater(
+        h.controller.renameLocalPlaylist('pl-2', '失败名称'),
+        throwsA(isA<CoreException>()),
+      );
+      expect(h.controller.localPlaylists.single.name, '原歌单2');
+
+      shouldFail = false;
+      final ok = await h.controller.renameLocalPlaylist('pl-2', '成功名称');
+      expect(ok.name, '成功名称');
+      expect(h.controller.localPlaylists.single.name, '成功名称');
+    });
+  });
+
+  group('每日推荐与歌单 SWR', () {
+    test('每日推荐：加载态、并发去重、缓存直接返回、强制刷新失败保留旧数据', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final gate = Completer<List<Track>>();
+      h.fake.onLoadDailyRecommend = () => gate.future;
+
+      final f1 = h.controller.loadDailyRecommend();
+      final f2 = h.controller.loadDailyRecommend();
+      expect(identical(f1, f2), isTrue);
+      expect(h.fake.loadDailyRecommendCalls, 1);
+      expect(h.controller.dailyLoading, isTrue);
+      expect(h.controller.dailyTracks, isEmpty);
+
+      final tracks = [ncmTrack(1), ncmTrack(2)];
+      gate.complete(tracks);
+      await f1;
+      expect(h.controller.dailyLoading, isFalse);
+      expect(h.controller.dailyTracks, tracks);
+      expect(h.controller.dailyError, '');
+
+      await h.controller.loadDailyRecommend();
+      expect(h.fake.loadDailyRecommendCalls, 1);
+
+      h.fake.onLoadDailyRecommend = () async =>
+          throw const CoreException('daily down');
+      await h.controller.loadDailyRecommend(force: true);
+      expect(h.fake.loadDailyRecommendCalls, 2);
+      expect(h.controller.dailyTracks, tracks);
+      expect(h.controller.dailyError, 'daily down');
+      expect(h.controller.dailyLoading, isFalse);
+    });
+
+    test('歌单列表：磁盘缓存立即展示并自动后台刷新，trackCount 变化失效曲目缓存', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p1 = playlist(1, trackCount: 2);
+      h.fake.playlistTracks[p1.id] = [ncmTrack(11), ncmTrack(12)];
+      await h.controller.loadPlaylistTracks(p1);
+      await pump();
+      expect(h.controller.playlistTracksState(p1.id).tracks.length, 2);
+
+      final refreshGate = Completer<CacheHit<List<Playlist>>>();
+      h.fake.onLoadMyPlaylists = (refresh) {
+        if (refresh) return refreshGate.future;
+        return Future<CacheHit<List<Playlist>>>.value(
+          CacheHit<List<Playlist>>(data: [p1], fromCache: true, ageSecs: 12),
+        );
+      };
+
+      await h.controller.loadMyPlaylists();
+      expect(h.fake.loadMyPlaylistsCalls, [false, true]);
+      expect(h.controller.playlists, [p1]);
+      expect(h.controller.playlistsFromCache, isTrue);
+      expect(h.controller.playlistsLoading, isFalse);
+
+      final updated = playlist(1, name: '更新后的歌单', trackCount: 3);
+      refreshGate.complete(
+        CacheHit<List<Playlist>>(data: [updated], fromCache: false, ageSecs: 0),
+      );
+      await pump();
+
+      expect(h.controller.playlists, [updated]);
+      expect(h.controller.playlistsFromCache, isFalse);
+      expect(h.controller.playlistsLoading, isFalse);
+      expect(h.controller.playlistTracksState(p1.id).tracks, isEmpty);
+    });
+
+    test('内存已有歌单时非刷新立即展示并后台刷新', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p1 = playlist(1);
+      h.fake.myPlaylists = [p1];
+      await h.controller.loadMyPlaylists();
+      expect(h.controller.playlists, [p1]);
+
+      final gate = Completer<CacheHit<List<Playlist>>>();
+      h.fake.onLoadMyPlaylists = (refresh) {
+        if (!refresh) {
+          return Future.value(
+            CacheHit(data: [p1], fromCache: false, ageSecs: 0),
+          );
+        }
+        return gate.future;
+      };
+      await h.controller.loadMyPlaylists();
+      expect(h.controller.playlists, [p1]);
+      expect(h.fake.loadMyPlaylistsCalls, [false, true]);
+
+      final p2 = playlist(2);
+      gate.complete(CacheHit(data: [p1, p2], fromCache: false, ageSecs: 0));
+      await pump();
+      expect(h.controller.playlists, [p1, p2]);
+    });
+
+    test('歌单列表：并发响应按序号丢弃旧响应，失败保留旧列表并记录错误', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final pInitial = playlist(1);
+      h.fake.myPlaylists = [pInitial];
+      await h.controller.loadMyPlaylists();
+
+      final first = Completer<CacheHit<List<Playlist>>>();
+      final second = Completer<CacheHit<List<Playlist>>>();
+      var call = 0;
+      h.fake.onLoadMyPlaylists = (refresh) {
+        call++;
+        return call == 1 ? first.future : second.future;
+      };
+
+      final f1 = h.controller.loadMyPlaylists(refresh: true);
+      final f2 = h.controller.loadMyPlaylists(refresh: true);
+      expect(h.controller.playlistsLoading, isTrue);
+
+      first.complete(
+        CacheHit(
+          data: [playlist(9, name: '旧响应')],
+          fromCache: false,
+          ageSecs: 0,
+        ),
+      );
+      await f1;
+      expect(h.controller.playlists, [pInitial]);
+      expect(h.controller.playlistsLoading, isTrue);
+
+      final pNew = playlist(2, name: '新响应');
+      second.complete(CacheHit(data: [pNew], fromCache: false, ageSecs: 0));
+      await f2;
+      expect(h.controller.playlists, [pNew]);
+      expect(h.controller.playlistsLoading, isFalse);
+      expect(h.controller.playlistsError, '');
+
+      h.fake.onLoadMyPlaylists = (refresh) async =>
+          throw const CoreException('list failed');
+      await h.controller.loadMyPlaylists(refresh: true);
+      expect(h.controller.playlists, [pNew]);
+      expect(h.controller.playlistsError, 'list failed');
+      expect(h.controller.playlistsLoading, isFalse);
+    });
+
+    test('歌单曲目：传参、加载态、按 (id, refresh) 去重与内存缓存 SWR', () async {
+      final h = _Harness(
+        initialProfile: const Profile(userId: 42, nickname: '我'),
+      );
+      addTearDown(h.dispose);
+      final p1 = playlist(7, trackCount: 2, isLiked: true);
+      final p2 = playlist(8, trackCount: 0, creatorId: 99);
+
+      final initialGate = Completer<CacheHit<List<Track>>>();
+      final refreshGate = Completer<CacheHit<List<Track>>>();
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) {
+        if (id == 7 && !refresh) return initialGate.future;
+        if (id == 7 && refresh) return refreshGate.future;
+        return Future.value(
+          CacheHit(data: const <Track>[], fromCache: false, ageSecs: 0),
+        );
+      };
+
+      final f1 = h.controller.loadPlaylistTracks(p1);
+      final f2 = h.controller.loadPlaylistTracks(p1);
+      expect(identical(f1, f2), isTrue);
+      expect(h.fake.loadPlaylistTracksCalls.length, 1);
+      expect(h.fake.loadPlaylistTracksCalls.single, (
+        id: 7,
+        refresh: false,
+        liked: true,
+        uid: 42,
+      ));
+      expect(h.controller.playlistTracksState(7).loading, isTrue);
+
+      final tracks = [ncmTrack(1), ncmTrack(2)];
+      initialGate.complete(
+        CacheHit(data: tracks, fromCache: false, ageSecs: 0),
+      );
+      await f1;
+      await pump();
+      expect(h.controller.playlistTracksState(7).loading, isFalse);
+      expect(h.controller.playlistTracksState(7).tracks, tracks);
+      expect(h.controller.playlistTracksState(7).error, '');
+      expect(
+        h.controller
+            .playlistTracksState(7)
+            .enrichedTracks
+            ?.map((e) => e.track.id)
+            .toList(),
+        [tracks[0].id, tracks[1].id],
+      );
+
+      // 内存缓存命中：立即展示旧曲目并触发后台 refresh: true。
+      await h.controller.loadPlaylistTracks(p1);
+      expect(h.controller.playlistTracksState(7).tracks, tracks);
+      expect(h.controller.playlistTracksState(7).fromCache, isTrue);
+      expect(h.controller.playlistTracksState(7).loading, isFalse);
+      expect(h.fake.loadPlaylistTracksCalls.last, (
+        id: 7,
+        refresh: true,
+        liked: true,
+        uid: 42,
+      ));
+
+      final fresh = [ncmTrack(3)];
+      refreshGate.complete(CacheHit(data: fresh, fromCache: false, ageSecs: 0));
+      await pump();
+      expect(h.controller.playlistTracksState(7).tracks, fresh);
+      expect(h.controller.playlistTracksState(7).fromCache, isFalse);
+
+      await h.controller.loadPlaylistTracks(p2);
+      expect(h.fake.loadPlaylistTracksCalls.last, (
+        id: 8,
+        refresh: false,
+        liked: false,
+        uid: 99,
+      ));
+      expect(h.controller.playlistTracksState(8).error, '');
+    });
+
+    test('歌单曲目：并发请求按每歌单序号丢弃乱序旧响应', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(10, trackCount: 2);
+      final oldGate = Completer<CacheHit<List<Track>>>();
+      final refreshGate = Completer<CacheHit<List<Track>>>();
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) {
+        return refresh ? refreshGate.future : oldGate.future;
+      };
+
+      final oldFuture = h.controller.loadPlaylistTracks(p);
+      final newFuture = h.controller.loadPlaylistTracks(p, refresh: true);
+      final oldTracks = [ncmTrack(1), ncmTrack(2)];
+      final newTracks = [ncmTrack(3), ncmTrack(4)];
+
+      oldGate.complete(CacheHit(data: oldTracks, fromCache: false, ageSecs: 0));
+      await oldFuture;
+      expect(h.controller.playlistTracksState(10).tracks, isEmpty);
+      expect(h.controller.playlistTracksState(10).loading, isTrue);
+
+      refreshGate.complete(
+        CacheHit(data: newTracks, fromCache: false, ageSecs: 0),
+      );
+      await newFuture;
+      expect(h.controller.playlistTracksState(10).tracks, newTracks);
+      expect(h.controller.playlistTracksState(10).loading, isFalse);
+    });
+
+    test('歌单曲目防空覆盖：预期有曲目却返回空时保留旧列表、重试或标记错误', () async {
+      // 1) 刷新返回空：保留已有非空列表并标记错误。
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(1, trackCount: 2);
+      final oldTracks = [ncmTrack(1), ncmTrack(2)];
+      h.fake.playlistTracks[p.id] = oldTracks;
+      await h.controller.loadPlaylistTracks(p);
+      await pump();
+      expect(h.controller.playlistTracksState(p.id).tracks, oldTracks);
+
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async =>
+          CacheHit<List<Track>>(
+            data: const <Track>[],
+            fromCache: false,
+            ageSecs: 0,
+          );
+      await h.controller.loadPlaylistTracks(p, refresh: true);
+      final state = h.controller.playlistTracksState(p.id);
+      expect(state.tracks, oldTracks);
+      expect(state.loading, isFalse);
+      expect(state.error, '歌单曲目暂时未加载出来，请重试');
+
+      // 2) 非 refresh 命中空磁盘缓存：自动强制刷新重试一次。
+      final h2 = _Harness();
+      addTearDown(h2.dispose);
+      final p2 = playlist(2, trackCount: 2);
+      final retriedTracks = [ncmTrack(5), ncmTrack(6)];
+      final calls = <bool>[];
+      h2.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async {
+        calls.add(refresh);
+        if (!refresh) {
+          return const CacheHit<List<Track>>(
+            data: <Track>[],
+            fromCache: true,
+            ageSecs: 30,
+          );
+        }
+        return CacheHit<List<Track>>(
+          data: retriedTracks,
+          fromCache: false,
+          ageSecs: 0,
+        );
+      };
+      await h2.controller.loadPlaylistTracks(p2);
+      expect(calls, [false, true]);
+      expect(h2.controller.playlistTracksState(2).tracks, retriedTracks);
+      expect(h2.controller.playlistTracksState(2).error, '');
+      expect(h2.controller.playlistTracksState(2).loading, isFalse);
+
+      // 3) 非缓存空结果：不重试，直接标记错误。
+      final h3 = _Harness();
+      addTearDown(h3.dispose);
+      final p3 = playlist(3, trackCount: 2);
+      var h3Calls = 0;
+      h3.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async {
+        h3Calls++;
+        return const CacheHit<List<Track>>(
+          data: <Track>[],
+          fromCache: false,
+          ageSecs: 0,
+        );
+      };
+      await h3.controller.loadPlaylistTracks(p3);
+      expect(h3Calls, 1);
+      expect(h3.controller.playlistTracksState(3).error, '歌单曲目暂时未加载出来，请重试');
+
+      // 4) trackCount == 0 时空列表合法。
+      final h4 = _Harness();
+      addTearDown(h4.dispose);
+      final p4 = playlist(4, trackCount: 0);
+      await h4.controller.loadPlaylistTracks(p4);
+      expect(h4.controller.playlistTracksState(4).error, '');
+      expect(h4.controller.playlistTracksState(4).loading, isFalse);
+      expect(h4.controller.playlistTracksState(4).tracks, isEmpty);
+    });
+
+    test('歌单曲目：后台 enrich 保留顺序、拒绝乱序结果且晚到不覆盖', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p = playlist(20, trackCount: 2);
+      final tracks = [ncmTrack(1), ncmTrack(2)];
+
+      h.fake.playlistTracks[p.id] = tracks;
+      h.fake.onEnrichTracks = (input) async => <LocalTrack>[
+        localEntry(input[1]),
+        localEntry(input[0]),
+      ];
+      await h.controller.loadPlaylistTracks(p);
+      await pump();
+      expect(h.controller.playlistTracksState(p.id).tracks, tracks);
+      expect(h.controller.playlistTracksState(p.id).enrichedTracks, isNull);
+
+      final firstEnrich = Completer<List<LocalTrack>>();
+      final secondEnrich = Completer<List<LocalTrack>>();
+      final oldTracks = [ncmTrack(10), ncmTrack(11)];
+      final newTracks = [ncmTrack(12), ncmTrack(13)];
+      var enrichCall = 0;
+      h.fake.onEnrichTracks = (input) {
+        enrichCall++;
+        return enrichCall == 1 ? firstEnrich.future : secondEnrich.future;
+      };
+      var trackCall = 0;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) async {
+        trackCall++;
+        return CacheHit<List<Track>>(
+          data: trackCall == 1 ? oldTracks : newTracks,
+          fromCache: false,
+          ageSecs: 0,
+        );
+      };
+
+      await h.controller.loadPlaylistTracks(p, refresh: true);
+      await h.controller.loadPlaylistTracks(p, refresh: true);
+      expect(h.controller.playlistTracksState(p.id).tracks, newTracks);
+
+      // 旧请求的 enrich 晚到：序号已变，不得覆盖。
+      firstEnrich.complete([
+        localEntry(oldTracks[0]),
+        localEntry(oldTracks[1]),
+      ]);
+      await pump();
+      expect(h.controller.playlistTracksState(p.id).enrichedTracks, isNull);
+      expect(h.controller.playlistTracksState(p.id).tracks, newTracks);
+
+      // 当前请求 enrich 顺序一致时才写入。
+      secondEnrich.complete([
+        localEntry(newTracks[0]),
+        localEntry(newTracks[1]),
+      ]);
+      await pump();
+      expect(
+        h.controller
+            .playlistTracksState(p.id)
+            .enrichedTracks
+            ?.map((e) => e.track.id)
+            .toList(),
+        [newTracks[0].id, newTracks[1].id],
+      );
+      expect(h.controller.playlistTracksState(p.id).tracks, newTracks);
+    });
+  });
+
+  group('网易云歌单增删改', () {
+    test('create 成功后刷新列表；刷新失败仍返回新建 id 并置非致命错误', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final existing = playlist(1);
+      h.fake.myPlaylists = [existing];
+      await h.controller.loadMyPlaylists();
+
+      final created = playlist(2, name: '新建');
+      h.fake.onCreateNeteasePlaylist = (name) async => created.id;
+      h.fake.onLoadMyPlaylists = (refresh) async {
+        if (!refresh) {
+          return CacheHit(data: [existing], fromCache: false, ageSecs: 0);
+        }
+        return CacheHit(
+          data: [existing, created],
+          fromCache: false,
+          ageSecs: 0,
+        );
+      };
+      final id = await h.controller.createNeteasePlaylist('新建');
+      expect(id, created.id);
+      expect(h.controller.playlists, [existing, created]);
+      expect(h.controller.playlistsError, '');
+
+      h.fake.onLoadMyPlaylists = (refresh) async {
+        if (!refresh) {
+          return CacheHit(
+            data: [existing, created],
+            fromCache: false,
+            ageSecs: 0,
+          );
+        }
+        throw const CoreException('refresh failed');
+      };
+      final id2 = await h.controller.createNeteasePlaylist('又一个');
+      expect(id2, created.id);
+      expect(h.controller.playlists, [existing, created]);
+      expect(h.controller.playlistsError, 'refresh failed');
+    });
+
+    test('delete 立即移除并清曲目缓存，晚到曲目/列表响应丢弃，刷新失败不回滚', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p1 = playlist(5, trackCount: 2);
+      final p2 = playlist(6);
+      h.fake.myPlaylists = [p1, p2];
+      await h.controller.loadMyPlaylists();
+
+      h.fake.playlistTracks[p1.id] = [ncmTrack(1), ncmTrack(2)];
+      await h.controller.loadPlaylistTracks(p1);
+      await pump();
+      expect(h.controller.playlistTracksState(5).tracks.length, 2);
+
+      final lateTrack = Completer<CacheHit<List<Track>>>();
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) =>
+          lateTrack.future;
+      final trackFuture = h.controller.loadPlaylistTracks(p1, refresh: true);
+
+      final oldListGate = Completer<CacheHit<List<Playlist>>>();
+      final refreshGates = <Completer<CacheHit<List<Playlist>>>>[];
+      h.fake.onLoadMyPlaylists = (refresh) {
+        if (!refresh) {
+          return Future.value(
+            CacheHit(data: [p1, p2], fromCache: false, ageSecs: 0),
+          );
+        }
+        if (refreshGates.isEmpty) {
+          refreshGates.add(oldListGate);
+          return oldListGate.future;
+        }
+        return Future<CacheHit<List<Playlist>>>.error(
+          const CoreException('reconcile failed'),
+        );
+      };
+      final oldListFuture = h.controller.loadMyPlaylists(refresh: true);
+
+      final deleteGate = Completer<void>();
+      h.fake.onDeleteNeteasePlaylist = (id) => deleteGate.future;
+      final deleteFuture = h.controller.deleteNeteasePlaylist(5);
+      await pump();
+      expect(h.controller.playlists, [p1, p2]);
+
+      deleteGate.complete();
+      await pump();
+      expect(h.controller.playlists, [p2]);
+      expect(h.controller.playlistTracksState(5).tracks, isEmpty);
+      await deleteFuture;
+      expect(h.controller.playlists, [p2]);
+      expect(h.controller.playlistsError, 'reconcile failed');
+
+      oldListGate.complete(
+        CacheHit(data: [p1, p2], fromCache: false, ageSecs: 0),
+      );
+      await oldListFuture;
+      expect(h.controller.playlists, [p2]);
+
+      lateTrack.complete(
+        CacheHit(data: [ncmTrack(9)], fromCache: false, ageSecs: 0),
+      );
+      await trackFuture;
+      expect(h.controller.playlistTracksState(5).tracks, isEmpty);
+    });
+
+    test('退订立即移除、重新订阅刷新列表；核心失败不改状态且队列继续', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p5 = playlist(5, subscribed: true);
+      final p6 = playlist(6, subscribed: true);
+      h.fake.myPlaylists = [p5, p6];
+      await h.controller.loadMyPlaylists();
+
+      final refreshGate = Completer<CacheHit<List<Playlist>>>();
+      h.fake.onLoadMyPlaylists = (refresh) {
+        if (refresh) return refreshGate.future;
+        return Future.value(
+          CacheHit(data: [p5, p6], fromCache: false, ageSecs: 0),
+        );
+      };
+      final unsubscribeFuture = h.controller.setNeteasePlaylistSubscribed(
+        6,
+        subscribed: false,
+      );
+      await pump();
+      expect(h.controller.playlists, [p5]);
+      refreshGate.complete(CacheHit(data: [p5], fromCache: false, ageSecs: 0));
+      await unsubscribeFuture;
+      expect(h.controller.playlists, [p5]);
+
+      h.fake.onLoadMyPlaylists = (refresh) async =>
+          CacheHit(data: [p5, p6], fromCache: false, ageSecs: 0);
+      await h.controller.setNeteasePlaylistSubscribed(6, subscribed: true);
+      expect(h.controller.playlists, [p5, p6]);
+
+      // 删除失败：状态不变、错误上抛，但队列继续执行后续退订。
+      h.fake.myPlaylists = [p5, p6];
+      await h.controller.loadMyPlaylists(refresh: true);
+      h.fake.onDeleteNeteasePlaylist = (id) async =>
+          throw const CoreException('delete failed');
+      h.fake.onLoadMyPlaylists = (refresh) async =>
+          CacheHit(data: [p5], fromCache: false, ageSecs: 0);
+      final deleteFuture = h.controller.deleteNeteasePlaylist(5);
+      final subscribeFuture = h.controller.setNeteasePlaylistSubscribed(
+        6,
+        subscribed: false,
+      );
+
+      await expectLater(deleteFuture, throwsA(isA<CoreException>()));
+      await subscribeFuture;
+      expect(h.controller.playlists, [p5]);
+    });
+  });
+
+  group('登录与账号代际', () {
+    test('requestQrKey 透传，800/801/802 原样返回不触发收尾', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.fake.qrKey = const QrKey(key: 'k1', svg: '<svg>');
+      final key = await h.controller.requestQrKey();
+      expect(key.key, 'k1');
+      expect(h.fake.loginQrKeyCalls, 1);
+
+      for (final code in [800, 801, 802]) {
+        h.fake.qrCheckCode = code;
+        expect(await h.controller.checkQrLogin('k1'), code);
+      }
+      expect(h.fake.loginQrCheckCalls, ['k1', 'k1', 'k1']);
+      expect(h.refreshProfileCalls, 0);
+      expect(h.fake.loadDailyRecommendCalls, 0);
+      expect(h.fake.loadMyPlaylistsCalls, isEmpty);
+    });
+
+    test('803 并发去重收尾：资料刷新失败不阻断，强制并行刷新每日与歌单', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final cachedDaily = [ncmTrack(99)];
+      h.fake.dailyTracks = cachedDaily;
+      await h.controller.loadDailyRecommend();
+
+      final dailyGate = Completer<List<Track>>();
+      final listGate = Completer<CacheHit<List<Playlist>>>();
+      h.fake.onLoadDailyRecommend = () => dailyGate.future;
+      h.fake.onLoadMyPlaylists = (refresh) => listGate.future;
+      h.fake.qrCheckCode = 803;
+      h.onRefreshProfile = () async =>
+          throw const CoreException('profile refresh failed');
+
+      final f1 = h.controller.checkQrLogin('key');
+      final f2 = h.controller.checkQrLogin('key');
+      await pump();
+      expect(h.refreshProfileCalls, 1);
+      expect(h.fake.loadDailyRecommendCalls, 2);
+      expect(h.fake.loadMyPlaylistsCalls, [true]);
+      expect(h.controller.dailyLoading, isTrue);
+      expect(h.controller.playlistsLoading, isTrue);
+
+      final freshDaily = [ncmTrack(1), ncmTrack(2)];
+      final freshPlaylists = [playlist(3)];
+      dailyGate.complete(freshDaily);
+      listGate.complete(
+        CacheHit(data: freshPlaylists, fromCache: false, ageSecs: 0),
+      );
+      expect(await f1, 803);
+      expect(await f2, 803);
+      expect(h.controller.dailyTracks, freshDaily);
+      expect(h.controller.playlists, freshPlaylists);
+    });
+
+    test('登出/切换账号立即清空网易云状态并丢弃全部晚到响应', () async {
+      final h = _Harness(
+        initialProfile: const Profile(userId: 1, nickname: '甲'),
+      );
+      addTearDown(h.dispose);
+      final p1 = playlist(1, trackCount: 1);
+      h.fake.dailyTracks = [ncmTrack(1)];
+      h.fake.myPlaylists = [p1];
+      h.fake.playlistTracks[p1.id] = [ncmTrack(2)];
+      h.fake.searchResults = List.generate(50, (i) => ncmTrack(100 + i));
+      await h.controller.loadDailyRecommend();
+      await h.controller.loadMyPlaylists();
+      await h.controller.loadPlaylistTracks(p1);
+      await h.controller.searchNetease('旧关键词');
+      await pump();
+      expect(h.controller.dailyTracks, isNotEmpty);
+      expect(h.controller.playlists, [p1]);
+      expect(h.controller.playlistTracksState(p1.id).tracks, isNotEmpty);
+      expect(h.controller.searchNeteaseTracks.length, 50);
+      expect(h.controller.searchHasMore, isTrue);
+
+      final dailyGate = Completer<List<Track>>();
+      final listGate = Completer<CacheHit<List<Playlist>>>();
+      final trackGate = Completer<CacheHit<List<Track>>>();
+      final searchGate = Completer<List<Track>>();
+      h.fake.onLoadDailyRecommend = () => dailyGate.future;
+      h.fake.onLoadMyPlaylists = (refresh) => listGate.future;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) =>
+          trackGate.future;
+      h.fake.onSearchNetease = (keywords, offset) => searchGate.future;
+
+      final pendingDaily = h.controller.loadDailyRecommend(force: true);
+      final pendingList = h.controller.loadMyPlaylists(refresh: true);
+      final pendingTrack = h.controller.loadPlaylistTracks(p1, refresh: true);
+      final pendingSearch = h.controller.searchNetease('新关键词');
+
+      h.switchProfile(null);
+      expect(h.controller.dailyTracks, isEmpty);
+      expect(h.controller.dailyLoading, isFalse);
+      expect(h.controller.dailyError, '');
+      expect(h.controller.playlists, isEmpty);
+      expect(h.controller.playlistsFromCache, isFalse);
+      expect(h.controller.playlistsLoading, isFalse);
+      expect(h.controller.playlistsError, '');
+      expect(h.controller.playlistTracksState(p1.id).tracks, isEmpty);
+      expect(h.controller.playlistTracksState(p1.id).loading, isFalse);
+      expect(h.controller.searchQuery, '');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.controller.searchHasMore, isFalse);
+      expect(h.controller.searchLoading, isFalse);
+      expect(h.controller.searchError, '');
+
+      dailyGate.complete([ncmTrack(500)]);
+      listGate.complete(
+        CacheHit(data: [playlist(500)], fromCache: false, ageSecs: 0),
+      );
+      trackGate.complete(
+        CacheHit(data: [ncmTrack(501)], fromCache: false, ageSecs: 0),
+      );
+      searchGate.complete([ncmTrack(502)]);
+      await Future.wait<void>([
+        pendingDaily,
+        pendingList,
+        pendingTrack,
+        pendingSearch,
+      ]);
+      await pump();
+
+      expect(h.controller.dailyTracks, isEmpty);
+      expect(h.controller.playlists, isEmpty);
+      expect(h.controller.playlistTracksState(p1.id).tracks, isEmpty);
+      expect(h.controller.searchQuery, '');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+
+      // 同一账号资料通知不触发清空；切换到另一账号后可用新响应。
+      h.switchProfile(const Profile(userId: 1, nickname: '甲'));
+      h.fake.onLoadDailyRecommend = () async => [ncmTrack(600)];
+      await h.controller.loadDailyRecommend();
+      expect(h.controller.dailyTracks.length, 1);
+      h.switchProfile(const Profile(userId: 2, nickname: '乙'));
+      expect(h.controller.dailyTracks, isEmpty);
+      h.fake.onLoadDailyRecommend = () async => [ncmTrack(700)];
+      await h.controller.loadDailyRecommend();
+      expect(h.controller.dailyTracks.single.ncmId, 700);
+    });
+  });
+
+  group('联合搜索', () {
+    test('searchLocal 复用本地曲库筛选', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final alpha = localEntry(localTrack('Alpha Song'));
+      final beta = localEntry(localTrack('Beta Song'));
+      h.fake.localCachedTracks = [alpha, beta];
+      await h.controller.init();
+
+      expect(h.controller.searchLocal('alpha'), [alpha]);
+      expect(h.controller.searchLocal(''), [alpha, beta]);
+      expect(h.controller.searchLocal('不存在'), isEmpty);
+    });
+
+    test('searchNetease 分页、hasMore、空串清空状态', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final firstPage = Completer<List<Track>>();
+      final secondPage = Completer<List<Track>>();
+      h.fake.onSearchNetease = (keywords, offset) {
+        return offset == 0 ? firstPage.future : secondPage.future;
+      };
+
+      final searchFuture = h.controller.searchNetease('  周杰伦  ');
+      expect(h.controller.searchQuery, '周杰伦');
+      expect(h.controller.searchLoading, isTrue);
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.fake.searchNeteaseCalls.single, (keywords: '周杰伦', offset: 0));
+
+      firstPage.complete(List.generate(50, (i) => ncmTrack(i + 1)));
+      await searchFuture;
+      expect(h.controller.searchNeteaseTracks.length, 50);
+      expect(h.controller.searchHasMore, isTrue);
+      expect(h.controller.searchLoading, isFalse);
+
+      final moreFuture = h.controller.loadMoreNeteaseSearch();
+      expect(h.controller.searchLoading, isTrue);
+      expect(h.fake.searchNeteaseCalls.last, (keywords: '周杰伦', offset: 50));
+      secondPage.complete(List.generate(20, (i) => ncmTrack(51 + i)));
+      await moreFuture;
+      expect(h.controller.searchNeteaseTracks.length, 70);
+      expect(h.controller.searchHasMore, isFalse);
+      expect(h.controller.searchLoading, isFalse);
+
+      final callsBefore = h.fake.searchNeteaseCalls.length;
+      await h.controller.loadMoreNeteaseSearch();
+      expect(h.fake.searchNeteaseCalls.length, callsBefore);
+
+      await h.controller.searchNetease('   ');
+      expect(h.controller.searchQuery, '');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.controller.searchHasMore, isFalse);
+      expect(h.controller.searchLoading, isFalse);
+      expect(h.controller.searchError, '');
+    });
+
+    test('关键词切换丢弃旧响应；加载更多失败保留结果；首次失败清空结果', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final gateA = Completer<List<Track>>();
+      final gateB = Completer<List<Track>>();
+      h.fake.onSearchNetease = (keywords, offset) {
+        return keywords == 'A' ? gateA.future : gateB.future;
+      };
+
+      final searchA = h.controller.searchNetease('A');
+      final searchB = h.controller.searchNetease('B');
+      expect(h.controller.searchQuery, 'B');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.controller.searchLoading, isTrue);
+
+      gateA.complete([ncmTrack(1)]);
+      await searchA;
+      expect(h.controller.searchQuery, 'B');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.controller.searchLoading, isTrue);
+
+      final trackB = ncmTrack(2);
+      gateB.complete([trackB]);
+      await searchB;
+      expect(h.controller.searchQuery, 'B');
+      expect(h.controller.searchNeteaseTracks, [trackB]);
+      expect(h.controller.searchLoading, isFalse);
+
+      var call = 0;
+      h.fake.onSearchNetease = (keywords, offset) async {
+        call++;
+        if (offset == 0) {
+          return List.generate(50, (i) => ncmTrack(10 + i));
+        }
+        throw const CoreException('page failed');
+      };
+      await h.controller.searchNetease('C');
+      expect(h.controller.searchNeteaseTracks.length, 50);
+      expect(call, 1);
+      await h.controller.loadMoreNeteaseSearch();
+      expect(h.controller.searchNeteaseTracks.length, 50);
+      expect(h.controller.searchError, 'page failed');
+      expect(h.controller.searchLoading, isFalse);
+      expect(h.controller.searchHasMore, isTrue);
+
+      h.fake.onSearchNetease = (keywords, offset) async =>
+          throw const CoreException('search down');
+      await h.controller.searchNetease('D');
+      expect(h.controller.searchQuery, 'D');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+      expect(h.controller.searchHasMore, isFalse);
+      expect(h.controller.searchError, 'search down');
+      expect(h.controller.searchLoading, isFalse);
+
+      final clearGate = Completer<List<Track>>();
+      h.fake.onSearchNetease = (keywords, offset) => clearGate.future;
+      final pending = h.controller.searchNetease('E');
+      h.controller.clearSearch();
+      expect(h.controller.searchQuery, '');
+      expect(h.controller.searchLoading, isFalse);
+      clearGate.complete([ncmTrack(999)]);
+      await pending;
+      expect(h.controller.searchQuery, '');
+      expect(h.controller.searchNeteaseTracks, isEmpty);
+    });
+  });
+
+  group('缓存与富化', () {
+    test('refreshCacheStats 更新统计；clearCache 清理歌单/曲目并保留本地与每日', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final cachedLocal = localEntry(localTrack('LocalKeep'));
+      final localList = localPlaylist('pl-keep', '本地保留');
+      final daily = [ncmTrack(1)];
+      final p1 = playlist(1, trackCount: 1);
+      h.fake.localCachedTracks = [cachedLocal];
+      h.fake.localPlaylists = [localList];
+      h.fake.dailyTracks = daily;
+      h.fake.myPlaylists = [p1];
+      h.fake.playlistTracks[p1.id] = [ncmTrack(2)];
+      await h.controller.init();
+      await h.controller.loadDailyRecommend();
+      await h.controller.loadMyPlaylists();
+      await h.controller.loadPlaylistTracks(p1);
+      await pump();
+
+      const stats1 = CacheStats(
+        totalBytes: 4096,
+        metaBytes: 1024,
+        audioBytes: 3072,
+        audioFiles: 3,
+      );
+      h.fake.cacheStats = stats1;
+      await h.controller.refreshCacheStats();
+      expect(h.controller.cacheStats, stats1);
+
+      // 清空前的在途列表 / 曲目请求，清空成功后晚到响应不得回填。
+      final lateListGate = Completer<CacheHit<List<Playlist>>>();
+      final lateTrackGate = Completer<CacheHit<List<Track>>>();
+      h.fake.onLoadMyPlaylists = (refresh) => lateListGate.future;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) =>
+          lateTrackGate.future;
+      final lateList = h.controller.loadMyPlaylists(refresh: true);
+      final lateTrack = h.controller.loadPlaylistTracks(p1, refresh: true);
+
+      final clearGate = Completer<CacheStats>();
+      h.fake.onClearCache = () => clearGate.future;
+      final clearFuture = h.controller.clearCache();
+      expect(h.controller.cacheBusy, isTrue);
+      expect(h.controller.cacheStats, stats1);
+      expect(h.controller.playlists, [p1]);
+
+      const clearedStats = CacheStats(
+        totalBytes: 0,
+        metaBytes: 0,
+        audioBytes: 0,
+        audioFiles: 0,
+      );
+      clearGate.complete(clearedStats);
+      final result = await clearFuture;
+
+      expect(result, clearedStats);
+      expect(h.controller.cacheBusy, isFalse);
+      expect(h.controller.cacheStats, clearedStats);
+      expect(h.controller.playlists, isEmpty);
+      expect(h.controller.playlistsFromCache, isFalse);
+      expect(h.controller.playlistTracksState(p1.id).tracks, isEmpty);
+      expect(h.clearLyricCalls, 1);
+      expect(h.controller.dailyTracks, daily);
+      expect(h.controller.localTracks, [cachedLocal]);
+      expect(h.controller.localPlaylists, [localList]);
+
+      lateListGate.complete(CacheHit(data: [p1], fromCache: false, ageSecs: 0));
+      lateTrackGate.complete(
+        CacheHit(data: [ncmTrack(9)], fromCache: false, ageSecs: 0),
+      );
+      await lateList;
+      await lateTrack;
+      await pump();
+      expect(h.controller.playlists, isEmpty);
+      expect(h.controller.playlistTracksState(p1.id).tracks, isEmpty);
+    });
+
+    test('clearCache 失败保持原状态并抛出异常', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final p1 = playlist(1, trackCount: 1);
+      final tracks = [ncmTrack(2)];
+      h.fake.myPlaylists = [p1];
+      h.fake.playlistTracks[p1.id] = tracks;
+      await h.controller.loadMyPlaylists();
+      await h.controller.loadPlaylistTracks(p1);
+      await pump();
+
+      const stats = CacheStats(
+        totalBytes: 100,
+        metaBytes: 40,
+        audioBytes: 60,
+        audioFiles: 1,
+      );
+      h.fake.cacheStats = stats;
+      await h.controller.refreshCacheStats();
+
+      h.fake.onClearCache = () async =>
+          throw const CoreException('clear failed');
+      await expectLater(
+        h.controller.clearCache(),
+        throwsA(isA<CoreException>()),
+      );
+
+      expect(h.controller.cacheBusy, isFalse);
+      expect(h.controller.cacheStats, stats);
+      expect(h.controller.playlists, [p1]);
+      expect(h.controller.playlistTracksState(p1.id).tracks, tracks);
+      expect(h.clearLyricCalls, 0);
+    });
+
+    test('enrichTracks 透传核心能力', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final track = ncmTrack(1);
+      h.fake.onEnrichTracks = (tracks) async => [localEntry(track)];
+      final result = await h.controller.enrichTracks([track]);
+      expect(result.single.track, track);
+      expect(h.fake.enrichTracksCalls, 1);
+    });
+  });
+
+  group('并发竞态边界', () {
+    test('排队等待期间登出或切换账号时歌单增删改取消且不调用核心', () async {
+      for (final nextProfile in <Profile?>[
+        null,
+        const Profile(userId: 2, nickname: '乙'),
+      ]) {
+        final h = _Harness(
+          initialProfile: const Profile(userId: 1, nickname: '甲'),
+        );
+        addTearDown(h.dispose);
+        final blockerGate = Completer<int>();
+        h.fake.onCreateNeteasePlaylist = (name) {
+          if (name == '阻塞操作') return blockerGate.future;
+          throw StateError('不应调用核心创建：$name');
+        };
+        h.fake.onDeleteNeteasePlaylist = (id) async {
+          fail('登出/切换后不应调用核心删除');
+        };
+        h.fake.onSetNeteasePlaylistSubscribed = (id, subscribed) async {
+          fail('登出/切换后不应调用核心订阅');
+        };
+
+        final blocker = h.controller.createNeteasePlaylist('阻塞操作');
+        await pump();
+        final matcher = throwsA(
+          isA<CoreException>().having(
+            (error) => error.message,
+            'message',
+            '登录状态已变化，操作已取消',
+          ),
+        );
+        final queued = <Future<void>>[
+          expectLater(h.controller.createNeteasePlaylist('排队创建'), matcher),
+          expectLater(h.controller.deleteNeteasePlaylist(5), matcher),
+          expectLater(
+            h.controller.setNeteasePlaylistSubscribed(6, subscribed: false),
+            matcher,
+          ),
+          expectLater(
+            h.controller.setNeteasePlaylistSubscribed(6, subscribed: true),
+            matcher,
+          ),
+        ];
+
+        h.switchProfile(nextProfile);
+        blockerGate.complete(9001);
+        expect(await blocker, 9001);
+        await Future.wait(queued);
+
+        expect(h.fake.createNeteasePlaylistCalls, ['阻塞操作']);
+        expect(h.fake.deleteNeteasePlaylistCalls, isEmpty);
+        expect(h.fake.setNeteasePlaylistSubscribedCalls, isEmpty);
+        expect(h.fake.loadMyPlaylistsCalls, isEmpty);
+      }
+    });
+
+    test('扫码 803 收尾期间登出取消加载，新扫码不复用旧 Future', () async {
+      final h = _Harness(
+        initialProfile: const Profile(userId: 1, nickname: '甲'),
+      );
+      addTearDown(h.dispose);
+      final refreshGates = <Completer<void>>[
+        Completer<void>(),
+        Completer<void>(),
+      ];
+      var refreshCall = 0;
+      h.onRefreshProfile = () {
+        final index = refreshCall++;
+        return refreshGates[index].future;
+      };
+      h.fake.qrCheckCode = 803;
+
+      final first = h.controller.checkQrLogin('first');
+      await pump();
+      expect(h.refreshProfileCalls, 1);
+
+      h.switchProfile(null);
+
+      final second = h.controller.checkQrLogin('second');
+      await pump();
+      expect(h.refreshProfileCalls, 2);
+      expect(h.fake.loginQrCheckCalls, ['first', 'second']);
+
+      refreshGates[0].complete();
+      expect(await first, 803);
+      expect(h.fake.loadDailyRecommendCalls, 0);
+      expect(h.fake.loadMyPlaylistsCalls, isEmpty);
+
+      refreshGates[1].complete();
+      expect(await second, 803);
+      expect(h.fake.loadDailyRecommendCalls, 1);
+      expect(h.fake.loadMyPlaylistsCalls, [true]);
+    });
+
+    test('扫码 803 收尾中从 null 登录到新账号不会作废本次收尾', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final refreshGate = Completer<void>();
+      h.onRefreshProfile = () async {
+        await refreshGate.future;
+        h.profile = const Profile(userId: 7, nickname: '新用户');
+        h.sessionTick.value++;
+      };
+      h.fake.qrCheckCode = 803;
+
+      final future = h.controller.checkQrLogin('login');
+      await pump();
+      expect(h.refreshProfileCalls, 1);
+
+      refreshGate.complete();
+      expect(await future, 803);
+      expect(h.fake.loadDailyRecommendCalls, 1);
+      expect(h.fake.loadMyPlaylistsCalls, [true]);
+    });
+  });
+}

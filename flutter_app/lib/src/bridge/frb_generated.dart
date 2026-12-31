@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1268582100;
+  int get rustContentHash => -1359432980;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,6 +79,25 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<void> crateApiCoreHandleAppendPlayLog({
+    required CoreHandle that,
+    required String text,
+  });
+
+  Future<CacheStatsDto> crateApiCoreHandleCacheClear({
+    required CoreHandle that,
+  });
+
+  Future<CacheStatsDto> crateApiCoreHandleCacheStats({
+    required CoreHandle that,
+  });
+
+  Future<void> crateApiCoreHandleClearPlayLog({required CoreHandle that});
+
+  Future<List<TrackDto>> crateApiCoreHandleDailyRecommend({
+    required CoreHandle that,
+  });
+
   Future<LyricPayloadDto> crateApiCoreHandleGetLocalLyricFile({
     required CoreHandle that,
     required String path,
@@ -103,7 +122,87 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<int>> crateApiCoreHandleLikedIds({required CoreHandle that});
 
+  Future<List<LocalTrackDto>> crateApiCoreHandleLocalCached({
+    required CoreHandle that,
+  });
+
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistAddTrack({
+    required CoreHandle that,
+    required String id,
+    required TrackDto track,
+  });
+
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistCreate({
+    required CoreHandle that,
+    required String name,
+  });
+
+  Future<void> crateApiCoreHandleLocalPlaylistDelete({
+    required CoreHandle that,
+    required String id,
+  });
+
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistMoveTrack({
+    required CoreHandle that,
+    required String id,
+    required int from,
+    required int to,
+  });
+
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistRemoveTrack({
+    required CoreHandle that,
+    required String id,
+    required String trackId,
+    int? index,
+  });
+
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistRename({
+    required CoreHandle that,
+    required String id,
+    required String name,
+  });
+
+  Future<List<LocalPlaylistDto>> crateApiCoreHandleLocalPlaylistsList({
+    required CoreHandle that,
+  });
+
+  Future<int> crateApiCoreHandleLoginQrCheck({
+    required CoreHandle that,
+    required String key,
+  });
+
+  Future<QrKeyDto> crateApiCoreHandleLoginQrKey({required CoreHandle that});
+
   Future<void> crateApiCoreHandleLogout({required CoreHandle that});
+
+  Future<PlaylistCacheHitDto> crateApiCoreHandleMyPlaylists({
+    required CoreHandle that,
+    required bool refresh,
+  });
+
+  Future<int> crateApiCoreHandlePlaylistCreate({
+    required CoreHandle that,
+    required String name,
+  });
+
+  Future<void> crateApiCoreHandlePlaylistDelete({
+    required CoreHandle that,
+    required int id,
+  });
+
+  Future<void> crateApiCoreHandlePlaylistSubscribe({
+    required CoreHandle that,
+    required int id,
+    required bool subscribe,
+  });
+
+  Future<TrackCacheHitDto> crateApiCoreHandlePlaylistTracks({
+    required CoreHandle that,
+    required int id,
+    required bool refresh,
+    required bool liked,
+    int? uid,
+  });
 
   Future<bool> crateApiCoreHandlePrefetchSongAudio({
     required CoreHandle that,
@@ -111,6 +210,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProfileDto?> crateApiCoreHandleProfile({required CoreHandle that});
+
+  Future<String> crateApiCoreHandleReadPlayLog({required CoreHandle that});
 
   Future<void> crateApiCoreHandleSavePlaybackSession({
     required CoreHandle that,
@@ -120,6 +221,16 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiCoreHandleSaveSettings({
     required CoreHandle that,
     required SettingsDto settings,
+  });
+
+  Future<List<LocalTrackDto>> crateApiCoreHandleScanLocal({
+    required CoreHandle that,
+  });
+
+  Future<List<TrackDto>> crateApiCoreHandleSearch({
+    required CoreHandle that,
+    required String keywords,
+    required int offset,
   });
 
   Future<PlaySourceDto?> crateApiCoreHandleSongPlaySrc({
@@ -133,6 +244,10 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<AppPathsDto> crateApiDefaultDesktopPaths();
+
+  Future<List<LocalTrackDto>> crateApiLocalEnrich({
+    required List<TrackDto> tracks,
+  });
 
   Future<CoreHandle> crateApiOpenCore({
     required String dataDir,
@@ -158,6 +273,186 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<void> crateApiCoreHandleAppendPlayLog({
+    required CoreHandle that,
+    required String text,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(text, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleAppendPlayLogConstMeta,
+        argValues: [that, text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleAppendPlayLogConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_append_play_log",
+        argNames: ["that", "text"],
+      );
+
+  @override
+  Future<CacheStatsDto> crateApiCoreHandleCacheClear({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_cache_stats_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleCacheClearConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleCacheClearConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_cache_clear",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<CacheStatsDto> crateApiCoreHandleCacheStats({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_cache_stats_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreHandleCacheStatsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleCacheStatsConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_cache_stats",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiCoreHandleClearPlayLog({required CoreHandle that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleClearPlayLogConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleClearPlayLogConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_clear_play_log",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<List<TrackDto>> crateApiCoreHandleDailyRecommend({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_track_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleDailyRecommendConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleDailyRecommendConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_daily_recommend",
+        argNames: ["that"],
+      );
+
+  @override
   Future<LyricPayloadDto> crateApiCoreHandleGetLocalLyricFile({
     required CoreHandle that,
     required String path,
@@ -174,7 +469,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 6,
             port: port_,
           );
         },
@@ -212,7 +507,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 7,
             port: port_,
           );
         },
@@ -247,7 +542,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 8,
             port: port_,
           );
         },
@@ -283,7 +578,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 9,
             port: port_,
           );
         },
@@ -323,7 +618,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 10,
             port: port_,
           );
         },
@@ -357,7 +652,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 11,
             port: port_,
           );
         },
@@ -378,6 +673,390 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<List<LocalTrackDto>> crateApiCoreHandleLocalCached({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_local_track_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreHandleLocalCachedConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalCachedConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_cached",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistAddTrack({
+    required CoreHandle that,
+    required String id,
+    required TrackDto track,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_box_autoadd_track_dto(track, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_local_playlist_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistAddTrackConstMeta,
+        argValues: [that, id, track],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistAddTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_add_track",
+        argNames: ["that", "id", "track"],
+      );
+
+  @override
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistCreate({
+    required CoreHandle that,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_local_playlist_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistCreateConstMeta,
+        argValues: [that, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistCreateConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_create",
+        argNames: ["that", "name"],
+      );
+
+  @override
+  Future<void> crateApiCoreHandleLocalPlaylistDelete({
+    required CoreHandle that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistDeleteConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistDeleteConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_delete",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistMoveTrack({
+    required CoreHandle that,
+    required String id,
+    required int from,
+    required int to,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_CastedPrimitive_i_64(from, serializer);
+          sse_encode_CastedPrimitive_i_64(to, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_local_playlist_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistMoveTrackConstMeta,
+        argValues: [that, id, from, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistMoveTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_move_track",
+        argNames: ["that", "id", "from", "to"],
+      );
+
+  @override
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistRemoveTrack({
+    required CoreHandle that,
+    required String id,
+    required String trackId,
+    int? index,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(index, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_local_playlist_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistRemoveTrackConstMeta,
+        argValues: [that, id, trackId, index],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistRemoveTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_remove_track",
+        argNames: ["that", "id", "trackId", "index"],
+      );
+
+  @override
+  Future<LocalPlaylistDto> crateApiCoreHandleLocalPlaylistRename({
+    required CoreHandle that,
+    required String id,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_local_playlist_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistRenameConstMeta,
+        argValues: [that, id, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistRenameConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlist_rename",
+        argNames: ["that", "id", "name"],
+      );
+
+  @override
+  Future<List<LocalPlaylistDto>> crateApiCoreHandleLocalPlaylistsList({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_local_playlist_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreHandleLocalPlaylistsListConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLocalPlaylistsListConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_local_playlists_list",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<int> crateApiCoreHandleLoginQrCheck({
+    required CoreHandle that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_CastedPrimitive_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLoginQrCheckConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLoginQrCheckConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_login_qr_check",
+        argNames: ["that", "key"],
+      );
+
+  @override
+  Future<QrKeyDto> crateApiCoreHandleLoginQrKey({required CoreHandle that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_qr_key_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleLoginQrKeyConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleLoginQrKeyConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_login_qr_key",
+        argNames: ["that"],
+      );
+
+  @override
   Future<void> crateApiCoreHandleLogout({required CoreHandle that}) {
     return handler.executeNormal(
       NormalTask(
@@ -390,7 +1069,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 22,
             port: port_,
           );
         },
@@ -409,6 +1088,204 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CoreHandle_logout", argNames: ["that"]);
 
   @override
+  Future<PlaylistCacheHitDto> crateApiCoreHandleMyPlaylists({
+    required CoreHandle that,
+    required bool refresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_bool(refresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_playlist_cache_hit_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleMyPlaylistsConstMeta,
+        argValues: [that, refresh],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleMyPlaylistsConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_my_playlists",
+        argNames: ["that", "refresh"],
+      );
+
+  @override
+  Future<int> crateApiCoreHandlePlaylistCreate({
+    required CoreHandle that,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_CastedPrimitive_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandlePlaylistCreateConstMeta,
+        argValues: [that, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandlePlaylistCreateConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_playlist_create",
+        argNames: ["that", "name"],
+      );
+
+  @override
+  Future<void> crateApiCoreHandlePlaylistDelete({
+    required CoreHandle that,
+    required int id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_CastedPrimitive_i_64(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandlePlaylistDeleteConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandlePlaylistDeleteConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_playlist_delete",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<void> crateApiCoreHandlePlaylistSubscribe({
+    required CoreHandle that,
+    required int id,
+    required bool subscribe,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_CastedPrimitive_i_64(id, serializer);
+          sse_encode_bool(subscribe, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandlePlaylistSubscribeConstMeta,
+        argValues: [that, id, subscribe],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandlePlaylistSubscribeConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_playlist_subscribe",
+        argNames: ["that", "id", "subscribe"],
+      );
+
+  @override
+  Future<TrackCacheHitDto> crateApiCoreHandlePlaylistTracks({
+    required CoreHandle that,
+    required int id,
+    required bool refresh,
+    required bool liked,
+    int? uid,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_CastedPrimitive_i_64(id, serializer);
+          sse_encode_bool(refresh, serializer);
+          sse_encode_bool(liked, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(uid, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_track_cache_hit_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandlePlaylistTracksConstMeta,
+        argValues: [that, id, refresh, liked, uid],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandlePlaylistTracksConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_playlist_tracks",
+        argNames: ["that", "id", "refresh", "liked", "uid"],
+      );
+
+  @override
   Future<bool> crateApiCoreHandlePrefetchSongAudio({
     required CoreHandle that,
     required int ncmId,
@@ -425,7 +1302,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 28,
             port: port_,
           );
         },
@@ -459,7 +1336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 29,
             port: port_,
           );
         },
@@ -478,6 +1355,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CoreHandle_profile", argNames: ["that"]);
 
   @override
+  Future<String> crateApiCoreHandleReadPlayLog({required CoreHandle that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreHandleReadPlayLogConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleReadPlayLogConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_read_play_log",
+        argNames: ["that"],
+      );
+
+  @override
   Future<void> crateApiCoreHandleSavePlaybackSession({
     required CoreHandle that,
     required PlaybackSessionDto session,
@@ -494,7 +1405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 31,
             port: port_,
           );
         },
@@ -532,7 +1443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 32,
             port: port_,
           );
         },
@@ -554,6 +1465,81 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<LocalTrackDto>> crateApiCoreHandleScanLocal({
+    required CoreHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_local_track_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreHandleScanLocalConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleScanLocalConstMeta =>
+      const TaskConstMeta(
+        debugName: "CoreHandle_scan_local",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<List<TrackDto>> crateApiCoreHandleSearch({
+    required CoreHandle that,
+    required String keywords,
+    required int offset,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(keywords, serializer);
+          sse_encode_CastedPrimitive_i_64(offset, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_track_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreHandleSearchConstMeta,
+        argValues: [that, keywords, offset],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreHandleSearchConstMeta => const TaskConstMeta(
+    debugName: "CoreHandle_search",
+    argNames: ["that", "keywords", "offset"],
+  );
+
+  @override
   Future<PlaySourceDto?> crateApiCoreHandleSongPlaySrc({
     required CoreHandle that,
     required int ncmId,
@@ -572,7 +1558,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 35,
             port: port_,
           );
         },
@@ -611,7 +1597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 13,
+              funcId: 36,
               port: port_,
             );
           },
@@ -643,7 +1629,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 37,
             port: port_,
           );
         },
@@ -662,6 +1648,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "default_desktop_paths", argNames: []);
 
   @override
+  Future<List<LocalTrackDto>> crateApiLocalEnrich({
+    required List<TrackDto> tracks,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_track_dto(tracks, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_local_track_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiLocalEnrichConstMeta,
+        argValues: [tracks],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLocalEnrichConstMeta =>
+      const TaskConstMeta(debugName: "local_enrich", argNames: ["tracks"]);
+
+  @override
   Future<CoreHandle> crateApiOpenCore({
     required String dataDir,
     required String cacheBaseDir,
@@ -677,7 +1693,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 39,
             port: port_,
           );
         },
@@ -804,9 +1820,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackDto dco_decode_box_autoadd_track_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_track_dto(raw);
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  CacheStatsDto dco_decode_cache_stats_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return CacheStatsDto(
+      totalBytes: dco_decode_CastedPrimitive_i_64(arr[0]),
+      metaBytes: dco_decode_CastedPrimitive_i_64(arr[1]),
+      audioBytes: dco_decode_CastedPrimitive_i_64(arr[2]),
+      audioFiles: dco_decode_CastedPrimitive_i_64(arr[3]),
+    );
   }
 
   @protected
@@ -846,9 +1882,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalPlaylistDto> dco_decode_list_local_playlist_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_local_playlist_dto).toList();
+  }
+
+  @protected
+  List<LocalTrackDto> dco_decode_list_local_track_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_local_track_dto).toList();
+  }
+
+  @protected
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_lyric_line_dto).toList();
+  }
+
+  @protected
+  List<PlaylistDto> dco_decode_list_playlist_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_playlist_dto).toList();
   }
 
   @protected
@@ -861,6 +1915,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<TrackDto> dco_decode_list_track_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_track_dto).toList();
+  }
+
+  @protected
+  LocalPlaylistDto dco_decode_local_playlist_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LocalPlaylistDto(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      tracks: dco_decode_list_track_dto(arr[2]),
+      updatedAt: dco_decode_CastedPrimitive_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  LocalTrackDto dco_decode_local_track_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LocalTrackDto(
+      track: dco_decode_track_dto(arr[0]),
+      searchKey: dco_decode_String(arr[1]),
+      sortKey: dco_decode_String(arr[2]),
+      artistKeys: dco_decode_list_String(arr[3]),
+    );
   }
 
   @protected
@@ -948,6 +2030,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaylistCacheHitDto dco_decode_playlist_cache_hit_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PlaylistCacheHitDto(
+      data: dco_decode_list_playlist_dto(arr[0]),
+      fromCache: dco_decode_bool(arr[1]),
+      ageSecs: dco_decode_CastedPrimitive_i_64(arr[2]),
+    );
+  }
+
+  @protected
+  PlaylistDto dco_decode_playlist_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return PlaylistDto(
+      id: dco_decode_CastedPrimitive_i_64(arr[0]),
+      name: dco_decode_String(arr[1]),
+      cover: dco_decode_opt_String(arr[2]),
+      trackCount: dco_decode_CastedPrimitive_i_64(arr[3]),
+      isLiked: dco_decode_bool(arr[4]),
+      owned: dco_decode_bool(arr[5]),
+      subscribed: dco_decode_bool(arr[6]),
+      creatorId: dco_decode_CastedPrimitive_i_64(arr[7]),
+    );
+  }
+
+  @protected
   ProfileDto dco_decode_profile_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -957,6 +2070,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       userId: dco_decode_CastedPrimitive_i_64(arr[0]),
       nickname: dco_decode_String(arr[1]),
       avatar: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  QrKeyDto dco_decode_qr_key_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return QrKeyDto(
+      key: dco_decode_String(arr[0]),
+      svg: dco_decode_String(arr[1]),
     );
   }
 
@@ -976,6 +2101,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       audioCacheMaxMb: dco_decode_CastedPrimitive_i_64(arr[6]),
       accent: dco_decode_String(arr[7]),
       themeAppearance: dco_decode_String(arr[8]),
+    );
+  }
+
+  @protected
+  TrackCacheHitDto dco_decode_track_cache_hit_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TrackCacheHitDto(
+      data: dco_decode_list_track_dto(arr[0]),
+      fromCache: dco_decode_bool(arr[1]),
+      ageSecs: dco_decode_CastedPrimitive_i_64(arr[2]),
     );
   }
 
@@ -1138,9 +2276,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackDto sse_decode_box_autoadd_track_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_track_dto(deserializer));
+  }
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  CacheStatsDto sse_decode_cache_stats_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_totalBytes = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_metaBytes = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_audioBytes = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_audioFiles = sse_decode_CastedPrimitive_i_64(deserializer);
+    return CacheStatsDto(
+      totalBytes: var_totalBytes,
+      metaBytes: var_metaBytes,
+      audioBytes: var_audioBytes,
+      audioFiles: var_audioFiles,
+    );
   }
 
   @protected
@@ -1191,6 +2350,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalPlaylistDto> sse_decode_list_local_playlist_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LocalPlaylistDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_local_playlist_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LocalTrackDto> sse_decode_list_local_track_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LocalTrackDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_local_track_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<LyricLineDto> sse_decode_list_lyric_line_dto(
     SseDeserializer deserializer,
   ) {
@@ -1200,6 +2387,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <LyricLineDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_lyric_line_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PlaylistDto> sse_decode_list_playlist_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlaylistDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_playlist_dto(deserializer));
     }
     return ans_;
   }
@@ -1221,6 +2420,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_track_dto(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  LocalPlaylistDto sse_decode_local_playlist_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_tracks = sse_decode_list_track_dto(deserializer);
+    var var_updatedAt = sse_decode_CastedPrimitive_i_64(deserializer);
+    return LocalPlaylistDto(
+      id: var_id,
+      name: var_name,
+      tracks: var_tracks,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
+  LocalTrackDto sse_decode_local_track_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_track = sse_decode_track_dto(deserializer);
+    var var_searchKey = sse_decode_String(deserializer);
+    var var_sortKey = sse_decode_String(deserializer);
+    var var_artistKeys = sse_decode_list_String(deserializer);
+    return LocalTrackDto(
+      track: var_track,
+      searchKey: var_searchKey,
+      sortKey: var_sortKey,
+      artistKeys: var_artistKeys,
+    );
   }
 
   @protected
@@ -1341,6 +2570,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaylistCacheHitDto sse_decode_playlist_cache_hit_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_data = sse_decode_list_playlist_dto(deserializer);
+    var var_fromCache = sse_decode_bool(deserializer);
+    var var_ageSecs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return PlaylistCacheHitDto(
+      data: var_data,
+      fromCache: var_fromCache,
+      ageSecs: var_ageSecs,
+    );
+  }
+
+  @protected
+  PlaylistDto sse_decode_playlist_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_cover = sse_decode_opt_String(deserializer);
+    var var_trackCount = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_isLiked = sse_decode_bool(deserializer);
+    var var_owned = sse_decode_bool(deserializer);
+    var var_subscribed = sse_decode_bool(deserializer);
+    var var_creatorId = sse_decode_CastedPrimitive_i_64(deserializer);
+    return PlaylistDto(
+      id: var_id,
+      name: var_name,
+      cover: var_cover,
+      trackCount: var_trackCount,
+      isLiked: var_isLiked,
+      owned: var_owned,
+      subscribed: var_subscribed,
+      creatorId: var_creatorId,
+    );
+  }
+
+  @protected
   ProfileDto sse_decode_profile_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_userId = sse_decode_CastedPrimitive_i_64(deserializer);
@@ -1351,6 +2618,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nickname: var_nickname,
       avatar: var_avatar,
     );
+  }
+
+  @protected
+  QrKeyDto sse_decode_qr_key_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_key = sse_decode_String(deserializer);
+    var var_svg = sse_decode_String(deserializer);
+    return QrKeyDto(key: var_key, svg: var_svg);
   }
 
   @protected
@@ -1375,6 +2650,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       audioCacheMaxMb: var_audioCacheMaxMb,
       accent: var_accent,
       themeAppearance: var_themeAppearance,
+    );
+  }
+
+  @protected
+  TrackCacheHitDto sse_decode_track_cache_hit_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_data = sse_decode_list_track_dto(deserializer);
+    var var_fromCache = sse_decode_bool(deserializer);
+    var var_ageSecs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return TrackCacheHitDto(
+      data: var_data,
+      fromCache: var_fromCache,
+      ageSecs: var_ageSecs,
     );
   }
 
@@ -1571,9 +2861,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_track_dto(
+    TrackDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_track_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_cache_stats_dto(
+    CacheStatsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_CastedPrimitive_i_64(self.totalBytes, serializer);
+    sse_encode_CastedPrimitive_i_64(self.metaBytes, serializer);
+    sse_encode_CastedPrimitive_i_64(self.audioBytes, serializer);
+    sse_encode_CastedPrimitive_i_64(self.audioFiles, serializer);
   }
 
   @protected
@@ -1620,6 +2931,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_local_playlist_dto(
+    List<LocalPlaylistDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_local_playlist_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_local_track_dto(
+    List<LocalTrackDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_local_track_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_lyric_line_dto(
     List<LyricLineDto> self,
     SseSerializer serializer,
@@ -1628,6 +2963,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_lyric_line_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_playlist_dto(
+    List<PlaylistDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_playlist_dto(item, serializer);
     }
   }
 
@@ -1651,6 +2998,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_track_dto(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_local_playlist_dto(
+    LocalPlaylistDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_list_track_dto(self.tracks, serializer);
+    sse_encode_CastedPrimitive_i_64(self.updatedAt, serializer);
+  }
+
+  @protected
+  void sse_encode_local_track_dto(
+    LocalTrackDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_track_dto(self.track, serializer);
+    sse_encode_String(self.searchKey, serializer);
+    sse_encode_String(self.sortKey, serializer);
+    sse_encode_list_String(self.artistKeys, serializer);
   }
 
   @protected
@@ -1756,11 +3127,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_playlist_cache_hit_dto(
+    PlaylistCacheHitDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_playlist_dto(self.data, serializer);
+    sse_encode_bool(self.fromCache, serializer);
+    sse_encode_CastedPrimitive_i_64(self.ageSecs, serializer);
+  }
+
+  @protected
+  void sse_encode_playlist_dto(PlaylistDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_CastedPrimitive_i_64(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.cover, serializer);
+    sse_encode_CastedPrimitive_i_64(self.trackCount, serializer);
+    sse_encode_bool(self.isLiked, serializer);
+    sse_encode_bool(self.owned, serializer);
+    sse_encode_bool(self.subscribed, serializer);
+    sse_encode_CastedPrimitive_i_64(self.creatorId, serializer);
+  }
+
+  @protected
   void sse_encode_profile_dto(ProfileDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_CastedPrimitive_i_64(self.userId, serializer);
     sse_encode_String(self.nickname, serializer);
     sse_encode_opt_String(self.avatar, serializer);
+  }
+
+  @protected
+  void sse_encode_qr_key_dto(QrKeyDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.key, serializer);
+    sse_encode_String(self.svg, serializer);
   }
 
   @protected
@@ -1775,6 +3177,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_CastedPrimitive_i_64(self.audioCacheMaxMb, serializer);
     sse_encode_String(self.accent, serializer);
     sse_encode_String(self.themeAppearance, serializer);
+  }
+
+  @protected
+  void sse_encode_track_cache_hit_dto(
+    TrackCacheHitDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_track_dto(self.data, serializer);
+    sse_encode_bool(self.fromCache, serializer);
+    sse_encode_CastedPrimitive_i_64(self.ageSecs, serializer);
   }
 
   @protected
@@ -1846,6 +3259,21 @@ class CoreHandleImpl extends RustOpaque implements CoreHandle {
         RustLib.instance.api.rust_arc_decrement_strong_count_CoreHandlePtr,
   );
 
+  Future<void> appendPlayLog({required String text}) => RustLib.instance.api
+      .crateApiCoreHandleAppendPlayLog(that: this, text: text);
+
+  Future<CacheStatsDto> cacheClear() =>
+      RustLib.instance.api.crateApiCoreHandleCacheClear(that: this);
+
+  Future<CacheStatsDto> cacheStats() =>
+      RustLib.instance.api.crateApiCoreHandleCacheStats(that: this);
+
+  Future<void> clearPlayLog() =>
+      RustLib.instance.api.crateApiCoreHandleClearPlayLog(that: this);
+
+  Future<List<TrackDto>> dailyRecommend() =>
+      RustLib.instance.api.crateApiCoreHandleDailyRecommend(that: this);
+
   Future<LyricPayloadDto> getLocalLyricFile({required String path}) => RustLib
       .instance
       .api
@@ -1868,14 +3296,109 @@ class CoreHandleImpl extends RustOpaque implements CoreHandle {
   Future<List<int>> likedIds() =>
       RustLib.instance.api.crateApiCoreHandleLikedIds(that: this);
 
+  Future<List<LocalTrackDto>> localCached() =>
+      RustLib.instance.api.crateApiCoreHandleLocalCached(that: this);
+
+  Future<LocalPlaylistDto> localPlaylistAddTrack({
+    required String id,
+    required TrackDto track,
+  }) => RustLib.instance.api.crateApiCoreHandleLocalPlaylistAddTrack(
+    that: this,
+    id: id,
+    track: track,
+  );
+
+  Future<LocalPlaylistDto> localPlaylistCreate({required String name}) =>
+      RustLib.instance.api.crateApiCoreHandleLocalPlaylistCreate(
+        that: this,
+        name: name,
+      );
+
+  Future<void> localPlaylistDelete({required String id}) => RustLib.instance.api
+      .crateApiCoreHandleLocalPlaylistDelete(that: this, id: id);
+
+  Future<LocalPlaylistDto> localPlaylistMoveTrack({
+    required String id,
+    required int from,
+    required int to,
+  }) => RustLib.instance.api.crateApiCoreHandleLocalPlaylistMoveTrack(
+    that: this,
+    id: id,
+    from: from,
+    to: to,
+  );
+
+  Future<LocalPlaylistDto> localPlaylistRemoveTrack({
+    required String id,
+    required String trackId,
+    int? index,
+  }) => RustLib.instance.api.crateApiCoreHandleLocalPlaylistRemoveTrack(
+    that: this,
+    id: id,
+    trackId: trackId,
+    index: index,
+  );
+
+  Future<LocalPlaylistDto> localPlaylistRename({
+    required String id,
+    required String name,
+  }) => RustLib.instance.api.crateApiCoreHandleLocalPlaylistRename(
+    that: this,
+    id: id,
+    name: name,
+  );
+
+  Future<List<LocalPlaylistDto>> localPlaylistsList() =>
+      RustLib.instance.api.crateApiCoreHandleLocalPlaylistsList(that: this);
+
+  Future<int> loginQrCheck({required String key}) =>
+      RustLib.instance.api.crateApiCoreHandleLoginQrCheck(that: this, key: key);
+
+  Future<QrKeyDto> loginQrKey() =>
+      RustLib.instance.api.crateApiCoreHandleLoginQrKey(that: this);
+
   Future<void> logout() =>
       RustLib.instance.api.crateApiCoreHandleLogout(that: this);
+
+  Future<PlaylistCacheHitDto> myPlaylists({required bool refresh}) => RustLib
+      .instance
+      .api
+      .crateApiCoreHandleMyPlaylists(that: this, refresh: refresh);
+
+  Future<int> playlistCreate({required String name}) => RustLib.instance.api
+      .crateApiCoreHandlePlaylistCreate(that: this, name: name);
+
+  Future<void> playlistDelete({required int id}) =>
+      RustLib.instance.api.crateApiCoreHandlePlaylistDelete(that: this, id: id);
+
+  Future<void> playlistSubscribe({required int id, required bool subscribe}) =>
+      RustLib.instance.api.crateApiCoreHandlePlaylistSubscribe(
+        that: this,
+        id: id,
+        subscribe: subscribe,
+      );
+
+  Future<TrackCacheHitDto> playlistTracks({
+    required int id,
+    required bool refresh,
+    required bool liked,
+    int? uid,
+  }) => RustLib.instance.api.crateApiCoreHandlePlaylistTracks(
+    that: this,
+    id: id,
+    refresh: refresh,
+    liked: liked,
+    uid: uid,
+  );
 
   Future<bool> prefetchSongAudio({required int ncmId}) => RustLib.instance.api
       .crateApiCoreHandlePrefetchSongAudio(that: this, ncmId: ncmId);
 
   Future<ProfileDto?> profile() =>
       RustLib.instance.api.crateApiCoreHandleProfile(that: this);
+
+  Future<String> readPlayLog() =>
+      RustLib.instance.api.crateApiCoreHandleReadPlayLog(that: this);
 
   Future<void> savePlaybackSession({required PlaybackSessionDto session}) =>
       RustLib.instance.api.crateApiCoreHandleSavePlaybackSession(
@@ -1887,6 +3410,18 @@ class CoreHandleImpl extends RustOpaque implements CoreHandle {
       .instance
       .api
       .crateApiCoreHandleSaveSettings(that: this, settings: settings);
+
+  Future<List<LocalTrackDto>> scanLocal() =>
+      RustLib.instance.api.crateApiCoreHandleScanLocal(that: this);
+
+  Future<List<TrackDto>> search({
+    required String keywords,
+    required int offset,
+  }) => RustLib.instance.api.crateApiCoreHandleSearch(
+    that: this,
+    keywords: keywords,
+    offset: offset,
+  );
 
   Future<PlaySourceDto?> songPlaySrc({
     required int ncmId,
