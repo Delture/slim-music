@@ -19,6 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
+          git fetch origin --force "refs/tags/$TAG:refs/tags/$TAG"
           TAG_TYPE=$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)
           if [ "$TAG_TYPE" != "tag" ]; then
             echo "::error::Tag $TAG is not an annotated tag (git object type: '${TAG_TYPE:-missing}'). Create an annotated tag with 'git tag -a $TAG -m ...'."
@@ -415,6 +416,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
+          git fetch origin --force "refs/tags/$TAG:refs/tags/$TAG"
           TAG_TYPE=$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)
           if [ "$TAG_TYPE" != "tag" ]; then
             echo "::error::Tag $TAG is not an annotated tag (git object type: '${TAG_TYPE:-missing}'). Create an annotated tag with 'git tag -a $TAG -m ...'."
@@ -471,6 +473,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
+          git fetch origin --force "refs/tags/$TAG:refs/tags/$TAG"
           TAG_TYPE=$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || true)
           if [ "$TAG_TYPE" != "tag" ]; then
             echo "::error::Tag $TAG is not an annotated tag (git object type: '${TAG_TYPE:-missing}'). Create an annotated tag with 'git tag -a $TAG -m ...'."
