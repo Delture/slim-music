@@ -82,6 +82,9 @@ class _FakeAndroidBridge implements AndroidBridge {
   Future<void> moveToBack() async {}
 
   @override
+  Future<String> getAppVersion() async => '2.0.0';
+
+  @override
   Future<bool> openUrl(String url) async => true;
 
   @override

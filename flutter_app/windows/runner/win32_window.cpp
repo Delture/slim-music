@@ -1,7 +1,9 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include "resource.h"
 
@@ -16,6 +18,11 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
+// DWMWA_WINDOW_CORNER_PREFERENCE / DWMWCP_ROUND：旧 SDK 下按数值安全调用，
+// 不支持的 Windows 版本会直接返回失败并被忽略。
+constexpr DWORD kDwmwaWindowCornerPreference = 33;
+constexpr DWORD kDwmwcpRound = 2;
+
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
@@ -26,15 +33,27 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
+constexpr int kBaseDpi = 96;
+constexpr int kMinWindowWidthDip = 720;
+constexpr int kMinWindowHeightDip = 500;
+constexpr UINT_PTR kChildSubclassId = 1;
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
+using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+using GetSystemMetricsForDpiFn = int(WINAPI*)(int, UINT);
 
 // Scale helper to convert logical scaler values to physical using passed in
 // scale factor
 int Scale(int source, double scale_factor) {
   return static_cast<int>(source * scale_factor);
+}
+
+// 按窗口当前 DPI 缩放逻辑像素值。
+int ScaleForDpi(int value, UINT dpi) {
+  return ::MulDiv(value, static_cast<int>(dpi), kBaseDpi);
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -51,6 +70,54 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
     enable_non_client_dpi_scaling(hwnd);
   }
   FreeLibrary(user32_module);
+}
+
+UINT GetWindowDpi(HWND hwnd) {
+  if (hwnd != nullptr) {
+    HMODULE user32_module = ::GetModuleHandleW(L"user32.dll");
+    if (user32_module != nullptr) {
+      auto get_dpi_for_window = reinterpret_cast<GetDpiForWindowFn>(
+          ::GetProcAddress(user32_module, "GetDpiForWindow"));
+      if (get_dpi_for_window != nullptr) {
+        const UINT dpi = get_dpi_for_window(hwnd);
+        if (dpi != 0) {
+          return dpi;
+        }
+      }
+    }
+  }
+  return static_cast<UINT>(kBaseDpi);
+}
+
+int GetSystemMetricForDpi(int metric, UINT dpi) {
+  HMODULE user32_module = ::GetModuleHandleW(L"user32.dll");
+  if (user32_module != nullptr) {
+    auto get_metric_for_dpi = reinterpret_cast<GetSystemMetricsForDpiFn>(
+        ::GetProcAddress(user32_module, "GetSystemMetricsForDpi"));
+    if (get_metric_for_dpi != nullptr) {
+      return get_metric_for_dpi(metric, dpi);
+    }
+  }
+  return ::MulDiv(::GetSystemMetrics(metric), static_cast<int>(dpi), kBaseDpi);
+}
+
+int GetHorizontalFrameThickness(UINT dpi) {
+  return GetSystemMetricForDpi(SM_CXSIZEFRAME, dpi) +
+         GetSystemMetricForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+int GetVerticalFrameThickness(UINT dpi) {
+  return GetSystemMetricForDpi(SM_CYSIZEFRAME, dpi) +
+         GetSystemMetricForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+void EnableDwmFrame(HWND window) {
+  MARGINS margins = {1, 1, 1, 1};
+  ::DwmExtendFrameIntoClientArea(window, &margins);
+  const DWORD corner_preference = kDwmwcpRound;
+  ::DwmSetWindowAttribute(window, kDwmwaWindowCornerPreference,
+                          &corner_preference,
+                          static_cast<DWORD>(sizeof(corner_preference)));
 }
 
 }  // namespace
@@ -136,8 +203,10 @@ bool Win32Window::Create(const std::wstring& title,
 
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      Scale(static_cast<int>(origin.x), scale_factor),
+      Scale(static_cast<int>(origin.y), scale_factor),
+      Scale(static_cast<int>(size.width), scale_factor),
+      Scale(static_cast<int>(size.height), scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -145,12 +214,87 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  EnableDwmFrame(window);
+  ::SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOACTIVATE);
 
   return OnCreate();
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  if (window_handle_ == nullptr) {
+    return false;
+  }
+  return ::ShowWindow(window_handle_, SW_SHOWNORMAL) != FALSE;
+}
+
+void Win32Window::ShowAndFocus() {
+  if (window_handle_ == nullptr) {
+    return;
+  }
+  if (!::IsWindowVisible(window_handle_)) {
+    ::ShowWindow(window_handle_, SW_SHOW);
+  }
+  if (::IsIconic(window_handle_)) {
+    ::ShowWindow(window_handle_, SW_RESTORE);
+  }
+  ::SetForegroundWindow(window_handle_);
+}
+
+void Win32Window::HideToTray() {
+  if (window_handle_ != nullptr) {
+    ::ShowWindow(window_handle_, SW_HIDE);
+  }
+}
+
+void Win32Window::ToggleVisibility() {
+  if (window_handle_ == nullptr) {
+    return;
+  }
+  if (::IsWindowVisible(window_handle_) && !::IsIconic(window_handle_)) {
+    HideToTray();
+  } else {
+    ShowAndFocus();
+  }
+}
+
+void Win32Window::Minimize() {
+  if (window_handle_ != nullptr) {
+    ::ShowWindow(window_handle_, SW_MINIMIZE);
+  }
+}
+
+void Win32Window::ToggleMaximize() {
+  if (window_handle_ == nullptr) {
+    return;
+  }
+  if (::IsZoomed(window_handle_)) {
+    ::ShowWindow(window_handle_, SW_RESTORE);
+  } else {
+    ::ShowWindow(window_handle_, SW_MAXIMIZE);
+  }
+}
+
+bool Win32Window::IsMaximized() const {
+  return window_handle_ != nullptr && ::IsZoomed(window_handle_) != FALSE;
+}
+
+void Win32Window::StartDragging() {
+  if (window_handle_ == nullptr) {
+    return;
+  }
+  ::ReleaseCapture();
+  ::PostMessageW(window_handle_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+}
+
+void Win32Window::Quit() {
+  is_quitting_ = true;
+  if (window_handle_ != nullptr) {
+    ::PostMessageW(window_handle_, WM_CLOSE, 0, 0);
+  } else {
+    ::PostQuitMessage(0);
+  }
 }
 
 // static
@@ -179,13 +323,103 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCCALCSIZE: {
+      if (wparam != 0) {
+        auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+        if (params != nullptr) {
+          const UINT dpi = GetWindowDpi(hwnd);
+          const int frame_x = GetHorizontalFrameThickness(dpi);
+          const int frame_y = GetVerticalFrameThickness(dpi);
+          if (::IsZoomed(hwnd)) {
+            params->rgrc[0].left += static_cast<LONG>(frame_x);
+            params->rgrc[0].right -= static_cast<LONG>(frame_x);
+            params->rgrc[0].top += static_cast<LONG>(frame_y);
+            params->rgrc[0].bottom -= static_cast<LONG>(frame_y);
+          } else {
+            params->rgrc[0].left += static_cast<LONG>(frame_x);
+            params->rgrc[0].right -= static_cast<LONG>(frame_x);
+            params->rgrc[0].bottom -= static_cast<LONG>(frame_y);
+          }
+        }
+        return 0;
+      }
+      break;
+    }
+
+    case WM_NCHITTEST: {
+      if (!::IsZoomed(hwnd)) {
+        RECT window_rect{};
+        if (::GetWindowRect(hwnd, &window_rect)) {
+          const int x = GET_X_LPARAM(lparam) - static_cast<int>(window_rect.left);
+          const int y = GET_Y_LPARAM(lparam) - static_cast<int>(window_rect.top);
+          const int width =
+              static_cast<int>(window_rect.right - window_rect.left);
+          const int height =
+              static_cast<int>(window_rect.bottom - window_rect.top);
+          const UINT dpi = GetWindowDpi(hwnd);
+          const int border_x = GetHorizontalFrameThickness(dpi);
+          const int border_y = GetVerticalFrameThickness(dpi);
+          const bool on_left = x >= 0 && x < border_x;
+          const bool on_right = x >= width - border_x && x < width;
+          const bool on_top = y >= 0 && y < border_y;
+          const bool on_bottom = y >= height - border_y && y < height;
+          if (on_top && on_left) {
+            return HTTOPLEFT;
+          }
+          if (on_top && on_right) {
+            return HTTOPRIGHT;
+          }
+          if (on_top) {
+            return HTTOP;
+          }
+          if (on_left && on_bottom) {
+            return HTBOTTOMLEFT;
+          }
+          if (on_right && on_bottom) {
+            return HTBOTTOMRIGHT;
+          }
+          if (on_left) {
+            return HTLEFT;
+          }
+          if (on_right) {
+            return HTRIGHT;
+          }
+          if (on_bottom) {
+            return HTBOTTOM;
+          }
+        }
+      }
+      break;
+    }
+
+    case WM_GETMINMAXINFO: {
+      const LRESULT result = ::DefWindowProcW(hwnd, message, wparam, lparam);
+      auto* min_max_info = reinterpret_cast<MINMAXINFO*>(lparam);
+      if (min_max_info != nullptr) {
+        const UINT dpi = GetWindowDpi(hwnd);
+        min_max_info->ptMinTrackSize.x =
+            static_cast<LONG>(ScaleForDpi(kMinWindowWidthDip, dpi));
+        min_max_info->ptMinTrackSize.y =
+            static_cast<LONG>(ScaleForDpi(kMinWindowHeightDip, dpi));
+      }
+      return result;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
+      OnDestroy();
       Destroy();
-      if (quit_on_close_) {
-        PostQuitMessage(0);
+      if (quit_on_close_ || is_quitting_) {
+        ::PostQuitMessage(0);
       }
       return 0;
+
+    case WM_CLOSE:
+      if (!is_quitting_) {
+        HideToTray();
+        return 0;
+      }
+      break;
 
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
@@ -198,6 +432,14 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      if (wparam == static_cast<WPARAM>(SIZE_MAXIMIZED) ||
+          wparam == static_cast<WPARAM>(SIZE_RESTORED)) {
+        const bool maximized_now = ::IsZoomed(hwnd) != FALSE;
+        if (maximized_now != is_maximized_) {
+          is_maximized_ = maximized_now;
+          OnMaximizedChanged(maximized_now);
+        }
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.
@@ -218,15 +460,15 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  return ::DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {
-  OnDestroy();
-
-  if (window_handle_) {
-    DestroyWindow(window_handle_);
+  if (window_handle_ != nullptr) {
+    HWND handle = window_handle_;
     window_handle_ = nullptr;
+    OnDestroy();
+    ::DestroyWindow(handle);
   }
   if (g_active_window_count == 0) {
     WindowClassRegistrar::GetInstance()->UnregisterWindowClass();
@@ -239,18 +481,87 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
 }
 
 void Win32Window::SetChildContent(HWND content) {
+  RemoveChildSubclass();
   child_content_ = content;
-  SetParent(content, window_handle_);
+  if (content == nullptr) {
+    return;
+  }
+  ::SetParent(content, window_handle_);
   RECT frame = GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
   SetFocus(child_content_);
+  InstallChildSubclass(content);
+}
+
+void Win32Window::InstallChildSubclass(HWND child) {
+  if (child == nullptr) {
+    return;
+  }
+  if (::SetWindowSubclass(child, &Win32Window::ChildWndProc, kChildSubclassId,
+                          reinterpret_cast<DWORD_PTR>(this)) != FALSE) {
+    subclassed_child_ = child;
+    child_subclass_installed_ = true;
+  }
+}
+
+void Win32Window::RemoveChildSubclass() {
+  if (child_subclass_installed_ && subclassed_child_ != nullptr) {
+    ::RemoveWindowSubclass(subclassed_child_, &Win32Window::ChildWndProc,
+                           kChildSubclassId);
+  }
+  subclassed_child_ = nullptr;
+  child_subclass_installed_ = false;
+}
+
+void Win32Window::HandleChildDestroyed(HWND child) {
+  if (subclassed_child_ == child) {
+    subclassed_child_ = nullptr;
+    child_subclass_installed_ = false;
+  }
+}
+
+bool Win32Window::IsPointInTopResizeZone(LPARAM lparam) const {
+  if (window_handle_ == nullptr || ::IsZoomed(window_handle_)) {
+    return false;
+  }
+  RECT window_rect{};
+  if (!::GetWindowRect(window_handle_, &window_rect)) {
+    return false;
+  }
+  const UINT dpi = GetWindowDpi(window_handle_);
+  const int border_y = GetVerticalFrameThickness(dpi);
+  const int x = GET_X_LPARAM(lparam) - static_cast<int>(window_rect.left);
+  const int y = GET_Y_LPARAM(lparam) - static_cast<int>(window_rect.top);
+  const int width = static_cast<int>(window_rect.right - window_rect.left);
+  return x >= 0 && x < width && y >= 0 && y < border_y;
+}
+
+// static
+LRESULT CALLBACK Win32Window::ChildWndProc(HWND hwnd,
+                                           UINT message,
+                                           WPARAM wparam,
+                                           LPARAM lparam,
+                                           UINT_PTR subclass_id,
+                                           DWORD_PTR ref_data) {
+  auto* that = reinterpret_cast<Win32Window*>(ref_data);
+  if (message == WM_NCHITTEST) {
+    if (that != nullptr && that->IsPointInTopResizeZone(lparam)) {
+      return HTTRANSPARENT;
+    }
+  } else if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, &Win32Window::ChildWndProc, subclass_id);
+    if (that != nullptr) {
+      that->HandleChildDestroyed(hwnd);
+    }
+  }
+  return ::DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
 RECT Win32Window::GetClientArea() {
-  RECT frame;
+  RECT frame{};
   GetClientRect(window_handle_, &frame);
   return frame;
 }
@@ -272,8 +583,12 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
+void Win32Window::OnMaximizedChanged(bool /*maximized*/) {
+  // No-op; provided for subclasses.
+}
+
 void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
+  DWORD light_mode = 0;
   DWORD light_mode_size = sizeof(light_mode);
   LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
                                kGetPreferredBrightnessRegValue,

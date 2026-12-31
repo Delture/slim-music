@@ -1,0 +1,320 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' hide RepeatMode;
+import 'package:slim_music/src/app_shell.dart';
+import 'package:slim_music/src/bootstrap.dart';
+import 'package:slim_music/src/domain/models.dart';
+import 'package:slim_music/src/platform/desktop_bridge.dart';
+import 'package:slim_music/src/platform/system_media_bridge.dart';
+import 'package:slim_music/src/platform/update_service.dart';
+import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
+
+import '../library/support/fake_library_core_api.dart';
+import '../playback/support/fakes.dart';
+
+class _DesktopUiCoreApi extends FakeCoreApi {
+  final StreamController<LibraryUpdate> _updates =
+      StreamController<LibraryUpdate>.broadcast();
+
+  @override
+  Stream<LibraryUpdate> get libraryUpdates => _updates.stream;
+
+  @override
+  Future<void> dispose() async {
+    await super.dispose();
+    if (!_updates.isClosed) await _updates.close();
+  }
+}
+
+class _FakeDesktopBridge implements DesktopBridge {
+  final StreamController<SystemMediaEvent> _media =
+      StreamController<SystemMediaEvent>.broadcast();
+  final StreamController<bool> _maximized = StreamController<bool>.broadcast();
+
+  bool maximized = false;
+  int minimizeCalls = 0;
+  int toggleMaximizeCalls = 0;
+  int hideToTrayCalls = 0;
+  int startDraggingCalls = 0;
+  int closeCalls = 0;
+  final List<String> openedUrls = [];
+
+  Future<String?> Function()? onPickFolder;
+
+  @override
+  Stream<SystemMediaEvent> get mediaEvents => _media.stream;
+
+  @override
+  Stream<bool> get maximizedChanges => _maximized.stream;
+
+  void emitMaximized(bool value) {
+    maximized = value;
+    if (!_maximized.isClosed) _maximized.add(value);
+  }
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<String> getAppVersion() async => '2.0.0-dev.1';
+
+  @override
+  Future<String?> pickFolder() async {
+    final handler = onPickFolder;
+    if (handler != null) return handler();
+    return null;
+  }
+
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    openedUrls.add(url);
+    return true;
+  }
+
+  @override
+  Future<void> mediaUpdate(SystemMediaSnapshot snapshot) async {}
+
+  @override
+  Future<void> mediaClear() async {}
+
+  @override
+  Future<void> startDragging() async {
+    startDraggingCalls++;
+  }
+
+  @override
+  Future<void> minimize() async {
+    minimizeCalls++;
+  }
+
+  @override
+  Future<void> toggleMaximize() async {
+    toggleMaximizeCalls++;
+    emitMaximized(!maximized);
+  }
+
+  @override
+  Future<bool> isMaximized() async => maximized;
+
+  @override
+  Future<void> hideToTray() async {
+    hideToTrayCalls++;
+  }
+
+  @override
+  Future<void> showWindow() async {}
+
+  @override
+  Future<void> quitApp() async {}
+
+  @override
+  Future<void> close() async {
+    closeCalls++;
+    await _media.close();
+    await _maximized.close();
+  }
+}
+
+class _StaticUpdateFetcher implements UpdateFetcher {
+  _StaticUpdateFetcher(this.payload);
+
+  final Map<String, Object?> payload;
+  bool closed = false;
+
+  @override
+  Future<UpdateHttpResponse> fetch(Uri uri, {required Duration timeout}) async {
+    return UpdateHttpResponse(
+      statusCode: 200,
+      bodyBytes: utf8.encode(jsonEncode(payload)),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}
+
+void main() {
+  testWidgets('Windows 无边框顶栏控制按钮、最大化同步与全屏播放页顶栏保持可用', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final core = _DesktopUiCoreApi()
+      ..session = PlaybackSession(
+        queue: [localTrack('a', title: '青花瓷')],
+        order: const [0],
+        pos: 0,
+        currentTime: Duration.zero,
+        wasPlaying: false,
+      );
+    final bridge = _FakeDesktopBridge();
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: FakeLibraryCoreApi(),
+      audioBackend: FakeAudioBackend(),
+      desktopBridge: bridge,
+      systemMediaBridge: DesktopSystemMediaBridge(bridge),
+      awaitRestore: true,
+    );
+
+    await tester.pumpWidget(
+      SlimMusicShellApp(
+        runtime: runtime,
+        desktopChromeOverride: DesktopChromeStyle.windows,
+        enableSilentUpdateCheck: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('windows-window-buttons')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('win-btn-minimize')));
+    await tester.tap(find.byKey(const Key('win-btn-maximize')));
+    await tester.tap(find.byKey(const Key('win-btn-close')));
+    await tester.pumpAndSettle();
+
+    expect(bridge.minimizeCalls, 1);
+    expect(bridge.toggleMaximizeCalls, 1);
+    expect(bridge.hideToTrayCalls, 1);
+    expect(find.byTooltip('向下还原'), findsOneWidget);
+
+    // 标题栏拖拽区双击触发最大化/还原。
+    final dragAreaCenter = tester.getCenter(
+      find.byKey(const Key('topbar-drag-area')),
+    );
+    await tester.tapAt(dragAreaCenter);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(dragAreaCenter);
+    await tester.pumpAndSettle();
+    expect(bridge.toggleMaximizeCalls, 2);
+
+    // 打开全屏播放页：依然保留 Windows 窗口按钮。
+    await tester.tap(find.textContaining('青花瓷').first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('now-playing-page')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('now-playing-page')),
+        matching: find.byKey(const Key('windows-window-buttons')),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(runtime.dispose());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('桌面设置页目录选择区分成功/取消/异常降级，且关于与更新支持检查与打开链接', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final core = _DesktopUiCoreApi();
+    final bridge = _FakeDesktopBridge();
+    final fetcher = _StaticUpdateFetcher({
+      'version': '2.1.0',
+      'notes': '支持 macOS / Windows 托盘与系统媒体控制',
+      'platforms': {
+        'windows-x86_64': {
+          'url':
+              'https://github.com/Delture/slim-music/releases/download/v2.1.0/SlimMusic_2.1.0_x64-setup.exe',
+        },
+      },
+    });
+    final updater = UpdateService(
+      platform: UpdatePlatform.windowsX64,
+      readCurrentVersion: bridge.getAppVersion,
+      fetcher: fetcher,
+      desktopBridge: bridge,
+    );
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: FakeLibraryCoreApi(),
+      audioBackend: FakeAudioBackend(),
+      desktopBridge: bridge,
+      updateService: updater,
+      awaitRestore: true,
+    );
+
+    await tester.pumpWidget(
+      SlimMusicShellApp(
+        runtime: runtime,
+        desktopChromeOverride: DesktopChromeStyle.macos,
+        enableSilentUpdateCheck: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // macOS 模式不渲染 Windows 窗口按钮。
+    expect(find.byKey(const Key('windows-window-buttons')), findsNothing);
+
+    // 主动触发更新检查后，主页顶栏展示轻量更新胶囊。
+    await updater.checkUpdate();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('topbar-update-pill')), findsOneWidget);
+    expect(find.text('新版本 v2.1.0'), findsOneWidget);
+
+    // 点击顶栏更新胶囊直达设置页。
+    await tester.tap(find.text('新版本 v2.1.0'));
+    await tester.pumpAndSettle();
+
+    // 1) 原生目录选择取消：静默返回，不弹回退输入框。
+    bridge.onPickFolder = () async => null;
+    await tester.scrollUntilVisible(
+      find.text('添加目录'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('添加目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加本地音乐目录'), findsNothing);
+
+    // 2) 原生目录选择成功：直接写入设置，不弹输入框。
+    bridge.onPickFolder = () async => '/Users/delt/Music';
+    await tester.tap(find.text('添加目录'));
+    await tester.pumpAndSettle();
+    expect(runtime.session.settings.localFolders, ['/Users/delt/Music']);
+    expect(find.text('添加本地音乐目录'), findsNothing);
+
+    // 3) 原生目录选择器抛异常：自动降级为手动输入对话框。
+    bridge.onPickFolder = () async => throw PlatformException(code: 'FAILED');
+    await tester.tap(find.text('添加目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加本地音乐目录'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 4) 滚动至「关于与更新」，点击下载新版本，验证打开受信任下载链接。
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-install-update-btn')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('支持 macOS / Windows 托盘'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('settings-install-update-btn')));
+    await tester.pumpAndSettle();
+    expect(bridge.openedUrls, [
+      'https://github.com/Delture/slim-music/releases/download/v2.1.0/SlimMusic_2.1.0_x64-setup.exe',
+    ]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(runtime.dispose());
+    await tester.pump(const Duration(seconds: 2));
+  });
+}

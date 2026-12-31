@@ -13,13 +13,14 @@ import 'pages/home_page.dart';
 import 'pages/now_playing_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
+import 'widgets/desktop_window_chrome.dart';
 import 'widgets/floating_player_bar.dart';
 import 'widgets/queue_drawer.dart';
 import 'workspace_route.dart';
 
 /// 桌面与移动同构工作区壳层：
 /// - 取消桌面侧边栏与移动底部 TabBar；
-/// - 轻量浮动顶栏（主页标题/返回胶囊 + 紧凑搜索胶囊 + 用户头像按钮）；
+/// - 轻量浮动顶栏（macOS 红绿灯留白 / 桌面拖拽区 / 主页标题或返回胶囊 + 紧凑搜索胶囊 + 头像按钮 + Windows 窗口控制）；
 /// - 底部唯一常驻 Liquid Glass 悬浮播放条；
 /// - 支持 Esc / 鼠标侧键返回、Space 播放暂停、悬浮队列抽屉与全屏播放页。
 class SlimMusicWorkspace extends StatefulWidget {
@@ -28,11 +29,15 @@ class SlimMusicWorkspace extends StatefulWidget {
     required this.runtime,
     required this.glassMode,
     required this.onGlassModeChanged,
+    this.desktopChromeOverride,
+    this.enableSilentUpdateCheck = true,
   });
 
   final AppRuntime runtime;
   final GlassRenderMode glassMode;
   final ValueChanged<GlassRenderMode> onGlassModeChanged;
+  final DesktopChromeStyle? desktopChromeOverride;
+  final bool enableSilentUpdateCheck;
 
   @override
   State<SlimMusicWorkspace> createState() => _SlimMusicWorkspaceState();
@@ -42,9 +47,29 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
   final List<WorkspaceRoute> _stack = [const HomeRoute()];
   bool _queueOpen = false;
   bool _nowPlayingOpen = false;
+  Timer? _silentUpdateTimer;
 
   WorkspaceRoute get _current => _stack.last;
   bool get _canPop => _stack.length > 1;
+
+  @override
+  void initState() {
+    super.initState();
+    final updater = widget.runtime.updateService;
+    if (updater != null && widget.enableSilentUpdateCheck) {
+      _silentUpdateTimer = Timer(const Duration(seconds: 4), () {
+        if (!mounted) return;
+        unawaited(updater.checkUpdate(silent: true));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _silentUpdateTimer?.cancel();
+    _silentUpdateTimer = null;
+    super.dispose();
+  }
 
   void _push(WorkspaceRoute route) {
     setState(() {
@@ -91,6 +116,10 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
     final palette = context.palette;
     final hasInAppBack = _queueOpen || _nowPlayingOpen || _canPop;
     final androidBridge = widget.runtime.androidBridge;
+    final chromeStyle = resolveDesktopChromeStyle(
+      desktopBridge: widget.runtime.desktopBridge,
+      override: widget.desktopChromeOverride,
+    );
 
     return PopScope(
       canPop: !hasInAppBack && androidBridge == null,
@@ -128,6 +157,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
                           runtime: widget.runtime,
                           route: _current,
                           canPop: _canPop,
+                          chromeStyle: chromeStyle,
                           onBack: _pop,
                           onOpenSearch: () => _push(const SearchRoute()),
                           onOpenSettings: () => _push(const SettingsRoute()),
@@ -163,6 +193,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
                       child: NowPlayingPage(
                         runtime: widget.runtime,
                         queueOpen: _queueOpen,
+                        desktopChromeStyle: chromeStyle,
                         onToggleQueue: () =>
                             setState(() => _queueOpen = !_queueOpen),
                         onClose: () => setState(() {
@@ -224,6 +255,7 @@ class _TopBar extends StatelessWidget {
     required this.runtime,
     required this.route,
     required this.canPop,
+    required this.chromeStyle,
     required this.onBack,
     required this.onOpenSearch,
     required this.onOpenSettings,
@@ -232,6 +264,7 @@ class _TopBar extends StatelessWidget {
   final AppRuntime runtime;
   final WorkspaceRoute route;
   final bool canPop;
+  final DesktopChromeStyle chromeStyle;
   final VoidCallback onBack;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenSettings;
@@ -239,15 +272,23 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final desktopBridge = runtime.desktopBridge;
+    final updater = runtime.updateService;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final horizontalPad = width >= 960 ? 36.0 : (width >= 640 ? 24.0 : 16.0);
+        final leftPad = chromeStyle == DesktopChromeStyle.macos
+            ? 80.0
+            : horizontalPad;
+        final rightPad = chromeStyle == DesktopChromeStyle.windows
+            ? 14.0
+            : horizontalPad;
         final compact = width < 520;
 
         return Padding(
-          padding: EdgeInsets.fromLTRB(horizontalPad, 12, horizontalPad, 10),
+          padding: EdgeInsets.fromLTRB(leftPad, 12, rightPad, 10),
           child: SizedBox(
             height: 44,
             child: Row(
@@ -282,18 +323,45 @@ class _TopBar extends StatelessWidget {
                   const SizedBox(width: 12),
                 ],
                 Expanded(
-                  child: Text(
-                    _routeTitle(route),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: canPop
-                        ? Theme.of(context).textTheme.titleMedium
-                        : Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontSize: compact ? 22 : 25,
-                          ),
+                  child: DesktopDragArea(
+                    key: const Key('topbar-drag-area'),
+                    desktopBridge: desktopBridge,
+                    child: SizedBox(
+                      height: 44,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          _routeTitle(route),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: canPop
+                              ? Theme.of(context).textTheme.titleMedium
+                              : Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(fontSize: compact ? 22 : 25),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (updater != null && route is! SettingsRoute)
+                  ListenableBuilder(
+                    listenable: updater,
+                    builder: (context, _) {
+                      if (!updater.available || !updater.prompt) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _UpdatePromptPill(
+                          version: updater.latestVersion,
+                          compact: compact,
+                          onOpen: onOpenSettings,
+                          onDismiss: updater.dismissPrompt,
+                        ),
+                      );
+                    },
+                  ),
                 if (route is! SearchRoute) ...[
                   LiquidGlassPillButton(
                     key: const Key('topbar-search-pill'),
@@ -374,7 +442,9 @@ class _TopBar extends StatelessWidget {
                           if (!compact && profile != null) ...[
                             const SizedBox(width: 7),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 96),
+                              constraints: const BoxConstraints(
+                                maxWidth: 96,
+                              ),
                               child: Text(
                                 profile.nickname,
                                 maxLines: 1,
@@ -395,6 +465,11 @@ class _TopBar extends StatelessWidget {
                     );
                   },
                 ),
+                if (chromeStyle == DesktopChromeStyle.windows &&
+                    desktopBridge != null) ...[
+                  const SizedBox(width: 10),
+                  WindowsWindowButtons(desktopBridge: desktopBridge),
+                ],
               ],
             ),
           ),
@@ -412,4 +487,92 @@ class _TopBar extends StatelessWidget {
     SearchRoute() => '搜索',
     SettingsRoute() => '设置',
   };
+}
+
+/// 顶栏轻量更新提示胶囊：发现新版本时克制提示，点击前往设置页更新或直接关闭。
+class _UpdatePromptPill extends StatelessWidget {
+  const _UpdatePromptPill({
+    required this.version,
+    required this.compact,
+    required this.onOpen,
+    required this.onDismiss,
+  });
+
+  final String version;
+  final bool compact;
+  final VoidCallback onOpen;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      key: const Key('topbar-update-pill'),
+      color: palette.accentSoft,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        height: 34,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: palette.accent.withValues(alpha: 0.32),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: onOpen,
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(18),
+              ),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 10,
+                  right: compact ? 6 : 8,
+                  top: 6,
+                  bottom: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.system_update_alt_rounded,
+                      size: 14,
+                      color: palette.accent,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      compact ? '新版本' : '新版本 v$version',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            InkWell(
+              key: const Key('topbar-update-dismiss'),
+              onTap: onDismiss,
+              borderRadius: const BorderRadius.horizontal(
+                right: Radius.circular(18),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 13,
+                  color: palette.accent.withValues(alpha: 0.8),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

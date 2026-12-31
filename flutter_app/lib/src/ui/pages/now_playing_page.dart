@@ -10,6 +10,7 @@ import '../../playback/playback_state.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
+import '../widgets/desktop_window_chrome.dart';
 
 /// 全屏播放页：
 /// 大封面 + 克制沉浸配色背景 + 逐行滚动歌词（含译文，点击行跳转）+ 完整播控 + 悬浮队列抽屉。
@@ -21,12 +22,14 @@ class NowPlayingPage extends StatefulWidget {
     required this.queueOpen,
     required this.onToggleQueue,
     required this.onClose,
+    this.desktopChromeStyle = DesktopChromeStyle.none,
   });
 
   final AppRuntime runtime;
   final bool queueOpen;
   final VoidCallback onToggleQueue;
   final VoidCallback onClose;
+  final DesktopChromeStyle desktopChromeStyle;
 
   @override
   State<NowPlayingPage> createState() => _NowPlayingPageState();
@@ -182,11 +185,19 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                     final wide = constraints.maxWidth >= 820;
                     return Column(
                       children: [
-                        // 顶栏：收起按钮 + 当前来源信息 + 播放队列按钮
+                        // 顶栏：macOS 红绿灯留白 + 收起按钮 + 中间拖拽区 + 播放队列 + Windows 窗口控制
                         Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: wide ? 28 : 16,
-                            vertical: 12,
+                          padding: EdgeInsets.fromLTRB(
+                            widget.desktopChromeStyle ==
+                                    DesktopChromeStyle.macos
+                                ? 80
+                                : (wide ? 28 : 16),
+                            12,
+                            widget.desktopChromeStyle ==
+                                    DesktopChromeStyle.windows
+                                ? 14
+                                : (wide ? 28 : 16),
+                            12,
                           ),
                           child: Row(
                             children: [
@@ -213,12 +224,18 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                                   ],
                                 ),
                               ),
-                              const Spacer(),
+                              Expanded(
+                                child: DesktopDragArea(
+                                  desktopBridge: widget.runtime.desktopBridge,
+                                  child: const SizedBox(height: 38),
+                                ),
+                              ),
                               if (!wide)
                                 LiquidGlassPillButton(
                                   tooltip: _showMobileLyrics ? '查看封面' : '查看歌词',
                                   onTap: () => setState(
-                                    () => _showMobileLyrics = !_showMobileLyrics,
+                                    () =>
+                                        _showMobileLyrics = !_showMobileLyrics,
                                   ),
                                   child: Text(
                                     _showMobileLyrics ? '封面' : '歌词',
@@ -260,6 +277,14 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                                   ],
                                 ),
                               ),
+                              if (widget.desktopChromeStyle ==
+                                      DesktopChromeStyle.windows &&
+                                  widget.runtime.desktopBridge != null) ...[
+                                const SizedBox(width: 10),
+                                WindowsWindowButtons(
+                                  desktopBridge: widget.runtime.desktopBridge!,
+                                ),
+                              ],
                             ],
                           ),
                         ),

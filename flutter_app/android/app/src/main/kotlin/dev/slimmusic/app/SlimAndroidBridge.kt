@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
@@ -147,6 +148,7 @@ class SlimAndroidBridge(
                 activity?.moveTaskToBack(true)
                 result.success(null)
             }
+            "getAppVersion" -> handleGetAppVersion(result)
             "openUrl" -> handleOpenUrl(call, result)
             "downloadApk" -> {
                 val url = call.argument<String>("url") ?: ""
@@ -364,6 +366,32 @@ class SlimAndroidBridge(
         } catch (e: Exception) {
             result.error("SET_SYSTEM_BAR_FAILED", e.message ?: "设置系统栏失败", null)
         }
+    }
+
+    private fun handleGetAppVersion(result: MethodChannel.Result) {
+        try {
+            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.getPackageInfo(
+                    appContext.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                getPackageInfoLegacy()
+            }
+            val versionName = packageInfo.versionName?.trim()
+            if (versionName.isNullOrEmpty()) {
+                result.error("VERSION_UNAVAILABLE", "无法读取应用版本号", null)
+            } else {
+                result.success(versionName)
+            }
+        } catch (e: Exception) {
+            result.error("VERSION_UNAVAILABLE", e.message ?: "无法读取应用版本号", null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getPackageInfoLegacy(): PackageInfo {
+        return appContext.packageManager.getPackageInfo(appContext.packageName, 0)
     }
 
     private fun handleOpenUrl(call: MethodCall, result: MethodChannel.Result) {

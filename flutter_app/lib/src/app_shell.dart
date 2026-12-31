@@ -6,6 +6,7 @@ import 'bootstrap.dart';
 import 'domain/models.dart';
 import 'theme/slim_theme.dart';
 import 'ui/app_workspace.dart';
+import 'ui/widgets/desktop_window_chrome.dart';
 import 'widgets/liquid_glass_surface.dart';
 
 /// 应用根入口：负责初始化 Rust 核心与音频运行时，并承接完整 MD3 × Liquid Glass 界面。
@@ -118,10 +119,14 @@ class SlimMusicShellApp extends StatefulWidget {
     super.key,
     required this.runtime,
     this.initialGlassMode = GlassRenderMode.auto,
+    this.desktopChromeOverride,
+    this.enableSilentUpdateCheck = true,
   });
 
   final AppRuntime runtime;
   final GlassRenderMode initialGlassMode;
+  final DesktopChromeStyle? desktopChromeOverride;
+  final bool enableSilentUpdateCheck;
 
   @override
   State<SlimMusicShellApp> createState() => _SlimMusicShellAppState();
@@ -177,6 +182,8 @@ class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
               return SlimMusicWorkspace(
                 runtime: widget.runtime,
                 glassMode: _glassMode,
+                desktopChromeOverride: widget.desktopChromeOverride,
+                enableSilentUpdateCheck: widget.enableSilentUpdateCheck,
                 onGlassModeChanged: (mode) => setState(() => _glassMode = mode),
               );
             },

@@ -16,12 +16,14 @@ import 'library/android_local_source.dart';
 import 'library/library_controller.dart';
 import 'platform/android_bridge.dart';
 import 'platform/app_paths.dart';
+import 'platform/desktop_bridge.dart';
 import 'platform/system_media_bridge.dart';
 import 'platform/system_media_sync.dart';
+import 'platform/update_service.dart';
 import 'playback/playback_controller.dart';
 import 'session/session_controller.dart';
 
-/// 应用运行时容器：集中装配核心端口、音频后端、会话、曲库、播放状态机与平台桥接，
+/// 应用运行时容器：集中装配核心端口、音频后端、会话、曲库、播放状态机、平台桥接与更新服务，
 /// 并在关闭时按依赖逆序释放资源。
 class AppRuntime {
   AppRuntime._({
@@ -34,7 +36,9 @@ class AppRuntime {
     required this.playLog,
     required VoidCallback playbackListener,
     this.androidBridge,
+    this.desktopBridge,
     this.systemMediaSync,
+    this.updateService,
   }) : _playbackListener = playbackListener;
 
   final CoreApi core;
@@ -45,7 +49,9 @@ class AppRuntime {
   final LibraryController library;
   final PlayLogService playLog;
   final AndroidBridge? androidBridge;
+  final DesktopBridge? desktopBridge;
   final SystemMediaSync? systemMediaSync;
+  final UpdateService? updateService;
   final VoidCallback _playbackListener;
 
   bool _disposed = false;
@@ -59,24 +65,58 @@ class AppRuntime {
     final paths = await resolveAppPaths();
 
     AndroidBridge? androidBridge;
+    DesktopBridge? desktopBridge;
     SystemMediaBridge? systemMediaBridge;
     AndroidLocalSource? androidLocalSource;
     ContentLyricReader? contentLyricReader;
+    UpdateService? updateService;
 
-    if (Platform.isAndroid) {
-      final bridge = MethodChannelAndroidBridge();
-      await bridge.connect();
-      androidBridge = bridge;
-      systemMediaBridge = AndroidSystemMediaBridge(bridge);
-      androidLocalSource = AndroidLocalLibrarySource(bridge);
-      contentLyricReader = (String uri) async {
-        final raw = await bridge.readLrc(uri);
-        if (raw.lrcB64.isEmpty) return null;
-        return (
-          lrcB64: raw.lrcB64,
-          tlyricB64: raw.tlyricB64.isEmpty ? null : raw.tlyricB64,
+    try {
+      if (Platform.isAndroid) {
+        final bridge = MethodChannelAndroidBridge();
+        await bridge.connect();
+        androidBridge = bridge;
+        systemMediaBridge = AndroidSystemMediaBridge(bridge);
+        androidLocalSource = AndroidLocalLibrarySource(bridge);
+        contentLyricReader = (String uri) async {
+          final raw = await bridge.readLrc(uri);
+          if (raw.lrcB64.isEmpty) return null;
+          return (
+            lrcB64: raw.lrcB64,
+            tlyricB64: raw.tlyricB64.isEmpty ? null : raw.tlyricB64,
+          );
+        };
+        updateService = UpdateService(
+          platform: UpdatePlatform.androidArm64,
+          readCurrentVersion: bridge.getAppVersion,
+          androidBridge: bridge,
         );
-      };
+      } else if (Platform.isMacOS || Platform.isWindows) {
+        final bridge = MethodChannelDesktopBridge();
+        await bridge.connect();
+        desktopBridge = bridge;
+        systemMediaBridge = DesktopSystemMediaBridge(bridge);
+        updateService = UpdateService(
+          platform: Platform.isMacOS
+              ? UpdatePlatform.macosArm64
+              : UpdatePlatform.windowsX64,
+          readCurrentVersion: bridge.getAppVersion,
+          desktopBridge: bridge,
+        );
+      }
+    } catch (_) {
+      updateService?.dispose();
+      if (androidBridge != null) {
+        try {
+          await androidBridge.close();
+        } catch (_) {}
+      }
+      if (desktopBridge != null) {
+        try {
+          await desktopBridge.close();
+        } catch (_) {}
+      }
+      rethrow;
     }
 
     RustCoreApi? core;
@@ -93,10 +133,13 @@ class AppRuntime {
         libraryCore: core,
         audioBackend: audioBackend,
         androidBridge: androidBridge,
+        desktopBridge: desktopBridge,
         systemMediaBridge: systemMediaBridge,
         androidLocalSource: androidLocalSource,
+        updateService: updateService,
       );
     } catch (_) {
+      updateService?.dispose();
       if (core != null) {
         try {
           await core.dispose();
@@ -105,6 +148,11 @@ class AppRuntime {
       if (androidBridge != null) {
         try {
           await androidBridge.close();
+        } catch (_) {}
+      }
+      if (desktopBridge != null) {
+        try {
+          await desktopBridge.close();
         } catch (_) {}
       }
       rethrow;
@@ -117,8 +165,10 @@ class AppRuntime {
     required LibraryCoreApi libraryCore,
     required AudioBackend audioBackend,
     AndroidBridge? androidBridge,
+    DesktopBridge? desktopBridge,
     SystemMediaBridge? systemMediaBridge,
     AndroidLocalSource? androidLocalSource,
+    UpdateService? updateService,
     bool awaitRestore = false,
   }) async {
     final playLog = PlayLogService(core: libraryCore);
@@ -233,7 +283,9 @@ class AppRuntime {
         playLog: playLog,
         playbackListener: onPlaybackChanged,
         androidBridge: androidBridge,
+        desktopBridge: desktopBridge,
         systemMediaSync: systemMediaSync,
+        updateService: updateService,
       );
     } catch (_) {
       final createdSync = systemMediaSync;
@@ -264,8 +316,8 @@ class AppRuntime {
 
   /// 按依赖逆序释放：
   /// 1) 停止系统媒体同步监听 -> 2) 释放播放器停止真实音频 ->
-  /// 3) 清理原生媒体会话 -> 4) 释放曲库、日志与会话 ->
-  /// 5) 释放 Rust 核心 -> 6) 关闭共享平台桥。
+  /// 3) 清理原生媒体会话 -> 4) 释放更新服务 -> 5) 释放曲库、日志与会话 ->
+  /// 6) 释放 Rust 核心 -> 7) 关闭共享平台桥。
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
@@ -273,10 +325,12 @@ class AppRuntime {
     playback.removeListener(_playbackListener);
     await playback.dispose();
     await systemMediaSync?.dispose();
+    updateService?.dispose();
     library.dispose();
     await playLog.dispose();
     session.dispose();
     await core.dispose();
     await androidBridge?.close();
+    await desktopBridge?.close();
   }
 }

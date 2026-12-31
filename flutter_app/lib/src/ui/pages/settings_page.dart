@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../library/library_query.dart';
+import '../../platform/update_service.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/qr_svg_view.dart';
@@ -167,14 +168,29 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _addFolder() async {
-    final path = await showTextInputDialog(
-      context: context,
-      title: '添加本地音乐目录',
-      hintText: '输入本地音乐文件夹绝对路径（如 /home/user/Music）',
-      confirmText: '添加',
-    );
-    if (path == null) return;
-    final trimmed = path.trim();
+    String? picked;
+    final desktopBridge = widget.runtime.desktopBridge;
+    if (desktopBridge != null) {
+      try {
+        picked = await desktopBridge.pickFolder();
+        // 用户主动取消原生目录选择对话框时直接静默返回，不弹回退输入框。
+        if (picked == null) return;
+      } catch (_) {
+        // 原生目录选择器不可用时降级为手动输入路径。
+        picked = null;
+      }
+    }
+    if (picked == null) {
+      if (!mounted) return;
+      picked = await showTextInputDialog(
+        context: context,
+        title: '添加本地音乐目录',
+        hintText: '输入本地音乐文件夹绝对路径（如 /home/user/Music）',
+        confirmText: '添加',
+      );
+      if (picked == null) return;
+    }
+    final trimmed = picked.trim();
     if (trimmed.isEmpty) return;
     final current = widget.runtime.session.settings;
     if (current.localFolders.contains(trimmed)) return;
@@ -264,9 +280,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final updater = widget.runtime.updateService;
     final listenable = Listenable.merge([
       widget.runtime.session,
       widget.runtime.library,
+      ?updater,
     ]);
 
     return LayoutBuilder(
@@ -648,12 +666,141 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+
+                if (updater != null) ...[
+                  const SizedBox(height: 24),
+
+                  // 5. 关于与更新
+                  const _GroupHeading('关于与更新'),
+                  _SettingsGroup(
+                    children: [
+                      _SettingsRow(
+                        title: updater.currentVersion.isNotEmpty
+                            ? 'SlimMusic v${updater.currentVersion}'
+                            : 'SlimMusic 应用更新',
+                        subtitle: _updateSubtitle(updater),
+                        trailing: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton(
+                              key: const Key('settings-check-update-btn'),
+                              onPressed: updater.checking || updater.downloading
+                                  ? null
+                                  : () => unawaited(updater.checkUpdate()),
+                              child: Text(updater.checking ? '检查中…' : '检查更新'),
+                            ),
+                            if (updater.available)
+                              FilledButton(
+                                key: const Key('settings-install-update-btn'),
+                                onPressed: updater.downloading
+                                    ? null
+                                    : () => unawaited(updater.installUpdate()),
+                                child: Text(
+                                  updater.downloading
+                                      ? (updater.platform ==
+                                              UpdatePlatform.androidArm64
+                                          ? '下载中…'
+                                          : '正在打开…')
+                                      : (updater.platform ==
+                                              UpdatePlatform.androidArm64
+                                          ? '下载并安装'
+                                          : '下载新版本'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (updater.downloading &&
+                          updater.platform == UpdatePlatform.androidArm64)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              LinearProgressIndicator(
+                                value: updater.progress >= 0
+                                    ? updater.progress.clamp(0.0, 1.0)
+                                    : null,
+                                minHeight: 4,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                updater.progress >= 0
+                                    ? '下载进度 ${(updater.progress * 100).round()}%'
+                                    : '正在下载安装包…',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (updater.error.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          child: Text(
+                            updater.error,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        )
+                      else if (updater.installMessage.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          child: Text(
+                            updater.installMessage,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: palette.accent,
+                            ),
+                          ),
+                        )
+                      else if (updater.available &&
+                          updater.releaseNotes.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: palette.surfaceRaised,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: palette.borderSubtle),
+                            ),
+                            child: Text(
+                              updater.releaseNotes.trim(),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.45,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             );
           },
         );
       },
     );
+  }
+
+  static String _updateSubtitle(UpdateService updater) {
+    if (updater.checking) return '正在从 GitHub Releases 检查最新版本…';
+    if (updater.available && updater.latestVersion.isNotEmpty) {
+      return '发现新版本 v${updater.latestVersion}，点击即可前往更新';
+    }
+    if (updater.latestVersion.isNotEmpty) {
+      return '当前已是最新版本';
+    }
+    return '通过 GitHub Releases latest.json 检查桌面或 Android 更新';
   }
 
   static String _cacheSummary(CacheStats? stats) {

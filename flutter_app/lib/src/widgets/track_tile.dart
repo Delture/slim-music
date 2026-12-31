@@ -332,35 +332,73 @@ Future<String?> showTextInputDialog({
   required String hintText,
   String initialValue = '',
   String confirmText = '确定',
-}) async {
-  final controller = TextEditingController(text: initialValue);
-  final result = await showDialog<String>(
+}) {
+  return showDialog<String>(
     context: context,
-    builder: (dialogContext) {
-      return AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 340,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: InputDecoration(hintText: hintText),
-            onSubmitted: (v) => Navigator.of(dialogContext).pop(v),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(confirmText),
-          ),
-        ],
-      );
-    },
+    builder: (_) => _TextInputDialog(
+      title: title,
+      hintText: hintText,
+      initialValue: initialValue,
+      confirmText: confirmText,
+    ),
   );
-  controller.dispose();
-  return result;
+}
+
+class _TextInputDialog extends StatefulWidget {
+  const _TextInputDialog({
+    required this.title,
+    required this.hintText,
+    required this.initialValue,
+    required this.confirmText,
+  });
+
+  final String title;
+  final String hintText;
+  final String initialValue;
+  final String confirmText;
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 340,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: widget.hintText),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(widget.confirmText),
+        ),
+      ],
+    );
+  }
 }

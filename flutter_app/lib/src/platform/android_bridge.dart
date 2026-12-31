@@ -185,6 +185,7 @@ abstract interface class AndroidBridge {
     required bool light,
   });
   Future<void> moveToBack();
+  Future<String> getAppVersion();
   Future<bool> openUrl(String url);
   Future<AndroidDownloadStatus> downloadApk(String url);
   Future<AndroidDownloadStatus> downloadStatus();
@@ -355,6 +356,19 @@ class MethodChannelAndroidBridge implements AndroidBridge {
   @override
   Future<void> moveToBack() async {
     await _methodChannel.invokeMethod<void>('moveToBack');
+  }
+
+  @override
+  Future<String> getAppVersion() async {
+    final result = await _methodChannel.invokeMethod<Object?>('getAppVersion');
+    if (result is! String) {
+      throw StateError('原生返回了无效的应用版本号');
+    }
+    final version = result.trim();
+    if (version.isEmpty) {
+      throw StateError('原生返回了空的应用版本号');
+    }
+    return version;
   }
 
   @override

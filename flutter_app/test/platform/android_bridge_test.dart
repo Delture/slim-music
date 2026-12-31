@@ -110,6 +110,9 @@ class FakeAndroidBridge implements AndroidBridge {
   Future<void> moveToBack() async {}
 
   @override
+  Future<String> getAppVersion() async => '2.0.0';
+
+  @override
   Future<bool> openUrl(String url) async => true;
 
   @override
@@ -231,6 +234,8 @@ void main() {
               return null;
             case 'moveToBack':
               return null;
+            case 'getAppVersion':
+              return ' 2.0.0-dev.1 ';
             case 'openUrl':
               return {'ok': true};
             case 'downloadApk':
@@ -307,6 +312,8 @@ void main() {
         {'background': '#000000', 'light': false},
       );
       await bridge.moveToBack();
+      expect(await bridge.getAppVersion(), '2.0.0-dev.1');
+      expect(calls.any((c) => c.method == 'getAppVersion'), isTrue);
       expect(await bridge.openUrl('https://example.com'), isTrue);
       expect(calls.firstWhere((c) => c.method == 'openUrl').arguments, {
         'url': 'https://example.com',
@@ -428,6 +435,10 @@ void main() {
       expect(await bridge.mediaStart(_snapshot()), isTrue);
 
       failMode = true;
+      await expectLater(
+        bridge.getAppVersion(),
+        throwsA(isA<PlatformException>()),
+      );
       expect(await bridge.openUrl('https://example.com'), isFalse);
       expect(
         (await bridge.downloadApk('https://example.com/a.apk')).state,
@@ -442,6 +453,23 @@ void main() {
         ),
       );
       expect(await bridge.requestAudioPermission(), isFalse);
+    });
+
+    test('getAppVersion 拒绝空串、空白与非字符串返回值', () async {
+      Object? response;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel(_testMethodChannel),
+        (call) async => response,
+      );
+      final bridge = MethodChannelAndroidBridge(
+        methodChannel: const MethodChannel(_testMethodChannel),
+        eventChannel: const EventChannel(_testEventChannel),
+      );
+
+      for (final invalid in <Object?>['', '   ', null, 123]) {
+        response = invalid;
+        await expectLater(bridge.getAppVersion(), throwsA(isA<StateError>()));
+      }
     });
   });
 

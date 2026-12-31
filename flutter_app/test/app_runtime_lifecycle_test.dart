@@ -5,7 +5,9 @@ import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/library/android_local_source.dart';
 import 'package:slim_music/src/platform/android_bridge.dart';
+import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
+import 'package:slim_music/src/platform/update_service.dart';
 
 import 'library/support/fake_library_core_api.dart';
 import 'playback/support/fakes.dart';
@@ -125,6 +127,9 @@ class _RecordingAndroidBridge implements AndroidBridge {
   Future<void> moveToBack() async {}
 
   @override
+  Future<String> getAppVersion() async => '2.0.0';
+
+  @override
   Future<bool> openUrl(String url) async => true;
 
   @override
@@ -238,4 +243,117 @@ void main() {
     expect(libraryCore.scanLocalCalls, 0);
     await runtime.dispose();
   });
+
+  test('桌面端 AppRuntime.dispose 在关闭桌面桥前先清理媒体会话与更新服务', () async {
+    final log = <String>[];
+    final core = _RecordingCoreApi(log);
+    final backend = _RecordingAudioBackend(log);
+    final desktopBridge = _RecordingDesktopBridge(log);
+    final fetcher = _RecordingUpdateFetcher(log);
+    final updater = UpdateService(
+      platform: UpdatePlatform.windowsX64,
+      readCurrentVersion: desktopBridge.getAppVersion,
+      fetcher: fetcher,
+      desktopBridge: desktopBridge,
+    );
+
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: FakeLibraryCoreApi(),
+      audioBackend: backend,
+      desktopBridge: desktopBridge,
+      systemMediaBridge: DesktopSystemMediaBridge(desktopBridge),
+      updateService: updater,
+      awaitRestore: true,
+    );
+
+    await runtime.dispose();
+
+    expect(log, [
+      'audioBackend.dispose',
+      'desktopBridge.mediaClear',
+      'updateFetcher.close',
+      'core.dispose',
+      'desktopBridge.close',
+    ]);
+  });
+}
+
+class _RecordingUpdateFetcher implements UpdateFetcher {
+  _RecordingUpdateFetcher(this.log);
+
+  final List<String> log;
+
+  @override
+  Future<UpdateHttpResponse> fetch(Uri uri, {required Duration timeout}) async {
+    return const UpdateHttpResponse(statusCode: 404);
+  }
+
+  @override
+  Future<void> close() async {
+    log.add('updateFetcher.close');
+  }
+}
+
+class _RecordingDesktopBridge implements DesktopBridge {
+  _RecordingDesktopBridge(this.log);
+
+  final List<String> log;
+  final StreamController<SystemMediaEvent> _media =
+      StreamController<SystemMediaEvent>.broadcast();
+  final StreamController<bool> _maximized = StreamController<bool>.broadcast();
+
+  @override
+  Stream<SystemMediaEvent> get mediaEvents => _media.stream;
+
+  @override
+  Stream<bool> get maximizedChanges => _maximized.stream;
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<String> getAppVersion() async => '2.0.0-dev.1';
+
+  @override
+  Future<String?> pickFolder() async => null;
+
+  @override
+  Future<bool> openExternalUrl(String url) async => true;
+
+  @override
+  Future<void> mediaUpdate(SystemMediaSnapshot snapshot) async {}
+
+  @override
+  Future<void> mediaClear() async {
+    log.add('desktopBridge.mediaClear');
+  }
+
+  @override
+  Future<void> startDragging() async {}
+
+  @override
+  Future<void> minimize() async {}
+
+  @override
+  Future<void> toggleMaximize() async {}
+
+  @override
+  Future<bool> isMaximized() async => false;
+
+  @override
+  Future<void> hideToTray() async {}
+
+  @override
+  Future<void> showWindow() async {}
+
+  @override
+  Future<void> quitApp() async {}
+
+  @override
+  Future<void> close() async {
+    log.add('desktopBridge.close');
+    await _media.close();
+    await _maximized.close();
+  }
 }
