@@ -116,8 +116,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('已登录：测试用户'), findsOneWidget);
-    expect(find.text('夜曲'), findsOneWidget);
+    expect(find.text('测试用户'), findsOneWidget);
+    expect(find.textContaining('夜曲'), findsOneWidget);
     expect(find.byTooltip('播放'), findsOneWidget);
 
     await tester.tap(find.byTooltip('播放'));

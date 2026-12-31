@@ -1362,5 +1362,43 @@ void main() {
         env.disposeInside(fake);
       });
     });
+
+    test('playQueueIndex 按显示顺序切歌且不打乱随机序，越界安全忽略', () {
+      fakeAsync((fake) {
+        final env = TestEnv(random: math.Random(7));
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        final b = localTrack('b', title: 'B', durationMs: 200000);
+        final c = localTrack('c', title: 'C', durationMs: 200000);
+        env.controller.toggleShuffle();
+        env.controller.playList([a, b, c], startIndex: 0);
+        settle(fake);
+
+        final orderBefore = List<int>.of(env.controller.state.order);
+        final targetTrack = env.controller.state.queue[orderBefore[2]];
+
+        env.controller.playQueueIndex(-1);
+        env.controller.playQueueIndex(99);
+        expect(env.controller.state.pos, 0);
+
+        env.controller.playQueueIndex(2);
+        settle(fake);
+        expect(env.controller.state.order, orderBefore);
+        expect(env.controller.state.pos, 2);
+        expect(env.controller.state.current?.id, targetTrack.id);
+        expect(env.controller.state.playing, isTrue);
+
+        unawaited(env.controller.pause());
+        settle(fake);
+        expect(env.controller.state.playing, isFalse);
+
+        // 点击当前所在曲目：恢复播放不重开句柄
+        final openCountBefore = env.audio.openCalls.length;
+        env.controller.playQueueIndex(2);
+        settle(fake);
+        expect(env.controller.state.playing, isTrue);
+        expect(env.audio.openCalls.length, openCountBefore);
+        env.disposeInside(fake);
+      });
+    });
   });
 }

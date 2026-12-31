@@ -303,6 +303,24 @@ class PlaybackController extends ChangeNotifier {
     _schedulePersist(300);
   }
 
+  /// 按当前显示顺序直接跳转到队列指定位置（不破坏现有随机序）。
+  void playQueueIndex(int displayIndex) {
+    if (_disposed) return;
+    if (displayIndex < 0 || displayIndex >= _state.order.length) return;
+    if (displayIndex == _state.pos) {
+      unawaited(play());
+      return;
+    }
+    _autoSkipCount = 0;
+    _updateState(pos: displayIndex);
+    final target = _state.current;
+    if (target == null) return;
+    _stopCurrentBeforeTrackSwitch(target);
+    _log('queue_jump', {'pos': displayIndex, 'id': target.id});
+    unawaited(_loadCurrent(autoplay: true));
+    _schedulePersist(300);
+  }
+
   void removeQueueTrack(int displayIndex) {
     if (_disposed) return;
     final wasPlaying = _state.playing;
