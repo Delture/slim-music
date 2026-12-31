@@ -114,12 +114,12 @@ class TrackTile extends StatelessWidget {
                           const SizedBox(width: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
+                              horizontal: 6.5,
                               vertical: 1.5,
                             ),
                             decoration: BoxDecoration(
                               color: palette.surfaceRaised,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: palette.borderSubtle),
                             ),
                             child: Text(

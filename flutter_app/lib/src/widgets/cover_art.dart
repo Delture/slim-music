@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
+import '../theme/slim_motion.dart';
 import '../theme/slim_theme.dart';
 
 /// 网易云图片 CDN 所需请求头：补齐浏览器 UA 与音乐站 Referer，避免节点 403。
@@ -211,6 +212,28 @@ class _CoverArtState extends State<CoverArt> {
     });
   }
 
+  Widget _buildFrame(
+    BuildContext context,
+    SlimPalette palette,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    if (wasSynchronouslyLoaded) {
+      return child;
+    }
+    if (frame == null) {
+      return ColoredBox(color: palette.surfaceRaised);
+    }
+    if (SlimMotion.reducedMotion(context)) {
+      return child;
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(color: palette.surfaceRaised),
+      child: _FirstFrameFadeIn(child: child),
+    );
+  }
+
   Widget _buildImage(SlimPalette palette, int cachePx) {
     final raw = widget.source?.trim();
     if (raw == null || raw.isEmpty) {
@@ -235,6 +258,8 @@ class _CoverArtState extends State<CoverArt> {
         cacheWidth: cachePx,
         cacheHeight: cachePx,
         filterQuality: FilterQuality.medium,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+            _buildFrame(context, palette, child, frame, wasSynchronouslyLoaded),
         errorBuilder: (_, _, _) => _placeholder(palette),
       );
     }
@@ -257,6 +282,8 @@ class _CoverArtState extends State<CoverArt> {
       cacheHeight: cachePx,
       filterQuality: FilterQuality.medium,
       headers: headers,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+          _buildFrame(context, palette, child, frame, wasSynchronouslyLoaded),
       errorBuilder: (_, _, _) {
         _handleImageError(
           generation: generation,
@@ -265,6 +292,50 @@ class _CoverArtState extends State<CoverArt> {
         );
         return _placeholder(palette);
       },
+    );
+  }
+}
+
+/// 封面首帧异步解码完成时平滑淡入（缓存命中路径不经过此组件，零闪烁）。
+class _FirstFrameFadeIn extends StatefulWidget {
+  const _FirstFrameFadeIn({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_FirstFrameFadeIn> createState() => _FirstFrameFadeInState();
+}
+
+class _FirstFrameFadeInState extends State<_FirstFrameFadeIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: SlimMotion.imageFade,
+    )..forward();
+    _opacity = CurvedAnimation(
+      parent: _controller,
+      curve: SlimMotion.easeOut,
+    );
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: widget.child,
     );
   }
 }

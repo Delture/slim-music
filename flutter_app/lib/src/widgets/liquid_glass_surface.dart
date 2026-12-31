@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
+import '../theme/slim_motion.dart';
 import '../theme/slim_theme.dart';
 
 /// 实际生效的光学层渲染后端（供诊断与单测验证）。
@@ -46,20 +47,23 @@ class LiquidGlassProgram {
 /// 绝不用于滚动正文与曲目行。
 ///
 /// 三端策略：
-/// - macOS / Android（Impeller）：启用自定义 GLSL Fragment Shader 边缘折射 + 高光边；
-/// - Windows / 其他不支持 `ImageFilter.shader` 的环境：自动降级为低模糊清透磨砂 + 高光描边；
+/// - macOS / Android（Impeller）：启用自定义 GLSL Fragment Shader（SDF 凸透镜高度场 +
+///   Snell 物理折射 + 边缘 RGB 棱镜色散 + 精细镜面高光环边）；
+/// - Windows / 其他不支持 `ImageFilter.shader` 的环境：自动降级为高通透清透磨砂 +
+///   天光层次渐变 + 同款精密 Specular Rim；
 /// - 系统高对比度或用户选择纯色模式：纯色高对比实体表面，零模糊开销。
 class LiquidGlassSurface extends StatefulWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
-    this.borderRadius = const BorderRadius.all(Radius.circular(28)),
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
     this.padding,
-    this.bevel = 14.0,
-    this.blurSigma = 16.0,
+    this.bevel = 15.0,
+    this.blurSigma = 14.0,
     this.modeOverride,
     this.tintOverride,
     this.elevated = true,
+    this.interactiveLevel = 0.0,
   });
 
   final Widget child;
@@ -70,6 +74,9 @@ class LiquidGlassSurface extends StatefulWidget {
   final GlassRenderMode? modeOverride;
   final Color? tintOverride;
   final bool elevated;
+
+  /// 交互态光感响应强度：0.0 静息 / ~0.45 悬停 / 1.0 按压。
+  final double interactiveLevel;
 
   /// 计算当前上下文下的实际渲染后端（便于测试与诊断）。
   static EffectiveGlassBackend resolveBackend(
@@ -175,6 +182,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     shader.setFloat(6, math.max(1.0, radius * dpr));
     shader.setFloat(7, palette.isDark ? 1.0 : 0.0);
     shader.setFloat(8, widget.bevel * dpr);
+    shader.setFloat(9, widget.interactiveLevel.clamp(0.0, 1.0));
     return ui.ImageFilter.shader(
       shader,
       filterQuality: FilterQuality.medium,
@@ -184,6 +192,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final interact = widget.interactiveLevel.clamp(0.0, 1.0);
     final backend = LiquidGlassSurface.resolveBackend(
       context,
       modeOverride: widget.modeOverride,
@@ -196,13 +205,17 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     final shadows = widget.elevated
         ? [
             BoxShadow(
-              color: palette.shadowColor,
-              blurRadius: palette.isDark ? 24 : 20,
-              spreadRadius: -4,
-              offset: const Offset(0, 10),
+              color: palette.shadowColor.withValues(
+                alpha: palette.isDark ? 0.44 : 0.14,
+              ),
+              blurRadius: palette.isDark ? 28 : 22,
+              spreadRadius: -5,
+              offset: const Offset(0, 11),
             ),
             BoxShadow(
-              color: palette.shadowColor.withValues(alpha: palette.isDark ? 0.25 : 0.08),
+              color: palette.shadowColor.withValues(
+                alpha: palette.isDark ? 0.22 : 0.06,
+              ),
               blurRadius: 6,
               offset: const Offset(0, 2),
             ),
@@ -254,6 +267,8 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
                       isDark: palette.isDark,
                       rimLight: palette.glassRimLight,
                       rimOuter: palette.borderSubtle,
+                      interactiveLevel: interact,
+                      shaderBacked: true,
                     ),
                     child: widget.tintOverride != null
                         ? ColoredBox(color: widget.tintOverride!, child: content)
@@ -263,7 +278,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
               }
             }
 
-            // 清透低模糊降级路径（Windows 无 Impeller Shader / 测试环境）
+            // 高通透清透磨砂降级路径（Windows 无 Impeller Shader / 测试环境）
+            final baseTint = widget.tintOverride ?? palette.glassTint;
+            final topSheen = Colors.white.withValues(
+              alpha: (palette.isDark ? 0.075 : 0.24) + interact * 0.05,
+            );
+            final bottomBounce = Colors.white.withValues(
+              alpha: (palette.isDark ? 0.025 : 0.10) + interact * 0.03,
+            );
             return BackdropFilter(
               filter: ui.ImageFilter.blur(
                 sigmaX: widget.blurSigma,
@@ -276,11 +298,19 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
                   isDark: palette.isDark,
                   rimLight: palette.glassRimLight,
                   rimOuter: palette.borderStrong,
+                  interactiveLevel: interact,
+                  shaderBacked: false,
                 ),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: widget.tintOverride ?? palette.glassTint,
+                    color: baseTint,
                     borderRadius: widget.borderRadius,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [topSheen, Colors.transparent, bottomBounce],
+                      stops: const [0.0, 0.56, 1.0],
+                    ),
                   ),
                   child: content,
                 ),
@@ -293,71 +323,108 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   }
 }
 
-/// 精准对角 Fresnel 镜面高光边 + 顶部微亮高光线 + 克制外描边（无彩虹溢出）。
+/// 精细镜面高光环边（Specular Rim）：
+/// - 纤细外轮廓线界定玻璃边界；
+/// - 主光源（左上）+ 次级反光（右下）沿胶囊/圆角轮廓形成真实环境反射；
+/// - 顶部微亮高光唇线 + 柔和内缘立体分层，交互态（悬停/按压）自然提亮。
 class _OpticalRimPainter extends CustomPainter {
   const _OpticalRimPainter({
     required this.borderRadius,
     required this.isDark,
     required this.rimLight,
     required this.rimOuter,
+    required this.interactiveLevel,
+    required this.shaderBacked,
   });
 
   final BorderRadius borderRadius;
   final bool isDark;
   final Color rimLight;
   final Color rimOuter;
+  final double interactiveLevel;
+  final bool shaderBacked;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 1 || size.height <= 1) return;
     final rect = Offset.zero & size;
-    final rrect = borderRadius.toRRect(rect).deflate(0.5);
+    final clampedRadius = math.min(
+      borderRadius.topLeft.x,
+      math.min(size.width, size.height) * 0.5,
+    );
+    final effectiveBorderRadius = BorderRadius.circular(clampedRadius);
+    final boost = 1.0 + interactiveLevel * 0.32;
 
-    // 1. 克制外描边，界定玻璃体轮廓
+    // 1. 极细外轮廓界定边（深色模式加一丝极淡暗边托底，增强浮起感）
+    final outerRRect = effectiveBorderRadius.toRRect(rect).deflate(0.4);
     final outerPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..color = rimOuter;
-    canvas.drawRRect(rrect, outerPaint);
+      ..strokeWidth = 0.85
+      ..color = rimOuter.withValues(
+        alpha: (rimOuter.a * (shaderBacked ? 0.72 : 0.92)).clamp(0.0, 1.0),
+      );
+    canvas.drawRRect(outerRRect, outerPaint);
 
-    // 2. 对角 Fresnel 镜面高光（左上与右下高光，其余段平滑淡出）
-    final specularRect = borderRadius.toRRect(rect).deflate(1.0);
+    // 2. 锐利对角 Fresnel 镜面高光环边（左上主高光 + 右下次级反光）
+    final specularRRect = effectiveBorderRadius.toRRect(rect).deflate(0.95);
+    final primaryAlpha = ((isDark ? 0.44 : 0.90) * boost).clamp(0.0, 1.0);
+    final shoulderAlpha = ((isDark ? 0.11 : 0.30) * boost).clamp(0.0, 1.0);
+    final secondaryAlpha = ((isDark ? 0.24 : 0.62) * boost).clamp(0.0, 1.0);
     final specularPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
+      ..strokeWidth = 1.05
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          rimLight.withValues(alpha: isDark ? 0.34 : 0.85),
-          rimLight.withValues(alpha: isDark ? 0.06 : 0.22),
-          Colors.transparent,
-          rimLight.withValues(alpha: isDark ? 0.05 : 0.18),
-          rimLight.withValues(alpha: isDark ? 0.20 : 0.55),
+          rimLight.withValues(alpha: primaryAlpha),
+          rimLight.withValues(alpha: shoulderAlpha),
+          rimLight.withValues(alpha: isDark ? 0.03 : 0.08),
+          rimLight.withValues(alpha: shoulderAlpha * 0.8),
+          rimLight.withValues(alpha: secondaryAlpha),
         ],
         stops: const [0.0, 0.22, 0.50, 0.78, 1.0],
       ).createShader(rect);
-    canvas.drawRRect(specularRect, specularPaint);
+    canvas.drawRRect(specularRRect, specularPaint);
 
-    // 3. 顶部微亮玻璃厚度反光
-    final topInset = math.min(size.height * 0.45, borderRadius.topLeft.x * 0.65);
+    // 3. 顶部纤细玻璃切边高光线
+    final topInset = math.min(size.height * 0.46, clampedRadius * 0.68);
     if (size.width > topInset * 2 + 8) {
+      final lipAlpha = ((isDark ? 0.26 : 0.78) * boost).clamp(0.0, 1.0);
       final topLine = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8
         ..shader = LinearGradient(
           colors: [
             Colors.transparent,
-            Colors.white.withValues(alpha: isDark ? 0.18 : 0.65),
+            Colors.white.withValues(alpha: lipAlpha),
             Colors.transparent,
           ],
           stops: const [0.0, 0.5, 1.0],
         ).createShader(Rect.fromLTWH(topInset, 1, size.width - topInset * 2, 1));
       canvas.drawLine(
-        Offset(topInset, 1.2),
-        Offset(size.width - topInset, 1.2),
+        Offset(topInset, 1.05),
+        Offset(size.width - topInset, 1.05),
         topLine,
       );
+    }
+
+    // 4. 内侧极柔暗影层次（仅在降级磨砂路径补充凸面景深，Shader 路径已内建）
+    if (!shaderBacked && size.height >= 24) {
+      final innerShadowRRect = effectiveBorderRadius.toRRect(rect).deflate(2.0);
+      final innerShadePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
+          ],
+          stops: const [0.55, 1.0],
+        ).createShader(rect);
+      canvas.drawRRect(innerShadowRRect, innerShadePaint);
     }
   }
 
@@ -366,12 +433,15 @@ class _OpticalRimPainter extends CustomPainter {
     return oldDelegate.borderRadius != borderRadius ||
         oldDelegate.isDark != isDark ||
         oldDelegate.rimLight != rimLight ||
-        oldDelegate.rimOuter != rimOuter;
+        oldDelegate.rimOuter != rimOuter ||
+        oldDelegate.interactiveLevel != interactiveLevel ||
+        oldDelegate.shaderBacked != shaderBacked;
   }
 }
 
-/// 顶栏返回 / 操作用 Liquid Glass 胶囊按钮。
-class LiquidGlassPillButton extends StatelessWidget {
+/// 顶栏返回 / 操作用 Liquid Glass 两头半圆胶囊按钮：
+/// 内置悬停/按压镜面高光增强与 Emil Kowalski 弹性微缩放反馈。
+class LiquidGlassPillButton extends StatefulWidget {
   const LiquidGlassPillButton({
     super.key,
     required this.onTap,
@@ -379,7 +449,7 @@ class LiquidGlassPillButton extends StatelessWidget {
     this.tooltip,
     this.height = 40,
     this.padding = const EdgeInsets.symmetric(horizontal: 14),
-    this.borderRadius = const BorderRadius.all(Radius.circular(20)),
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
   });
 
   final VoidCallback? onTap;
@@ -390,28 +460,60 @@ class LiquidGlassPillButton extends StatelessWidget {
   final BorderRadius borderRadius;
 
   @override
+  State<LiquidGlassPillButton> createState() => _LiquidGlassPillButtonState();
+}
+
+class _LiquidGlassPillButtonState extends State<LiquidGlassPillButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    Widget pill = LiquidGlassSurface(
-      borderRadius: borderRadius,
-      bevel: 10,
-      elevated: false,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: borderRadius,
-          child: SizedBox(
-            height: height,
-            child: Padding(
-              padding: padding,
-              child: Center(widthFactor: 1, child: child),
+    final enabled = widget.onTap != null;
+    final targetInteract = !enabled
+        ? 0.0
+        : (_pressed ? 1.0 : (_hovered ? 0.45 : 0.0));
+
+    Widget pill = SlimPressable(
+      enabled: enabled,
+      pressedScale: 0.96,
+      onHoverChanged: (v) {
+        if (_hovered != v) setState(() => _hovered = v);
+      },
+      onPressedChanged: (v) {
+        if (_pressed != v) setState(() => _pressed = v);
+      },
+      child: TweenAnimationBuilder<double>(
+        duration: SlimMotion.resolveDuration(context, SlimMotion.micro),
+        curve: SlimMotion.easeOut,
+        tween: Tween<double>(end: targetInteract),
+        builder: (context, level, child) {
+          return LiquidGlassSurface(
+            borderRadius: widget.borderRadius,
+            bevel: 11,
+            elevated: false,
+            interactiveLevel: level,
+            child: child!,
+          );
+        },
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: widget.borderRadius,
+            child: SizedBox(
+              height: widget.height,
+              child: Padding(
+                padding: widget.padding,
+                child: Center(widthFactor: 1, child: widget.child),
+              ),
             ),
           ),
         ),
       ),
     );
-    if (tooltip != null) {
-      pill = Tooltip(message: tooltip!, child: pill);
+    if (widget.tooltip != null) {
+      pill = Tooltip(message: widget.tooltip!, child: pill);
     }
     return pill;
   }

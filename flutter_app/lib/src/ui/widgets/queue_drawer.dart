@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../playback/playback_core.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
@@ -13,17 +14,63 @@ import '../../widgets/liquid_glass_surface.dart';
 /// - 桌面宽屏：右侧悬浮圆角玻璃面板；
 /// - 移动窄屏：底部弹出圆角玻璃面板；
 /// 支持点击切歌、拖拽排序、单曲移除与清空队列。
-class QueueDrawer extends StatelessWidget {
+class QueueDrawer extends StatefulWidget {
   const QueueDrawer({
     super.key,
     required this.runtime,
     required this.onClose,
     required this.bottomInset,
+    this.animation = kAlwaysCompleteAnimation,
   });
 
   final AppRuntime runtime;
   final VoidCallback onClose;
   final double bottomInset;
+  final Animation<double> animation;
+
+  @override
+  State<QueueDrawer> createState() => _QueueDrawerState();
+}
+
+class _QueueDrawerState extends State<QueueDrawer> {
+  late CurvedAnimation _curved;
+  late CurvedAnimation _scrimOpacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindCurves(widget.animation);
+  }
+
+  @override
+  void didUpdateWidget(covariant QueueDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.animation, widget.animation)) {
+      _curved.dispose();
+      _scrimOpacity.dispose();
+      _bindCurves(widget.animation);
+    }
+  }
+
+  void _bindCurves(Animation<double> parent) {
+    _curved = CurvedAnimation(
+      parent: parent,
+      curve: SlimMotion.sheetCurve,
+      reverseCurve: SlimMotion.exitCurve,
+    );
+    _scrimOpacity = CurvedAnimation(
+      parent: parent,
+      curve: Curves.easeOut,
+      reverseCurve: Curves.easeIn,
+    );
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _scrimOpacity.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,19 +81,28 @@ class QueueDrawer extends StatelessWidget {
             ? math.min(368.0, constraints.maxWidth - 32)
             : constraints.maxWidth - 16;
         final panelHeight = isDesktop
-            ? math.min(540.0, math.max(260.0, constraints.maxHeight - bottomInset - 88))
+            ? math.min(
+                540.0,
+                math.max(260.0, constraints.maxHeight - widget.bottomInset - 88),
+              )
             : math.min(440.0, constraints.maxHeight * 0.68);
+        final beginOffset = isDesktop
+            ? const Offset(0.12, 0.0)
+            : const Offset(0.0, 0.16);
 
         return Stack(
           children: [
             // 点击空白遮罩收起抽屉
             Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onClose,
-                child: ColoredBox(
-                  color: Colors.black.withValues(
-                    alpha: context.palette.isDark ? 0.28 : 0.14,
+              child: FadeTransition(
+                opacity: _scrimOpacity,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onClose,
+                  child: ColoredBox(
+                    color: Colors.black.withValues(
+                      alpha: context.palette.isDark ? 0.30 : 0.15,
+                    ),
                   ),
                 ),
               ),
@@ -54,17 +110,34 @@ class QueueDrawer extends StatelessWidget {
             Positioned(
               right: isDesktop ? 16 : 8,
               left: isDesktop ? null : 8,
-              bottom: bottomInset,
-              child: SizedBox(
-                key: const Key('queue-drawer-panel'),
-                width: panelWidth,
-                height: panelHeight,
-                child: LiquidGlassSurface(
-                  borderRadius: const BorderRadius.all(Radius.circular(20)),
-                  bevel: 14,
-                  child: _QueueDrawerBody(
-                    runtime: runtime,
-                    onClose: onClose,
+              bottom: widget.bottomInset,
+              child: FadeTransition(
+                opacity: _curved,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: beginOffset,
+                    end: Offset.zero,
+                  ).animate(_curved),
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.97, end: 1.0).animate(_curved),
+                    alignment: isDesktop
+                        ? Alignment.bottomRight
+                        : Alignment.bottomCenter,
+                    child: SizedBox(
+                      key: const Key('queue-drawer-panel'),
+                      width: panelWidth,
+                      height: panelHeight,
+                      child: LiquidGlassSurface(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(20),
+                        ),
+                        bevel: 14,
+                        child: _QueueDrawerBody(
+                          runtime: widget.runtime,
+                          onClose: widget.onClose,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

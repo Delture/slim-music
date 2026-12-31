@@ -7,6 +7,7 @@ import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../playback/playback_core.dart';
 import '../../playback/playback_state.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
@@ -21,12 +22,14 @@ class FloatingPlayerBar extends StatefulWidget {
     required this.queueOpen,
     required this.onToggleQueue,
     required this.onOpenNowPlaying,
+    this.enableCoverHero = true,
   });
 
   final AppRuntime runtime;
   final bool queueOpen;
   final VoidCallback onToggleQueue;
   final VoidCallback onOpenNowPlaying;
+  final bool enableCoverHero;
 
   @override
   State<FloatingPlayerBar> createState() => _FloatingPlayerBarState();
@@ -141,8 +144,8 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
           width: capsuleWidth,
           height: 56,
           child: LiquidGlassSurface(
-            borderRadius: const BorderRadius.all(Radius.circular(28)),
-            bevel: 15,
+            borderRadius: const BorderRadius.all(Radius.circular(999)),
+            bevel: 16,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             child: Material(
               type: MaterialType.transparency,
@@ -203,7 +206,9 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
                             source: track?.cover,
                             size: 38,
                             borderRadius: 7,
-                            heroTag: track != null ? 'np-cover-${track.id}' : null,
+                            heroTag: widget.enableCoverHero && track != null
+                                ? 'np-cover-${track.id}'
+                                : null,
                           ),
                         ),
                       ),
@@ -381,8 +386,9 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
                             source: track?.cover,
                             size: 42,
                             borderRadius: 9,
-                            heroTag:
-                                track != null ? 'np-cover-${track.id}' : null,
+                            heroTag: widget.enableCoverHero && track != null
+                                ? 'np-cover-${track.id}'
+                                : null,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -516,32 +522,42 @@ class _PlayPauseButton extends StatelessWidget {
     final palette = context.palette;
     return Tooltip(
       message: playing ? '暂停' : '播放',
-      child: Material(
-        color: enabled ? palette.textPrimary : palette.surfaceRaised,
-        shape: const CircleBorder(),
-        child: InkWell(
-          onTap: onPressed,
-          customBorder: const CircleBorder(),
-          child: SizedBox(
-            width: 34,
-            height: 34,
-            child: Center(
-              child: loading
-                  ? SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: enabled ? palette.canvas : palette.textTertiary,
-                      ),
-                    )
-                  : Icon(
-                      playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 20,
-                      color: enabled ? palette.canvas : palette.textTertiary,
-                    ),
+      child: SlimPressable(
+        enabled: enabled,
+        pressedScale: 0.93,
+        child: Material(
+          color: enabled ? palette.textPrimary : palette.surfaceRaised,
+          shape: const CircleBorder(),
+          child: InkWell(
+            onTap: onPressed,
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: 34,
+              height: 34,
+              child: Center(
+                child: SlimPlayIconSwitcher(
+                  child: loading
+                      ? SizedBox(
+                          key: const ValueKey('loading'),
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color:
+                                enabled ? palette.canvas : palette.textTertiary,
+                          ),
+                        )
+                      : Icon(
+                          playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          key: ValueKey(playing ? 'pause' : 'play'),
+                          size: 20,
+                          color:
+                              enabled ? palette.canvas : palette.textTertiary,
+                        ),
+                ),
+              ),
             ),
           ),
         ),
@@ -573,16 +589,20 @@ class _BarIconButton extends StatelessWidget {
         : (active ? palette.accent : palette.textSecondary);
     return Tooltip(
       message: tooltip,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onPressed,
-          customBorder: const CircleBorder(),
-          child: SizedBox(
-            width: 30,
-            height: 30,
-            child: Center(
-              child: Icon(icon, size: size, color: color),
+      child: SlimPressable(
+        enabled: onPressed != null,
+        pressedScale: 0.90,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onPressed,
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Center(
+                child: Icon(icon, size: size, color: color),
+              ),
             ),
           ),
         ),

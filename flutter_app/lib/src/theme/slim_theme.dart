@@ -99,10 +99,11 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
         accent: accentOnDark,
         accentSoft: accentOnDark.withValues(alpha: 0.16),
         onAccent: const Color(0xFFFFFFFF),
-        glassTint: const Color(0xA6222225),
+        // 高通透深色玻璃基底（有效染色约 0.29，告别深灰雾框）
+        glassTint: const Color(0x4A1D1D21),
         glassSolid: const Color(0xFF2B2B2E),
-        glassRimLight: const Color(0x47FFFFFF),
-        glassRimDark: const Color(0x1FFFFFFF),
+        glassRimLight: const Color(0x66FFFFFF),
+        glassRimDark: const Color(0x28FFFFFF),
         shadowColor: const Color(0x66000000),
         accentId: accent,
         glassMode: glassMode,
@@ -122,10 +123,11 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       accent: seed,
       accentSoft: seed.withValues(alpha: 0.12),
       onAccent: const Color(0xFFFFFFFF),
-      glassTint: const Color(0xB8FFFFFF),
+      // 高通透浅色玻璃基底（有效染色约 0.42）
+      glassTint: const Color(0x6BFFFFFF),
       glassSolid: const Color(0xFFFFFFFF),
-      glassRimLight: const Color(0xCCFFFFFF),
-      glassRimDark: const Color(0x1C000000),
+      glassRimLight: const Color(0xEBFFFFFF),
+      glassRimDark: const Color(0x1F000000),
       shadowColor: const Color(0x1F000000),
       accentId: accent,
       glassMode: glassMode,
@@ -369,8 +371,8 @@ ThemeData buildSlimTheme({
         backgroundColor: palette.accent,
         foregroundColor: palette.onAccent,
         elevation: 0,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w600,
@@ -383,8 +385,8 @@ ThemeData buildSlimTheme({
       style: OutlinedButton.styleFrom(
         foregroundColor: palette.textPrimary,
         side: BorderSide(color: palette.borderStrong),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w500,
@@ -396,14 +398,42 @@ ThemeData buildSlimTheme({
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: palette.accent,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w600,
           fontFamily: fontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: palette.surfaceRaised,
+        foregroundColor: palette.textPrimary,
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: const StadiumBorder(),
+        textStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+        ),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      shape: const StadiumBorder(),
+      side: BorderSide(color: palette.borderSubtle),
+      backgroundColor: palette.surfaceRaised,
+      selectedColor: palette.accentSoft,
+      labelStyle: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w500,
+        color: palette.textPrimary,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -416,17 +446,17 @@ ThemeData buildSlimTheme({
         fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(999),
         borderSide: BorderSide(color: palette.borderSubtle),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(999),
         borderSide: BorderSide(color: palette.borderSubtle),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(999),
         borderSide: BorderSide(color: palette.accent, width: 1.4),
       ),
     ),

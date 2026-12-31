@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../library/library_query.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/track_tile.dart';
@@ -647,12 +648,12 @@ class _DetailHeader extends StatelessWidget {
                   if (badge.isNotEmpty)
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
+                        horizontal: 10,
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
                         color: palette.accentSoft,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         badge,
@@ -810,31 +811,37 @@ class _FilterAndSortBar extends StatelessWidget {
                   ),
                 ),
             ],
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: palette.surfaceRaised,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: palette.borderSubtle),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.sort_rounded,
-                    size: 16,
-                    color: palette.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _sortLabels[localSort]!,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: palette.textPrimary,
+            child: SlimPressable(
+              pressedScale: 0.96,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.surfaceRaised,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: palette.borderSubtle),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.sort_rounded,
+                      size: 16,
+                      color: palette.textSecondary,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    Text(
+                      _sortLabels[localSort]!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

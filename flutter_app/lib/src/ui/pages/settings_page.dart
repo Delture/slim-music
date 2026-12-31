@@ -7,6 +7,7 @@ import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../library/library_query.dart';
 import '../../platform/update_service.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/qr_svg_view.dart';
@@ -416,7 +417,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     _SettingsRow(
                       title: '主题模式',
                       subtitle: '深色采用纯中性灰 #1F1F1F，浅色采用 #F5F5F7',
-                      trailing: _OptionPillGroup<ThemeAppearance>(
+                      trailing: SlimSegmentedPill<ThemeAppearance>(
                         values: ThemeAppearance.values,
                         selected: settings.themeAppearance,
                         labelOf: SlimPalette.themeLabel,
@@ -452,7 +453,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     _SettingsRow(
                       title: 'Liquid Glass 材质',
                       subtitle: 'macOS/Android 启用 GLSL 折射，不支持环境自动降级；纯色模式适合高对比度',
-                      trailing: _OptionPillGroup<GlassRenderMode>(
+                      trailing: SlimSegmentedPill<GlassRenderMode>(
                         values: GlassRenderMode.values,
                         selected: widget.glassMode,
                         labelOf: SlimPalette.glassModeLabel,
@@ -969,39 +970,48 @@ class _OptionPillGroup<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final duration = SlimMotion.resolveDuration(context, SlimMotion.micro);
     return Wrap(
       spacing: 6,
       runSpacing: 6,
       children: [
         for (final value in values)
-          Material(
-            color: value == selected ? palette.accentSoft : palette.surfaceRaised,
-            borderRadius: BorderRadius.circular(9),
-            child: InkWell(
-              onTap: () => onSelected(value),
-              borderRadius: BorderRadius.circular(9),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(
-                    color: value == selected
-                        ? palette.accent.withValues(alpha: 0.5)
-                        : palette.borderSubtle,
+          SlimPressable(
+            pressedScale: 0.96,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                onTap: () => onSelected(value),
+                borderRadius: BorderRadius.circular(999),
+                child: AnimatedContainer(
+                  duration: duration,
+                  curve: SlimMotion.easeOut,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 6.5,
                   ),
-                ),
-                child: Text(
-                  labelOf(value),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight:
-                        value == selected ? FontWeight.w600 : FontWeight.w500,
+                  decoration: BoxDecoration(
                     color: value == selected
-                        ? palette.accent
-                        : palette.textSecondary,
+                        ? palette.accentSoft
+                        : palette.surfaceRaised,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: value == selected
+                          ? palette.accent.withValues(alpha: 0.5)
+                          : palette.borderSubtle,
+                    ),
+                  ),
+                  child: Text(
+                    labelOf(value),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight:
+                          value == selected ? FontWeight.w600 : FontWeight.w500,
+                      color: value == selected
+                          ? palette.accent
+                          : palette.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -1027,42 +1037,49 @@ class _AccentSwatchChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final swatch = SlimPalette.accentSeed(accent);
-    return Material(
-      color: selected ? palette.accentSoft : palette.surfaceRaised,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected ? swatch : palette.borderSubtle,
-              width: selected ? 1.3 : 1.0,
+    final duration = SlimMotion.resolveDuration(context, SlimMotion.micro);
+    return SlimPressable(
+      pressedScale: 0.96,
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: SlimMotion.easeOut,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6.5),
+            decoration: BoxDecoration(
+              color: selected ? palette.accentSoft : palette.surfaceRaised,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: selected ? swatch : palette.borderSubtle,
+                width: selected ? 1.3 : 1.0,
+              ),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: swatch,
-                  shape: BoxShape.circle,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: swatch,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 7),
-              Text(
-                SlimPalette.accentLabel(accent),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? palette.accent : palette.textPrimary,
+                const SizedBox(width: 7),
+                Text(
+                  SlimPalette.accentLabel(accent),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? palette.accent : palette.textPrimary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

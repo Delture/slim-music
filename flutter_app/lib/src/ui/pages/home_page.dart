@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../library/library_query.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/track_tile.dart';
@@ -764,12 +765,12 @@ class _DailyRecommendBanner extends StatelessWidget {
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
+                            horizontal: 10,
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
                             color: palette.accentSoft,
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             '今日精选',
@@ -882,59 +883,25 @@ class _LocalTabChips extends StatelessWidget {
   final HomeLocalTab current;
   final ValueChanged<HomeLocalTab> onChanged;
 
-  static const _items = <(HomeLocalTab, String)>[
-    (HomeLocalTab.album, '专辑'),
-    (HomeLocalTab.artist, '艺人'),
-    (HomeLocalTab.folder, '文件夹'),
-    (HomeLocalTab.localPlaylists, '本地歌单'),
-  ];
+  static const _labels = <HomeLocalTab, String>{
+    HomeLocalTab.album: '专辑',
+    HomeLocalTab.artist: '艺人',
+    HomeLocalTab.folder: '文件夹',
+    HomeLocalTab.localPlaylists: '本地歌单',
+  };
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (tab, label) in _items)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Material(
-                color: current == tab ? palette.accentSoft : palette.surface,
-                borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  onTap: () => onChanged(tab),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: current == tab
-                            ? palette.accent.withValues(alpha: 0.45)
-                            : palette.borderSubtle,
-                      ),
-                    ),
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight:
-                            current == tab ? FontWeight.w600 : FontWeight.w500,
-                        color: current == tab
-                            ? palette.accent
-                            : palette.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+      child: SlimSegmentedPill<HomeLocalTab>(
+        values: HomeLocalTab.values,
+        selected: current,
+        labelOf: (tab) => _labels[tab]!,
+        onSelected: onChanged,
+        backgroundColor: palette.surface,
+        compact: true,
       ),
     );
   }
@@ -1004,9 +971,11 @@ class _CoverCardState extends State<_CoverCard> {
   Widget build(BuildContext context) {
     final palette = context.palette;
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+    return SlimPressable(
+      pressedScale: 0.975,
+      onHoverChanged: (v) {
+        if (_hovered != v) setState(() => _hovered = v);
+      },
       child: GestureDetector(
         onSecondaryTapDown: widget.onSecondaryTapDown,
         onLongPressStart: widget.onLongPressStart,
@@ -1042,12 +1011,12 @@ class _CoverCardState extends State<_CoverCard> {
                                   left: 8,
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
+                                      horizontal: 8,
                                       vertical: 2.5,
                                     ),
                                     decoration: BoxDecoration(
                                       color: palette.accent,
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
                                       widget.badge!,
@@ -1063,23 +1032,38 @@ class _CoverCardState extends State<_CoverCard> {
                                 Positioned(
                                   right: 8,
                                   bottom: 8,
-                                  child: AnimatedOpacity(
-                                    duration: const Duration(milliseconds: 140),
-                                    opacity: _hovered ? 1.0 : 0.0,
-                                    child: Material(
-                                      color: palette.accent,
-                                      shape: const CircleBorder(),
-                                      elevation: 4,
-                                      child: InkWell(
-                                        onTap: widget.onPlayTap,
-                                        customBorder: const CircleBorder(),
-                                        child: SizedBox(
-                                          width: 34,
-                                          height: 34,
-                                          child: Icon(
-                                            Icons.play_arrow_rounded,
-                                            size: 20,
-                                            color: palette.onAccent,
+                                  child: AnimatedScale(
+                                    duration: SlimMotion.resolveDuration(
+                                      context,
+                                      SlimMotion.micro,
+                                    ),
+                                    curve: SlimMotion.easeOut,
+                                    scale: _hovered ? 1.0 : 0.86,
+                                    child: AnimatedOpacity(
+                                      duration: SlimMotion.resolveDuration(
+                                        context,
+                                        SlimMotion.micro,
+                                      ),
+                                      curve: SlimMotion.easeOut,
+                                      opacity: _hovered ? 1.0 : 0.0,
+                                      child: SlimPressable(
+                                        pressedScale: 0.92,
+                                        child: Material(
+                                          color: palette.accent,
+                                          shape: const CircleBorder(),
+                                          elevation: 4,
+                                          child: InkWell(
+                                            onTap: widget.onPlayTap,
+                                            customBorder: const CircleBorder(),
+                                            child: SizedBox(
+                                              width: 34,
+                                              height: 34,
+                                              child: Icon(
+                                                Icons.play_arrow_rounded,
+                                                size: 20,
+                                                color: palette.onAccent,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),

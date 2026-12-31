@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../bootstrap.dart';
+import '../theme/slim_motion.dart';
 import '../theme/slim_theme.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/liquid_glass_surface.dart';
@@ -43,11 +45,17 @@ class SlimMusicWorkspace extends StatefulWidget {
   State<SlimMusicWorkspace> createState() => _SlimMusicWorkspaceState();
 }
 
-class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
+class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
+    with TickerProviderStateMixin {
   final List<WorkspaceRoute> _stack = [const HomeRoute()];
+  bool _navForward = true;
   bool _queueOpen = false;
   bool _nowPlayingOpen = false;
   Timer? _silentUpdateTimer;
+
+  late final AnimationController _nowPlayingController;
+  late final CurvedAnimation _nowPlayingCurve;
+  late final AnimationController _queueController;
 
   WorkspaceRoute get _current => _stack.last;
   bool get _canPop => _stack.length > 1;
@@ -55,6 +63,22 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
   @override
   void initState() {
     super.initState();
+    _nowPlayingController = AnimationController(
+      vsync: this,
+      duration: SlimMotion.overlay,
+      reverseDuration: SlimMotion.exit,
+    )..addStatusListener(_onOverlayStatusChanged);
+    _nowPlayingCurve = CurvedAnimation(
+      parent: _nowPlayingController,
+      curve: SlimMotion.sheetCurve,
+      reverseCurve: SlimMotion.exitCurve,
+    );
+    _queueController = AnimationController(
+      vsync: this,
+      duration: SlimMotion.overlay,
+      reverseDuration: SlimMotion.exit,
+    )..addStatusListener(_onOverlayStatusChanged);
+
     final updater = widget.runtime.updateService;
     if (updater != null && widget.enableSilentUpdateCheck) {
       _silentUpdateTimer = Timer(const Duration(seconds: 4), () {
@@ -64,17 +88,88 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
     }
   }
 
+  void _onOverlayStatusChanged(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.dismissed ||
+        status == AnimationStatus.completed) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
     _silentUpdateTimer?.cancel();
     _silentUpdateTimer = null;
+    _nowPlayingController.removeStatusListener(_onOverlayStatusChanged);
+    _queueController.removeStatusListener(_onOverlayStatusChanged);
+    _nowPlayingCurve.dispose();
+    _nowPlayingController.dispose();
+    _queueController.dispose();
     super.dispose();
+  }
+
+  void _setNowPlayingOpen(bool open) {
+    if (_nowPlayingOpen == open) return;
+    setState(() {
+      _queueOpen = false;
+      _nowPlayingOpen = open;
+    });
+    _animateOverlay(_queueController, false);
+    _animateOverlay(_nowPlayingController, open);
+  }
+
+  void _setQueueOpen(bool open) {
+    if (_queueOpen == open) return;
+    setState(() => _queueOpen = open);
+    _animateOverlay(_queueController, open);
+  }
+
+  void _animateOverlay(AnimationController controller, bool open) {
+    final reduced = SlimMotion.reducedMotion(context);
+    if (reduced) {
+      controller.value = open ? 1.0 : 0.0;
+      return;
+    }
+    if (open) {
+      unawaited(controller.forward());
+    } else {
+      unawaited(controller.reverse());
+    }
+  }
+
+  void _handleNowPlayingDragUpdate(DragUpdateDetails details, double height) {
+    if (!_nowPlayingOpen || height <= 0) return;
+    final delta = details.primaryDelta ?? 0;
+    final next = (_nowPlayingController.value - delta / (height * 0.55)).clamp(
+      0.0,
+      1.0,
+    );
+    _nowPlayingController.value = next;
+  }
+
+  void _handleNowPlayingDragEnd(DragEndDetails details) {
+    if (!_nowPlayingOpen) return;
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity > 520 || _nowPlayingController.value < 0.72) {
+      _setNowPlayingOpen(false);
+    } else if (SlimMotion.reducedMotion(context)) {
+      _nowPlayingController.value = 1.0;
+    } else {
+      final sim = SpringSimulation(
+        SlimMotion.sheetSpring,
+        _nowPlayingController.value,
+        1.0,
+        (-velocity / 800).clamp(-2.0, 2.0),
+      );
+      unawaited(_nowPlayingController.animateWith(sim));
+    }
   }
 
   void _push(WorkspaceRoute route) {
     setState(() {
       if (route is SearchRoute && _current is SearchRoute) return;
       if (route is SettingsRoute && _current is SettingsRoute) return;
+      _navForward = true;
       _stack.add(route);
     });
   }
@@ -82,17 +177,18 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
   void _pop() {
     if (!_canPop) return;
     setState(() {
+      _navForward = false;
       _stack.removeLast();
     });
   }
 
   void _handleBackAction() {
     if (_queueOpen) {
-      setState(() => _queueOpen = false);
+      _setQueueOpen(false);
       return;
     }
     if (_nowPlayingOpen) {
-      setState(() => _nowPlayingOpen = false);
+      _setNowPlayingOpen(false);
       return;
     }
     if (_canPop) {
@@ -163,52 +259,94 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
                           onOpenSettings: () => _push(const SettingsRoute()),
                         ),
                         Expanded(
-                          child: _buildCurrentPage(),
+                          child: _buildAnimatedCurrentPage(context),
                         ),
                       ],
                     ),
                   ),
 
-                  // 底部唯一常驻悬浮播放条
-                  if (!_nowPlayingOpen)
+                  // 底部唯一常驻悬浮播放条（随全屏播放页展开平滑退让）
+                  if (!_nowPlayingController.isCompleted)
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      child: FloatingPlayerBar(
-                        runtime: widget.runtime,
-                        queueOpen: _queueOpen,
-                        onToggleQueue: () =>
-                            setState(() => _queueOpen = !_queueOpen),
-                        onOpenNowPlaying: () => setState(() {
-                          _queueOpen = false;
-                          _nowPlayingOpen = true;
-                        }),
+                      child: AnimatedBuilder(
+                        animation: _nowPlayingController,
+                        builder: (context, child) {
+                          final progress = SlimMotion.easeOut.transform(
+                            _nowPlayingController.value,
+                          );
+                          return IgnorePointer(
+                            ignoring: _nowPlayingOpen,
+                            child: Opacity(
+                              opacity: (1.0 - progress).clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, progress * 24),
+                                child: child,
+                              ),
+                            ),
+                          );
+                        },
+                        child: FloatingPlayerBar(
+                          runtime: widget.runtime,
+                          queueOpen: _queueOpen,
+                          enableCoverHero: _nowPlayingController.isDismissed,
+                          onToggleQueue: () => _setQueueOpen(!_queueOpen),
+                          onOpenNowPlaying: () => _setNowPlayingOpen(true),
+                        ),
                       ),
                     ),
 
-                  // 全屏播放页覆盖层
-                  if (_nowPlayingOpen)
+                  // 全屏播放页覆盖层（平滑上滑展开 + 跟手下滑收起/回弹）
+                  if (!_nowPlayingController.isDismissed)
                     Positioned.fill(
-                      child: NowPlayingPage(
-                        runtime: widget.runtime,
-                        queueOpen: _queueOpen,
-                        desktopChromeStyle: chromeStyle,
-                        onToggleQueue: () =>
-                            setState(() => _queueOpen = !_queueOpen),
-                        onClose: () => setState(() {
-                          _queueOpen = false;
-                          _nowPlayingOpen = false;
-                        }),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          return GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onVerticalDragUpdate: (d) =>
+                                _handleNowPlayingDragUpdate(
+                                  d,
+                                  constraints.maxHeight,
+                                ),
+                            onVerticalDragEnd: _handleNowPlayingDragEnd,
+                            child: FadeTransition(
+                              opacity: _nowPlayingCurve,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0.0, 0.08),
+                                  end: Offset.zero,
+                                ).animate(_nowPlayingCurve),
+                                child: ScaleTransition(
+                                  scale: Tween<double>(
+                                    begin: 0.975,
+                                    end: 1.0,
+                                  ).animate(_nowPlayingCurve),
+                                  alignment: Alignment.bottomCenter,
+                                  child: NowPlayingPage(
+                                    runtime: widget.runtime,
+                                    queueOpen: _queueOpen,
+                                    desktopChromeStyle: chromeStyle,
+                                    onToggleQueue: () =>
+                                        _setQueueOpen(!_queueOpen),
+                                    onClose: () => _setNowPlayingOpen(false),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
 
-                  // 悬浮玻璃播放队列抽屉（全局唯一实例，统一响应 Esc 优先收起）
-                  if (_queueOpen)
+                  // 悬浮玻璃播放队列抽屉（全局唯一实例，平滑滑入滑出，统一响应 Esc 优先收起）
+                  if (!_queueController.isDismissed)
                     QueueDrawer(
                       runtime: widget.runtime,
                       bottomInset: _nowPlayingOpen ? 20 : 84,
-                      onClose: () => setState(() => _queueOpen = false),
+                      animation: _queueController,
+                      onClose: () => _setQueueOpen(false),
                     ),
                 ],
               ),
@@ -216,6 +354,62 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace> {
           ),
         ),
       ),
+    );
+  }
+
+  Key _routeKey(WorkspaceRoute route) => switch (route) {
+    HomeRoute() => const ValueKey('route-home'),
+    SearchRoute() => const ValueKey('route-search'),
+    SettingsRoute() => const ValueKey('route-settings'),
+    DailyDetailRoute() => const ValueKey('route-daily'),
+    NeteasePlaylistDetailRoute(:final playlist) => ValueKey(
+      'route-ncm-${playlist.id}',
+    ),
+    LocalDetailRoute(:final kind, :final groupKey) => ValueKey(
+      'route-local-${kind.name}-${groupKey ?? ''}',
+    ),
+    LocalPlaylistDetailRoute(:final playlistId) => ValueKey(
+      'route-local-playlist-$playlistId',
+    ),
+  };
+
+  Widget _buildAnimatedCurrentPage(BuildContext context) {
+    final currentKey = _routeKey(_current);
+    final reduced = SlimMotion.reducedMotion(context);
+    final page = KeyedSubtree(key: currentKey, child: _buildCurrentPage());
+    if (reduced) return page;
+
+    return AnimatedSwitcher(
+      duration: SlimMotion.standard,
+      reverseDuration: SlimMotion.exit,
+      switchInCurve: SlimMotion.easeOut,
+      switchOutCurve: SlimMotion.exitCurve,
+      layoutBuilder: (currentChild, previousChildren) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ...previousChildren,
+            ?currentChild,
+          ],
+        );
+      },
+      transitionBuilder: (child, animation) {
+        final isEntering = child.key == currentKey;
+        final beginOffset = isEntering
+            ? Offset(_navForward ? 0.035 : -0.025, 0)
+            : Offset(_navForward ? -0.02 : 0.025, 0);
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: beginOffset,
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        );
+      },
+      child: page,
     );
   }
 
@@ -506,71 +700,77 @@ class _UpdatePromptPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Material(
-      key: const Key('topbar-update-pill'),
-      color: palette.accentSoft,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        height: 34,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: palette.accent.withValues(alpha: 0.32),
-            width: 0.8,
+    return SlimPressable(
+      pressedScale: 0.96,
+      child: Material(
+        key: const Key('topbar-update-pill'),
+        color: palette.accentSoft,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          height: 34,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: palette.accent.withValues(alpha: 0.32),
+              width: 0.8,
+            ),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            InkWell(
-              onTap: onOpen,
-              borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(18),
-              ),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 10,
-                  right: compact ? 6 : 8,
-                  top: 6,
-                  bottom: 6,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: onOpen,
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(999),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.system_update_alt_rounded,
-                      size: 14,
-                      color: palette.accent,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      compact ? '新版本' : '新版本 v$version',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 11,
+                    right: compact ? 6 : 8,
+                    top: 6,
+                    bottom: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.system_update_alt_rounded,
+                        size: 14,
                         color: palette.accent,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        compact ? '新版本' : '新版本 v$version',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: palette.accent,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            InkWell(
-              key: const Key('topbar-update-dismiss'),
-              onTap: onDismiss,
-              borderRadius: const BorderRadius.horizontal(
-                right: Radius.circular(18),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 13,
-                  color: palette.accent.withValues(alpha: 0.8),
+              InkWell(
+                key: const Key('topbar-update-dismiss'),
+                onTap: onDismiss,
+                borderRadius: const BorderRadius.horizontal(
+                  right: Radius.circular(999),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 13,
+                    color: palette.accent.withValues(alpha: 0.8),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

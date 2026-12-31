@@ -7,6 +7,7 @@ import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../playback/playback_core.dart';
 import '../../playback/playback_state.dart';
+import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
@@ -416,7 +417,12 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           children: [
             Expanded(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
+                duration: SlimMotion.resolveDuration(
+                  context,
+                  SlimMotion.standard,
+                ),
+                switchInCurve: SlimMotion.easeOut,
+                switchOutCurve: SlimMotion.exitCurve,
                 child: _showMobileLyrics
                     ? _buildLyricsPane(
                         key: const ValueKey('mobile-lyrics'),
@@ -590,36 +596,46 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           onPressed: hasQueue ? widget.runtime.playback.prev : null,
           icon: const Icon(Icons.skip_previous_rounded, size: 30),
         ),
-        Material(
-          color: hasQueue ? palette.textPrimary : palette.surfaceRaised,
-          shape: const CircleBorder(),
-          child: InkWell(
-            onTap: hasQueue
-                ? () => unawaited(widget.runtime.playback.togglePlay())
-                : null,
-            customBorder: const CircleBorder(),
-            child: SizedBox(
-              width: 56,
-              height: 56,
-              child: Center(
-                child: playback.loading || playback.buffering
-                    ? SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: hasQueue
-                              ? palette.canvas
-                              : palette.textTertiary,
-                        ),
-                      )
-                    : Icon(
-                        playback.playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 30,
-                        color: hasQueue ? palette.canvas : palette.textTertiary,
-                      ),
+        SlimPressable(
+          enabled: hasQueue,
+          pressedScale: 0.94,
+          child: Material(
+            color: hasQueue ? palette.textPrimary : palette.surfaceRaised,
+            shape: const CircleBorder(),
+            child: InkWell(
+              onTap: hasQueue
+                  ? () => unawaited(widget.runtime.playback.togglePlay())
+                  : null,
+              customBorder: const CircleBorder(),
+              child: SizedBox(
+                width: 56,
+                height: 56,
+                child: Center(
+                  child: SlimPlayIconSwitcher(
+                    child: playback.loading || playback.buffering
+                        ? SizedBox(
+                            key: const ValueKey('loading'),
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: hasQueue
+                                  ? palette.canvas
+                                  : palette.textTertiary,
+                            ),
+                          )
+                        : Icon(
+                            playback.playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            key: ValueKey(playback.playing ? 'pause' : 'play'),
+                            size: 30,
+                            color: hasQueue
+                                ? palette.canvas
+                                : palette.textTertiary,
+                          ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -708,7 +724,11 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                       : CrossAxisAlignment.start,
                   children: [
                     AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 200),
+                      duration: SlimMotion.resolveDuration(
+                        context,
+                        SlimMotion.micro,
+                      ),
+                      curve: SlimMotion.easeOut,
                       style: TextStyle(
                         fontSize: active ? 22 : 17,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
