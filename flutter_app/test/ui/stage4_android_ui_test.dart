@@ -162,17 +162,17 @@ void main() {
     await tester.tap(find.byKey(const Key('topbar-avatar-button')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('设备媒体库（MediaStore）'),
+      find.text('设备媒体库'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('设备媒体库（MediaStore）'), findsOneWidget);
+    expect(find.text('设备媒体库'), findsOneWidget);
     expect(find.text('添加目录'), findsNothing);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(bridge.moveToBackCalls, 1);
-    expect(find.text('设备媒体库（MediaStore）'), findsNothing);
+    expect(find.text('设备媒体库'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));

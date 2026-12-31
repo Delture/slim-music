@@ -244,10 +244,13 @@ void main() {
     expect(find.text('我喜欢的音乐'), findsOneWidget);
     expect(find.text('叶惠美'), findsOneWidget);
 
+    // 点击首页本地音乐分类胶囊「艺人」直接进入本地曲库二级页艺人视图
     await tester.tap(find.text('艺人'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('topbar-back-button')), findsOneWidget);
     expect(find.text('周杰伦'), findsOneWidget);
 
+    // 在本地曲库二级页切到「专辑」并下钻专辑详情页
     await tester.tap(find.text('专辑'));
     await tester.pumpAndSettle();
 
@@ -257,6 +260,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('topbar-back-button')), findsOneWidget);
     expect(find.text('播放全部'), findsOneWidget);
+
+    // Esc 逐级退回：专辑详情 -> 本地曲库 -> 主页
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('local-library-tab-bar')), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

@@ -47,10 +47,10 @@
 | 9 | Win/Mac | 页面按钮与 Windows 右上角三金刚 / macOS 左上角红绿灯平齐 | `app_workspace.dart`、`now_playing_page.dart`、`desktop_window_chrome.dart` | Phase 3 | [x] |
 | 10 | 通用/桌面 | 沉浸播放页存在两个带文字的硕大液态玻璃按钮（“收起”、“队列数”） | `flutter_app/lib/src/ui/pages/now_playing_page.dart`（L203–L270） | Phase 3 | [x] |
 | 11 | 通用/桌面 | 播放页歌词字号小、行距过大、背景有色带，需完全仿 Apple Music 沉浸质感 | `flutter_app/lib/src/ui/pages/now_playing_page.dart` | Phase 3 | [x] |
-| 12 | 移动端 | 首页每日推荐卡片比例失调，左侧封面上下空白太大 | `flutter_app/lib/src/ui/pages/home_page.dart`（L731–L837） | Phase 4 | [ ] |
-| 13 | 通用 | 首页本地音乐直接铺全量专辑/艺人导致页面无限延伸，改为方案 A（分类胶囊 + 横向精选预览 + 独立二级页） | `flutter_app/lib/src/ui/pages/home_page.dart`、`workspace_route.dart` | Phase 4 | [ ] |
-| 14 | Windows | 设置页本地 `Music` 目录圆角框上方多出一条横线 | `flutter_app/lib/src/ui/pages/settings_page.dart`（L533–L618, L842–L855） | Phase 4 | [ ] |
-| 15 | 移动/桌面 | 设置页排版杂乱、冗余解释文字过多 | `flutter_app/lib/src/ui/pages/settings_page.dart` | Phase 4 | [ ] |
+| 12 | 移动端 | 首页每日推荐卡片比例失调，左侧封面上下空白太大 | `flutter_app/lib/src/ui/pages/home_page.dart`（L731–L837） | Phase 4 | [x] |
+| 13 | 通用 | 首页本地音乐直接铺全量专辑/艺人导致页面无限延伸，改为方案 A（分类胶囊 + 横向精选预览 + 独立二级页） | `flutter_app/lib/src/ui/pages/home_page.dart`、`workspace_route.dart` | Phase 4 | [x] |
+| 14 | Windows | 设置页本地 `Music` 目录圆角框上方多出一条横线 | `flutter_app/lib/src/ui/pages/settings_page.dart`（L533–L618, L842–L855） | Phase 4 | [x] |
+| 15 | 移动/桌面 | 设置页排版杂乱、冗余解释文字过多 | `flutter_app/lib/src/ui/pages/settings_page.dart` | Phase 4 | [x] |
 
 ---
 

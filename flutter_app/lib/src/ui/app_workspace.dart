@@ -12,6 +12,7 @@ import '../widgets/cover_art.dart';
 import '../widgets/liquid_glass_surface.dart';
 import 'pages/collection_detail_page.dart';
 import 'pages/home_page.dart';
+import 'pages/local_library_page.dart';
 import 'pages/now_playing_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
@@ -376,6 +377,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     SearchRoute() => const ValueKey('route-search'),
     SettingsRoute() => const ValueKey('route-settings'),
     DailyDetailRoute() => const ValueKey('route-daily'),
+    LocalLibraryRoute() => const ValueKey('route-local-library'),
     NeteasePlaylistDetailRoute(:final playlist) => ValueKey(
       'route-ncm-${playlist.id}',
     ),
@@ -442,6 +444,11 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
         runtime: widget.runtime,
         glassMode: widget.glassMode,
         onGlassModeChanged: widget.onGlassModeChanged,
+      ),
+      LocalLibraryRoute(:final initialTab) => LocalLibraryPage(
+        runtime: widget.runtime,
+        initialTab: initialTab,
+        onNavigate: _push,
       ),
       DailyDetailRoute() ||
       NeteasePlaylistDetailRoute() ||
@@ -672,6 +679,7 @@ class _TopBar extends StatelessWidget {
   static String _routeTitle(WorkspaceRoute route) => switch (route) {
     HomeRoute() => 'SlimMusic',
     DailyDetailRoute() => '每日推荐',
+    LocalLibraryRoute() => '本地曲库',
     NeteasePlaylistDetailRoute(:final playlist) => playlist.name,
     LocalDetailRoute(:final initialTitle) => initialTitle ?? '本地音乐',
     LocalPlaylistDetailRoute() => '本地歌单',

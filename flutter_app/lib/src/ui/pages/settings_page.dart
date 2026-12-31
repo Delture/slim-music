@@ -13,8 +13,8 @@ import '../../widgets/cover_art.dart';
 import '../../widgets/qr_svg_view.dart';
 import '../../widgets/track_tile.dart';
 
-/// 设置页：平铺分组卡片式布局，覆盖网易云扫码登录、音质、主题与强调色、
-/// Liquid Glass 材质模式、本地音乐目录、磁盘缓存管理与播放诊断日志。
+/// 设置页：桌面居中限宽（720px）、移动端原生紧凑分组，
+/// 仅保留必要标签与动态状态，所有按钮与选择器统一两头圆胶囊形态。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
@@ -77,7 +77,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _stopQrPoll();
     setState(() {
       _qrLoading = true;
-      _qrStatus = '正在获取登录二维码…';
+      _qrStatus = '正在获取二维码…';
     });
     try {
       final qr = await widget.runtime.library.requestQrKey();
@@ -85,7 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _qrKey = qr;
         _qrLoading = false;
-        _qrStatus = '请使用网易云音乐 App 扫码确认';
+        _qrStatus = '使用网易云音乐 App 扫码确认';
       });
       _qrPollTimer = Timer.periodic(
         const Duration(seconds: 2),
@@ -108,10 +108,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       switch (code) {
         case 802:
-          setState(() => _qrStatus = '已扫码，请在手机上点击确认');
+          setState(() => _qrStatus = '已扫码，请在手机确认');
         case 800:
           _stopQrPoll();
-          setState(() => _qrStatus = '二维码已过期，请重新获取');
+          setState(() => _qrStatus = '二维码已过期，请刷新');
         case 803:
           _stopQrPoll();
           setState(() {
@@ -213,7 +213,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('清空磁盘缓存'),
-        content: const Text('将清空歌单元数据、歌词与音频缓存，不会删除本地曲库索引、本地歌单与用户音频原件。'),
+        content: const Text('将清空歌单元数据、歌词与音频缓存，不会影响本地曲库与音频原件。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -252,13 +252,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       if (text.trim().isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('暂无播放诊断日志')),
+          const SnackBar(content: Text('暂无诊断日志')),
         );
       } else {
         await Clipboard.setData(ClipboardData(text: text));
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已复制播放诊断日志到剪贴板')),
+          const SnackBar(content: Text('已复制诊断日志')),
         );
       }
     } finally {
@@ -272,12 +272,30 @@ class _SettingsPageState extends State<SettingsPage> {
       await widget.runtime.playLog.clearAll();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已清空播放诊断日志')),
+        const SnackBar(content: Text('已清空诊断日志')),
       );
     } finally {
       if (mounted) setState(() => _logBusy = false);
     }
   }
+
+  ButtonStyle _compactFilledStyle() => FilledButton.styleFrom(
+    shape: const StadiumBorder(),
+    minimumSize: const Size(0, 34),
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+    textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+  );
+
+  ButtonStyle _compactOutlinedStyle() => OutlinedButton.styleFrom(
+    shape: const StadiumBorder(),
+    minimumSize: const Size(0, 34),
+    padding: const EdgeInsets.symmetric(horizontal: 13),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+    textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -292,6 +310,7 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final horizontalPad = width >= 960 ? 36.0 : (width >= 640 ? 24.0 : 16.0);
+        final isCompact = width < 520;
 
         return ListenableBuilder(
           listenable: listenable,
@@ -302,6 +321,13 @@ class _SettingsPageState extends State<SettingsPage> {
             final library = widget.runtime.library;
             final palette = context.palette;
 
+            String cacheLabelOf(int mb) {
+              for (final p in _cachePresets) {
+                if (p.$1 == mb) return p.$2;
+              }
+              return '$mb MB';
+            }
+
             return ListView(
               padding: EdgeInsets.fromLTRB(
                 horizontalPad,
@@ -310,481 +336,543 @@ class _SettingsPageState extends State<SettingsPage> {
                 116,
               ),
               children: [
-                // 1. 账号与播放
-                const _GroupHeading('账号与播放'),
-                _SettingsGroup(
-                  children: [
-                    _SettingsRow(
-                      leading: profile != null
-                          ? CoverArt(
-                              source: profile.avatar,
-                              size: 40,
-                              borderRadius: 20,
-                              placeholderIcon: Icons.person_rounded,
-                            )
-                          : null,
-                      title: profile != null ? profile.nickname : '网易云音乐账号',
-                      subtitle: profile != null
-                          ? '已登录 · 同步歌单、红心与每日推荐'
-                          : '扫码登录以同步每日推荐与个人歌单',
-                      trailing: profile != null
-                          ? OutlinedButton(
-                              onPressed: _logout,
-                              child: const Text('退出登录'),
-                            )
-                          : FilledButton(
-                              onPressed: _qrLoading ? null : _startQrLogin,
-                              child: Text(_qrKey == null ? '扫码登录' : '刷新二维码'),
-                            ),
-                    ),
-                    if (_qrKey != null || _qrStatus.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: palette.surfaceRaised,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: palette.borderSubtle),
-                          ),
-                          child: Row(
-                            children: [
-                              if (_qrKey != null) ...[
-                                QrSvgView(svg: _qrKey!.svg, size: 156),
-                                const SizedBox(width: 18),
-                              ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _qrStatus.isEmpty
-                                          ? '请使用网易云音乐 App 扫码'
-                                          : _qrStatus,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: palette.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      '登录凭据仅保存在本机应用数据目录，不上传第三方。',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: palette.textSecondary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    OutlinedButton(
-                                      onPressed: () {
-                                        _stopQrPoll();
-                                        setState(() {
-                                          _qrKey = null;
-                                          _qrStatus = '';
-                                        });
-                                      },
-                                      child: const Text('关闭'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    _SettingsRow(
-                      title: '在线音质',
-                      subtitle: '网易云播放与磁盘缓存优先请求的音质档位',
-                      trailing: _OptionPillGroup<AudioQuality>(
-                        values: AudioQuality.values,
-                        selected: settings.quality,
-                        labelOf: (q) => _qualityLabels[q]!,
-                        onSelected: (q) => unawaited(
-                          _saveSettings(settings.copyWith(quality: q)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 24),
-
-                // 2. 外观与光学材质
-                const _GroupHeading('外观与材质'),
-                _SettingsGroup(
-                  children: [
-                    _SettingsRow(
-                      title: '主题模式',
-                      subtitle: '深色采用纯中性灰 #1F1F1F，浅色采用 #F5F5F7',
-                      trailing: SlimSegmentedPill<ThemeAppearance>(
-                        values: ThemeAppearance.values,
-                        selected: settings.themeAppearance,
-                        labelOf: SlimPalette.themeLabel,
-                        onSelected: (appearance) => unawaited(
-                          widget.runtime.session.updateAppearance(
-                            themeAppearance: appearance,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsRow(
-                      title: '强调色',
-                      subtitle: '应用于 MD3 色彩角色、播放进度与高亮图标',
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final accent in AccentId.values)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: _AccentSwatchChip(
-                                accent: accent,
-                                selected: settings.accent == accent,
-                                onTap: () => unawaited(
-                                  widget.runtime.session.updateAppearance(
-                                    accent: accent,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    _SettingsRow(
-                      title: 'Liquid Glass 材质',
-                      subtitle: 'macOS/Android 启用 GLSL 折射，不支持环境自动降级；纯色模式适合高对比度',
-                      trailing: SlimSegmentedPill<GlassRenderMode>(
-                        values: GlassRenderMode.values,
-                        selected: widget.glassMode,
-                        labelOf: SlimPalette.glassModeLabel,
-                        onSelected: widget.onGlassModeChanged,
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 24),
-
-                // 3. 本地音乐
-                const _GroupHeading('本地音乐'),
-                _SettingsGroup(
-                  children: [
-                    if (library.usesAndroidLocalSource)
-                      _SettingsRow(
-                        title: '设备媒体库（MediaStore）',
-                        subtitle: library.localNeedsPermission
-                            ? '尚未授予音频读取权限，授权后自动同步本机音频与专辑封面'
-                            : '已索引 ${library.localTracks.length} 首本地曲目，新增或删除音频时自动刷新',
-                        trailing: FilledButton.icon(
-                          onPressed: library.localScanning
-                              ? null
-                              : () => unawaited(
-                                  library.scanLocal(requestPermission: true),
-                                ),
-                          icon: Icon(
-                            library.localNeedsPermission
-                                ? Icons.lock_open_rounded
-                                : Icons.refresh_rounded,
-                            size: 16,
-                          ),
-                          label: Text(
-                            library.localScanning
-                                ? '扫描中…'
-                                : (library.localNeedsPermission
-                                    ? '授权并扫描'
-                                    : '重新扫描'),
-                          ),
-                        ),
-                      )
-                    else ...[
-                      _SettingsRow(
-                        title: '本地音乐目录',
-                        subtitle: '自动增量索引标签与封面，并实时监听文件增删变化',
-                        trailing: Wrap(
-                          spacing: 8,
+                Center(
+                  child: ConstrainedBox(
+                    key: const Key('settings-content-container'),
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // 1. 账号与播放
+                        const _GroupHeading('账号与播放'),
+                        _SettingsGroup(
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: library.localScanning
-                                  ? null
-                                  : () => unawaited(library.scanLocal()),
-                              icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: Text(
-                                library.localScanning ? '扫描中…' : '重新扫描',
-                              ),
+                            // 账号行与展开二维码收在同一子区块，避免多余分割线
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _SettingsRow(
+                                  leading: profile != null
+                                      ? CoverArt(
+                                          source: profile.avatar,
+                                          size: 38,
+                                          borderRadius: 19,
+                                          placeholderIcon: Icons.person_rounded,
+                                        )
+                                      : null,
+                                  title: profile != null
+                                      ? profile.nickname
+                                      : '网易云音乐',
+                                  subtitle: profile != null ? '已登录' : '未登录',
+                                  trailing: profile != null
+                                      ? OutlinedButton(
+                                          style: _compactOutlinedStyle(),
+                                          onPressed: _logout,
+                                          child: const Text('退出登录'),
+                                        )
+                                      : FilledButton(
+                                          style: _compactFilledStyle(),
+                                          onPressed: _qrLoading
+                                              ? null
+                                              : _startQrLogin,
+                                          child: Text(
+                                            _qrKey == null ? '扫码登录' : '刷新二维码',
+                                          ),
+                                        ),
+                                ),
+                                if (_qrKey != null || _qrStatus.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      0,
+                                      16,
+                                      14,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: palette.surfaceRaised,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: palette.borderSubtle,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          if (_qrKey != null) ...[
+                                            QrSvgView(
+                                              svg: _qrKey!.svg,
+                                              size: isCompact ? 124 : 144,
+                                            ),
+                                            const SizedBox(width: 16),
+                                          ],
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  _qrStatus.isEmpty
+                                                      ? '使用网易云音乐 App 扫码'
+                                                      : _qrStatus,
+                                                  style: TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: palette.textPrimary,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 12),
+                                                OutlinedButton(
+                                                  style:
+                                                      _compactOutlinedStyle(),
+                                                  onPressed: () {
+                                                    _stopQrPoll();
+                                                    setState(() {
+                                                      _qrKey = null;
+                                                      _qrStatus = '';
+                                                    });
+                                                  },
+                                                  child: const Text('关闭'),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                            FilledButton.icon(
-                              onPressed: _addFolder,
-                              icon: const Icon(
-                                Icons.create_new_folder_outlined,
-                                size: 16,
+                            _SettingsRow(
+                              title: '在线音质',
+                              trailing: _CapsulePickerButton<AudioQuality>(
+                                key: const Key('settings-quality-picker'),
+                                values: AudioQuality.values,
+                                selected: settings.quality,
+                                labelOf: (q) => _qualityLabels[q]!,
+                                onSelected: (q) => unawaited(
+                                  _saveSettings(settings.copyWith(quality: q)),
+                                ),
                               ),
-                              label: const Text('添加目录'),
                             ),
                           ],
                         ),
-                      ),
-                      if (settings.localFolders.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Text(
-                            '尚未添加任何本地目录',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: palette.textTertiary,
-                            ),
-                          ),
-                        )
-                      else
-                        for (var i = 0; i < settings.localFolders.length; i++)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.surfaceRaised,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: palette.borderSubtle),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.folder_outlined,
-                                    size: 18,
-                                    color: palette.textSecondary,
+
+                        const SizedBox(height: 22),
+
+                        // 2. 外观与材质
+                        const _GroupHeading('外观与材质'),
+                        _SettingsGroup(
+                          children: [
+                            _SettingsRow(
+                              title: '主题',
+                              stackOnNarrow: true,
+                              narrowThreshold: 420,
+                              trailing: SlimSegmentedPill<ThemeAppearance>(
+                                values: ThemeAppearance.values,
+                                selected: settings.themeAppearance,
+                                labelOf: SlimPalette.themeLabel,
+                                compact: isCompact,
+                                onSelected: (appearance) => unawaited(
+                                  widget.runtime.session.updateAppearance(
+                                    themeAppearance: appearance,
                                   ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          localBaseName(
-                                            settings.localFolders[i],
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: palette.textPrimary,
+                                ),
+                              ),
+                            ),
+                            _SettingsRow(
+                              title: '强调色',
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (var i = 0;
+                                      i < AccentId.values.length;
+                                      i++) ...[
+                                    if (i > 0) const SizedBox(width: 8),
+                                    _AccentSwatchChip(
+                                      accent: AccentId.values[i],
+                                      selected:
+                                          settings.accent == AccentId.values[i],
+                                      onTap: () => unawaited(
+                                        widget.runtime.session.updateAppearance(
+                                          accent: AccentId.values[i],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            _SettingsRow(
+                              title: '界面材质',
+                              stackOnNarrow: true,
+                              narrowThreshold: 460,
+                              trailing: SlimSegmentedPill<GlassRenderMode>(
+                                values: GlassRenderMode.values,
+                                selected: widget.glassMode,
+                                labelOf: SlimPalette.glassModeLabel,
+                                compact: isCompact,
+                                onSelected: widget.onGlassModeChanged,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 22),
+
+                        // 3. 本地音乐
+                        const _GroupHeading('本地音乐'),
+                        _SettingsGroup(
+                          key: const Key('settings-local-group'),
+                          children: [
+                            if (library.usesAndroidLocalSource)
+                              _SettingsRow(
+                                title: '设备媒体库',
+                                subtitle: library.localNeedsPermission
+                                    ? '未授权音频读取权限'
+                                    : '已索引 ${library.localTracks.length} 首',
+                                trailing: FilledButton.icon(
+                                  style: _compactFilledStyle(),
+                                  onPressed: library.localScanning
+                                      ? null
+                                      : () => unawaited(
+                                          library.scanLocal(
+                                            requestPermission: true,
                                           ),
                                         ),
-                                        Text(
-                                          settings.localFolders[i],
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: palette.textTertiary,
+                                  icon: Icon(
+                                    library.localNeedsPermission
+                                        ? Icons.lock_open_rounded
+                                        : Icons.refresh_rounded,
+                                    size: 15,
+                                  ),
+                                  label: Text(
+                                    library.localScanning
+                                        ? '扫描中…'
+                                        : (library.localNeedsPermission
+                                            ? '授权并扫描'
+                                            : '重新扫描'),
+                                  ),
+                                ),
+                              )
+                            else
+                              // 头部操作行与目录列表归入同一子区块，彻底消除目录圆角框上方的多余横线
+                              Column(
+                                key: const Key('settings-local-folders-block'),
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _SettingsRow(
+                                    title: '本地目录',
+                                    subtitle: library.localTracks.isNotEmpty
+                                        ? '已索引 ${library.localTracks.length} 首'
+                                        : (settings.localFolders.isEmpty
+                                            ? '未添加目录'
+                                            : '${settings.localFolders.length} 个目录'),
+                                    stackOnNarrow: true,
+                                    narrowThreshold: 420,
+                                    trailing: Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          style: _compactOutlinedStyle(),
+                                          onPressed: library.localScanning
+                                              ? null
+                                              : () => unawaited(
+                                                  library.scanLocal(),
+                                                ),
+                                          icon: const Icon(
+                                            Icons.refresh_rounded,
+                                            size: 15,
                                           ),
+                                          label: Text(
+                                            library.localScanning
+                                                ? '扫描中…'
+                                                : '重新扫描',
+                                          ),
+                                        ),
+                                        FilledButton.icon(
+                                          style: _compactFilledStyle(),
+                                          onPressed: _addFolder,
+                                          icon: const Icon(
+                                            Icons.create_new_folder_outlined,
+                                            size: 15,
+                                          ),
+                                          label: const Text('添加目录'),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: '移除目录',
-                                    icon: Icon(
-                                      Icons.close_rounded,
-                                      size: 17,
-                                      color: palette.textTertiary,
+                                  if (settings.localFolders.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        14,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          for (var i = 0;
+                                              i < settings.localFolders.length;
+                                              i++) ...[
+                                            if (i > 0)
+                                              const SizedBox(height: 8),
+                                            _FolderCard(
+                                              path: settings.localFolders[i],
+                                              onRemove: () =>
+                                                  unawaited(_removeFolder(i)),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                    onPressed: () =>
-                                        unawaited(_removeFolder(i)),
+                                ],
+                              ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 22),
+
+                        // 4. 存储与诊断
+                        const _GroupHeading('存储与诊断'),
+                        _SettingsGroup(
+                          children: [
+                            _SettingsRow(
+                              title: '磁盘缓存',
+                              subtitle: _cacheSummary(library.cacheStats),
+                              trailing: Switch(
+                                value: settings.cacheEnabled,
+                                onChanged: (enabled) => unawaited(
+                                  _saveSettings(
+                                    settings.copyWith(cacheEnabled: enabled),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            _SettingsRow(
+                              title: '缓存上限',
+                              trailing: _CapsulePickerButton<int>(
+                                key: const Key('settings-cache-limit-picker'),
+                                values: _cachePresets.map((e) => e.$1).toList(),
+                                selected: settings.audioCacheMaxMb,
+                                labelOf: cacheLabelOf,
+                                onSelected: (mb) => unawaited(
+                                  _saveSettings(
+                                    settings.copyWith(audioCacheMaxMb: mb),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            _SettingsRow(
+                              title: '清理缓存',
+                              trailing: OutlinedButton(
+                                style: _compactOutlinedStyle(),
+                                onPressed:
+                                    library.cacheBusy ? null : _clearCache,
+                                child: Text(library.cacheBusy ? '清理中…' : '清空'),
+                              ),
+                            ),
+                            _SettingsRow(
+                              title: '诊断日志',
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  OutlinedButton(
+                                    style: _compactOutlinedStyle(),
+                                    onPressed: _logBusy ? null : _copyPlayLog,
+                                    child: const Text('复制'),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton(
+                                    style: _compactOutlinedStyle(),
+                                    onPressed: _logBusy ? null : _clearPlayLog,
+                                    child: const Text('清空'),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                    ],
-                  ],
-                ),
-
-                const SizedBox(height: 24),
-
-                // 4. 磁盘缓存与诊断
-                const _GroupHeading('存储与诊断'),
-                _SettingsGroup(
-                  children: [
-                    _SettingsRow(
-                      title: '启用磁盘缓存',
-                      subtitle: _cacheSummary(library.cacheStats),
-                      trailing: Switch(
-                        value: settings.cacheEnabled,
-                        onChanged: (enabled) => unawaited(
-                          _saveSettings(
-                            settings.copyWith(cacheEnabled: enabled),
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsRow(
-                      title: '音频缓存上限',
-                      subtitle: '超出上限时按访问时间 LRU 自动淘汰旧缓存',
-                      trailing: _OptionPillGroup<int>(
-                        values: _cachePresets.map((e) => e.$1).toList(),
-                        selected: settings.audioCacheMaxMb,
-                        labelOf: (mb) {
-                          for (final p in _cachePresets) {
-                            if (p.$1 == mb) return p.$2;
-                          }
-                          return '$mb MB';
-                        },
-                        onSelected: (mb) => unawaited(
-                          _saveSettings(
-                            settings.copyWith(audioCacheMaxMb: mb),
-                          ),
-                        ),
-                      ),
-                    ),
-                    _SettingsRow(
-                      title: '清空缓存',
-                      subtitle: '清除歌单元数据、歌词与音频缓存文件',
-                      trailing: OutlinedButton(
-                        onPressed: library.cacheBusy ? null : _clearCache,
-                        child: Text(library.cacheBusy ? '清理中…' : '清空缓存'),
-                      ),
-                    ),
-                    _SettingsRow(
-                      title: '播放诊断日志',
-                      subtitle: '已自动脱敏凭据与签名直链，便于排查播放异常',
-                      trailing: Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton(
-                            onPressed: _logBusy ? null : _copyPlayLog,
-                            child: const Text('复制日志'),
-                          ),
-                          OutlinedButton(
-                            onPressed: _logBusy ? null : _clearPlayLog,
-                            child: const Text('清空日志'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-
-                if (updater != null) ...[
-                  const SizedBox(height: 24),
-
-                  // 5. 关于与更新
-                  const _GroupHeading('关于与更新'),
-                  _SettingsGroup(
-                    children: [
-                      _SettingsRow(
-                        title: updater.currentVersion.isNotEmpty
-                            ? 'SlimMusic v${updater.currentVersion}'
-                            : 'SlimMusic 应用更新',
-                        subtitle: _updateSubtitle(updater),
-                        trailing: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton(
-                              key: const Key('settings-check-update-btn'),
-                              onPressed: updater.checking || updater.downloading
-                                  ? null
-                                  : () => unawaited(updater.checkUpdate()),
-                              child: Text(updater.checking ? '检查中…' : '检查更新'),
-                            ),
-                            if (updater.available)
-                              FilledButton(
-                                key: const Key('settings-install-update-btn'),
-                                onPressed: updater.downloading
-                                    ? null
-                                    : () => unawaited(updater.installUpdate()),
-                                child: Text(
-                                  updater.downloading
-                                      ? (updater.platform ==
-                                              UpdatePlatform.androidArm64
-                                          ? '下载中…'
-                                          : '正在打开…')
-                                      : (updater.platform ==
-                                              UpdatePlatform.androidArm64
-                                          ? '下载并安装'
-                                          : '下载新版本'),
-                                ),
-                              ),
                           ],
                         ),
-                      ),
-                      if (updater.downloading &&
-                          updater.platform == UpdatePlatform.androidArm64)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+
+                        if (updater != null) ...[
+                          const SizedBox(height: 22),
+
+                          // 5. 关于与更新
+                          const _GroupHeading('关于与更新'),
+                          _SettingsGroup(
                             children: [
-                              LinearProgressIndicator(
-                                value: updater.progress >= 0
-                                    ? updater.progress.clamp(0.0, 1.0)
-                                    : null,
-                                minHeight: 4,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                updater.progress >= 0
-                                    ? '下载进度 ${(updater.progress * 100).round()}%'
-                                    : '正在下载安装包…',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: palette.textSecondary,
-                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _SettingsRow(
+                                    title: updater.currentVersion.isNotEmpty
+                                        ? 'SlimMusic v${updater.currentVersion}'
+                                        : '应用更新',
+                                    subtitle: _updateSubtitle(updater),
+                                    stackOnNarrow: updater.available,
+                                    narrowThreshold: 420,
+                                    trailing: Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        OutlinedButton(
+                                          key: const Key(
+                                            'settings-check-update-btn',
+                                          ),
+                                          style: _compactOutlinedStyle(),
+                                          onPressed: updater.checking ||
+                                                  updater.downloading
+                                              ? null
+                                              : () => unawaited(
+                                                  updater.checkUpdate(),
+                                                ),
+                                          child: Text(
+                                            updater.checking ? '检查中…' : '检查更新',
+                                          ),
+                                        ),
+                                        if (updater.available)
+                                          FilledButton(
+                                            key: const Key(
+                                              'settings-install-update-btn',
+                                            ),
+                                            style: _compactFilledStyle(),
+                                            onPressed: updater.downloading
+                                                ? null
+                                                : () => unawaited(
+                                                    updater.installUpdate(),
+                                                  ),
+                                            child: Text(
+                                              updater.downloading
+                                                  ? (updater.platform ==
+                                                          UpdatePlatform
+                                                              .androidArm64
+                                                      ? '下载中…'
+                                                      : '正在打开…')
+                                                  : (updater.platform ==
+                                                          UpdatePlatform
+                                                              .androidArm64
+                                                      ? '下载并安装'
+                                                      : '下载新版本'),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (updater.downloading &&
+                                      updater.platform ==
+                                          UpdatePlatform.androidArm64)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        14,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          LinearProgressIndicator(
+                                            value: updater.progress >= 0
+                                                ? updater.progress.clamp(
+                                                    0.0,
+                                                    1.0,
+                                                  )
+                                                : null,
+                                            minHeight: 4,
+                                            borderRadius: BorderRadius.circular(
+                                              2,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            updater.progress >= 0
+                                                ? '下载进度 ${(updater.progress * 100).round()}%'
+                                                : '正在下载安装包…',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: palette.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (updater.error.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        14,
+                                      ),
+                                      child: Text(
+                                        updater.error,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.error,
+                                        ),
+                                      ),
+                                    )
+                                  else if (updater.installMessage.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        14,
+                                      ),
+                                      child: Text(
+                                        updater.installMessage,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: palette.accent,
+                                        ),
+                                      ),
+                                    )
+                                  else if (updater.available &&
+                                      updater.releaseNotes.trim().isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        0,
+                                        16,
+                                        14,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: palette.surfaceRaised,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(
+                                            color: palette.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          updater.releaseNotes.trim(),
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            height: 1.45,
+                                            color: palette.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ],
                           ),
-                        ),
-                      if (updater.error.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Text(
-                            updater.error,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        )
-                      else if (updater.installMessage.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Text(
-                            updater.installMessage,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: palette.accent,
-                            ),
-                          ),
-                        )
-                      else if (updater.available &&
-                          updater.releaseNotes.trim().isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: palette.surfaceRaised,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: palette.borderSubtle),
-                            ),
-                            child: Text(
-                              updater.releaseNotes.trim(),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                height: 1.45,
-                                color: palette.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                        ],
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ],
             );
           },
@@ -793,21 +881,21 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  static String _updateSubtitle(UpdateService updater) {
-    if (updater.checking) return '正在从 GitHub Releases 检查最新版本…';
+  static String? _updateSubtitle(UpdateService updater) {
+    if (updater.checking) return '正在检查更新…';
     if (updater.available && updater.latestVersion.isNotEmpty) {
-      return '发现新版本 v${updater.latestVersion}，点击即可前往更新';
+      return '发现新版本 v${updater.latestVersion}';
     }
     if (updater.latestVersion.isNotEmpty) {
-      return '当前已是最新版本';
+      return '已是最新版本';
     }
-    return '通过 GitHub Releases latest.json 检查桌面或 Android 更新';
+    return null;
   }
 
-  static String _cacheSummary(CacheStats? stats) {
-    if (stats == null) return '缓存歌单列表、歌词与已播放音轨';
+  static String? _cacheSummary(CacheStats? stats) {
+    if (stats == null) return null;
     final files = stats.audioFiles > 0 ? ' · ${stats.audioFiles} 个音频' : '';
-    return '已占用 ${_formatBytes(stats.totalBytes)}$files';
+    return '已占 ${_formatBytes(stats.totalBytes)}$files';
   }
 
   static String _formatBytes(int bytes) {
@@ -820,6 +908,75 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
+class _FolderCard extends StatelessWidget {
+  const _FolderCard({
+    required this.path,
+    required this.onRemove,
+  });
+
+  final String path;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: palette.surfaceRaised,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.borderSubtle),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.folder_outlined,
+            size: 18,
+            color: palette.textSecondary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  localBaseName(path),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                Text(
+                  path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: palette.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '移除目录',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: palette.textTertiary,
+            ),
+            onPressed: onRemove,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _GroupHeading extends StatelessWidget {
   const _GroupHeading(this.title);
 
@@ -829,14 +986,14 @@ class _GroupHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 10),
+      padding: const EdgeInsets.only(left: 6, bottom: 8),
       child: Text(
         title,
         style: TextStyle(
-          fontSize: 12.5,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
           color: palette.textTertiary,
-          letterSpacing: 0.3,
+          letterSpacing: 0.25,
         ),
       ),
     );
@@ -844,7 +1001,7 @@ class _GroupHeading extends StatelessWidget {
 }
 
 class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({required this.children});
+  const _SettingsGroup({super.key, required this.children});
 
   final List<Widget> children;
 
@@ -880,23 +1037,30 @@ class _SettingsRow extends StatelessWidget {
   const _SettingsRow({
     this.leading,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.trailing,
+    this.stackOnNarrow = false,
+    this.narrowThreshold = 420,
   });
 
   final Widget? leading;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final Widget trailing;
+  final bool stackOnNarrow;
+  final double narrowThreshold;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final stackVertically = constraints.maxWidth < 560;
+          final stackVertically =
+              stackOnNarrow && constraints.maxWidth < narrowThreshold;
           final meta = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -907,23 +1071,30 @@ class _SettingsRow extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         color: palette.textPrimary,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: palette.textSecondary,
+                    if (hasSubtitle) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: palette.textSecondary,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -944,8 +1115,8 @@ class _SettingsRow extends StatelessWidget {
           return Row(
             children: [
               Expanded(child: meta),
-              const SizedBox(width: 16),
-              Flexible(child: Align(alignment: Alignment.centerRight, child: trailing)),
+              const SizedBox(width: 12),
+              trailing,
             ],
           );
         },
@@ -954,8 +1125,10 @@ class _SettingsRow extends StatelessWidget {
   }
 }
 
-class _OptionPillGroup<T> extends StatelessWidget {
-  const _OptionPillGroup({
+/// 胶囊型轻弹窗选择器：替代 5 项碎片化按钮堆砌，桌面与移动均保持单行齐平。
+class _CapsulePickerButton<T> extends StatelessWidget {
+  const _CapsulePickerButton({
+    super.key,
     required this.values,
     required this.selected,
     required this.labelOf,
@@ -970,54 +1143,62 @@ class _OptionPillGroup<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final duration = SlimMotion.resolveDuration(context, SlimMotion.micro);
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
+    return PopupMenuButton<T>(
+      initialValue: selected,
+      onSelected: onSelected,
+      itemBuilder: (context) => [
         for (final value in values)
-          SlimPressable(
-            pressedScale: 0.96,
-            child: Material(
-              type: MaterialType.transparency,
-              borderRadius: BorderRadius.circular(999),
-              child: InkWell(
-                onTap: () => onSelected(value),
-                borderRadius: BorderRadius.circular(999),
-                child: AnimatedContainer(
-                  duration: duration,
-                  curve: SlimMotion.easeOut,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 6.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: value == selected
-                        ? palette.accentSoft
-                        : palette.surfaceRaised,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: value == selected
-                          ? palette.accent.withValues(alpha: 0.5)
-                          : palette.borderSubtle,
-                    ),
-                  ),
-                  child: Text(
-                    labelOf(value),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight:
-                          value == selected ? FontWeight.w600 : FontWeight.w500,
-                      color: value == selected
-                          ? palette.accent
-                          : palette.textSecondary,
-                    ),
-                  ),
+          PopupMenuItem<T>(
+            value: value,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: value == selected
+                      ? Icon(
+                          Icons.check_rounded,
+                          size: 16,
+                          color: palette.accent,
+                        )
+                      : null,
                 ),
-              ),
+                const SizedBox(width: 6),
+                Text(labelOf(value)),
+              ],
             ),
           ),
       ],
+      child: SlimPressable(
+        pressedScale: 0.96,
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.only(left: 13, right: 9),
+          decoration: BoxDecoration(
+            color: palette.surfaceRaised,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: palette.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                labelOf(selected),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.unfold_more_rounded,
+                size: 15,
+                color: palette.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1049,27 +1230,28 @@ class _AccentSwatchChip extends StatelessWidget {
           child: AnimatedContainer(
             duration: duration,
             curve: SlimMotion.easeOut,
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6.5),
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: selected ? palette.accentSoft : palette.surfaceRaised,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
                 color: selected ? swatch : palette.borderSubtle,
-                width: selected ? 1.3 : 1.0,
+                width: selected ? 1.2 : 1.0,
               ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 12,
-                  height: 12,
+                  width: 11,
+                  height: 11,
                   decoration: BoxDecoration(
                     color: swatch,
                     shape: BoxShape.circle,
                   ),
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 6),
                 Text(
                   SlimPalette.accentLabel(accent),
                   style: TextStyle(

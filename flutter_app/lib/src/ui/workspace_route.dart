@@ -24,6 +24,16 @@ final class NeteasePlaylistDetailRoute extends WorkspaceRoute {
   final Playlist playlist;
 }
 
+/// 本地曲库二级页维度（全部歌曲 / 专辑 / 艺人 / 文件夹 / 本地歌单）。
+enum LocalLibraryTab { all, album, artist, folder, localPlaylists }
+
+/// 专属本地曲库浏览页路由（方案 A 二级页）。
+final class LocalLibraryRoute extends WorkspaceRoute {
+  const LocalLibraryRoute({this.initialTab = LocalLibraryTab.album});
+
+  final LocalLibraryTab initialTab;
+}
+
 enum LocalDetailKind { all, album, artist, folder }
 
 final class LocalDetailRoute extends WorkspaceRoute {
