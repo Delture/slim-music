@@ -43,6 +43,13 @@ class NowPlayingPage extends StatefulWidget {
 }
 
 class _NowPlayingPageState extends State<NowPlayingPage> {
+  static const ValueKey<String> _mobileCoverStageKey = ValueKey<String>(
+    'mobile-cover',
+  );
+  static const ValueKey<String> _mobileLyricsStageKey = ValueKey<String>(
+    'mobile-lyrics',
+  );
+
   final ScrollController _lyricScroll = ScrollController();
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
 
@@ -59,6 +66,18 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     _resumeAutoFollowTimer?.cancel();
     _lyricScroll.dispose();
     super.dispose();
+  }
+
+  void _setMobileLyricsVisible(bool show) {
+    if (_showMobileLyrics == show) return;
+    setState(() {
+      _showMobileLyrics = show;
+      if (show) {
+        // 重新进入歌词视图时分配新的 GlobalKey 集合，避免退场中的旧歌词子树与
+        // 新歌词子树同时持有相同 GlobalKey（快速连续切换时触发重复 GlobalKey 异常）。
+        _lineKeys.clear();
+      }
+    });
   }
 
   void _onUserLyricScrollStart() {
@@ -414,6 +433,66 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     final canLike = track != null &&
         track.source == TrackSource.netease &&
         track.ncmId != null;
+    final reducedMotion = SlimMotion.reducedMotion(context);
+    final stageDuration = SlimMotion.resolveDuration(
+      context,
+      SlimMotion.standard,
+    );
+    final stageExitDuration = SlimMotion.resolveDuration(
+      context,
+      SlimMotion.exit,
+    );
+    final activeStageKey = _showMobileLyrics
+        ? _mobileLyricsStageKey
+        : _mobileCoverStageKey;
+
+    final stageChild = _showMobileLyrics
+        ? _buildLyricsPane(
+            key: _mobileLyricsStageKey,
+            context: context,
+            track: track,
+            lines: lyricLines,
+            activeIndex: activeLyricIdx,
+            centered: false,
+            wide: false,
+          )
+        : Center(
+            key: _mobileCoverStageKey,
+            child: GestureDetector(
+              onTap: () => _setMobileLyricsVisible(true),
+              child: AnimatedScale(
+                scale: reducedMotion ? 1.0 : coverScale,
+                duration: stageDuration,
+                curve: SlimMotion.easeOut,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: playback.playing ? 0.44 : 0.28,
+                        ),
+                        blurRadius: playback.playing ? 34 : 20,
+                        spreadRadius: -6,
+                        offset: Offset(
+                          0,
+                          playback.playing ? 16 : 9,
+                        ),
+                      ),
+                    ],
+                  ),
+                  child: CoverArt(
+                    source: track?.cover,
+                    size: math.max(168.0, coverSide),
+                    borderRadius: 18,
+                    showBorder: false,
+                    heroTag: track != null ? 'np-cover-${track.id}' : null,
+                    preferLarge: true,
+                  ),
+                ),
+              ),
+            ),
+          );
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -432,6 +511,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           children: [
             // 移动端顶部极细居中下滑把手（点击或下滑均可跟手收起）
             Padding(
+              key: const ValueKey('np-mobile-handle-slot'),
               padding: const EdgeInsets.only(top: 6, bottom: 10),
               child: Tooltip(
                 message: '收起播放页',
@@ -457,86 +537,80 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               ),
             ),
 
-            // 歌词视图下顶部紧凑曲目条；封面视图下展示大封面与下方曲目信息
-            if (_showMobileLyrics) ...[
-              _buildCompactLyricsHeader(context, track),
-              const SizedBox(height: 8),
-            ],
-
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: SlimMotion.resolveDuration(
-                  context,
-                  SlimMotion.standard,
-                ),
-                switchInCurve: SlimMotion.easeOut,
-                switchOutCurve: SlimMotion.exitCurve,
-                child: _showMobileLyrics
-                    ? _buildLyricsPane(
-                        key: const ValueKey('mobile-lyrics'),
-                        context: context,
-                        track: track,
-                        lines: lyricLines,
-                        activeIndex: activeLyricIdx,
-                        centered: false,
-                        wide: false,
-                      )
-                    : Center(
-                        key: const ValueKey('mobile-cover'),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _showMobileLyrics = true),
-                          child: AnimatedScale(
-                            scale: SlimMotion.reducedMotion(context)
-                                ? 1.0
-                                : coverScale,
-                            duration: SlimMotion.resolveDuration(
-                              context,
-                              SlimMotion.standard,
-                            ),
-                            curve: SlimMotion.easeOut,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(18),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(
-                                      alpha: playback.playing ? 0.44 : 0.28,
-                                    ),
-                                    blurRadius: playback.playing ? 34 : 20,
-                                    spreadRadius: -6,
-                                    offset: Offset(
-                                      0,
-                                      playback.playing ? 16 : 9,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              child: CoverArt(
-                                source: track?.cover,
-                                size: math.max(168.0, coverSide),
-                                borderRadius: 18,
-                                showBorder: false,
-                                heroTag: track != null
-                                    ? 'np-cover-${track.id}'
-                                    : null,
-                                preferLarge: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+            // 歌词视图下顶部紧凑曲目条：固定槽位平滑展开/收起，避免切换时 Column 索引漂移
+            _MobileRevealSlot(
+              key: const Key('np-mobile-lyrics-header-slot'),
+              visible: _showMobileLyrics,
+              alignment: Alignment.topLeft,
+              slideBegin: const Offset(0, -0.12),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _buildCompactLyricsHeader(context, track),
               ),
             ),
 
-            if (!_showMobileLyrics) ...[
-              const SizedBox(height: 16),
-              _buildTrackMetaRow(
-                context,
-                track,
-                liked,
-                showLikeButton: false,
+            // 封面 / 歌词主舞台：保留稳定元素与 Key，确保 AnimatedSwitcher 状态不被重建卸载
+            Expanded(
+              key: const ValueKey('np-mobile-stage'),
+              child: reducedMotion
+                  ? KeyedSubtree(
+                      key: const ValueKey('np-mobile-stage-content'),
+                      child: stageChild,
+                    )
+                  : AnimatedSwitcher(
+                      key: const Key('np-mobile-content-switcher'),
+                      duration: stageDuration,
+                      reverseDuration: stageExitDuration,
+                      switchInCurve: SlimMotion.easeOut,
+                      switchOutCurve: SlimMotion.exitCurve,
+                      transitionBuilder: (child, animation) {
+                        final isEntering = child.key == activeStageKey;
+                        final enteringLyrics =
+                            activeStageKey == _mobileLyricsStageKey;
+                        final slideBegin = isEntering
+                            ? (enteringLyrics
+                                  ? const Offset(0, 0.024)
+                                  : const Offset(0, -0.018))
+                            : (enteringLyrics
+                                  ? const Offset(0, -0.016)
+                                  : const Offset(0, 0.02));
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: slideBegin,
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: ScaleTransition(
+                              scale: Tween<double>(
+                                begin: isEntering ? 0.985 : 0.97,
+                                end: 1.0,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                          ),
+                        );
+                      },
+                      child: stageChild,
+                    ),
+            ),
+
+            // 封面视图下曲目信息：固定槽位平滑展开/收起，收起完成后彻底卸载避免干扰歌词视图
+            _MobileRevealSlot(
+              key: const Key('np-mobile-meta-slot'),
+              visible: !_showMobileLyrics,
+              alignment: Alignment.bottomLeft,
+              slideBegin: const Offset(0, 0.12),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: _buildTrackMetaRow(
+                  context,
+                  track,
+                  liked,
+                  showLikeButton: false,
+                ),
               ),
-            ],
+            ),
             const SizedBox(height: 14),
             _buildProgressSection(context, playback),
             const SizedBox(height: 12),
@@ -551,9 +625,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                   tooltip: _showMobileLyrics ? '查看封面' : '查看歌词',
                   hitSize: 40,
                   active: _showMobileLyrics,
-                  onPressed: () => setState(
-                    () => _showMobileLyrics = !_showMobileLyrics,
-                  ),
+                  onPressed: () => _setMobileLyricsVisible(!_showMobileLyrics),
                   child: Icon(
                     Icons.lyrics_rounded,
                     size: 21,
@@ -607,7 +679,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         ? '未选择曲目'
         : (track.artists.isEmpty ? '未知歌手' : track.artists.join(' / '));
     return GestureDetector(
-      onTap: () => setState(() => _showMobileLyrics = false),
+      key: const Key('np-mobile-lyrics-header'),
+      onTap: () => _setMobileLyricsVisible(false),
       behavior: HitTestBehavior.opaque,
       child: Row(
         children: [
@@ -1063,6 +1136,136 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     if (distance == 1) return isPast ? 0.36 : 0.48;
     if (distance == 2) return isPast ? 0.24 : 0.32;
     return 0.18;
+  }
+}
+
+/// 移动端条件区域平滑展开/收起容器：
+/// 通过单一动画控制器同步驱动尺寸裁剪、淡入淡出与轻微位移；
+/// 入场遵循 [SlimMotion.standard] / [SlimMotion.easeOut]，退场遵循
+/// [SlimMotion.exit] / [SlimMotion.exitCurve]；完全收起后卸载子节点，
+/// 避免隐藏内容残留语义节点或触发多余的封面请求。
+class _MobileRevealSlot extends StatefulWidget {
+  const _MobileRevealSlot({
+    super.key,
+    required this.visible,
+    required this.alignment,
+    required this.child,
+    this.slideBegin = Offset.zero,
+  });
+
+  final bool visible;
+  final Alignment alignment;
+  final Offset slideBegin;
+  final Widget child;
+
+  @override
+  State<_MobileRevealSlot> createState() => _MobileRevealSlotState();
+}
+
+class _MobileRevealSlotState extends State<_MobileRevealSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _animation;
+  late final Animation<Offset> _slideAnimation;
+  bool _syncingVisibility = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: SlimMotion.standard,
+      reverseDuration: SlimMotion.exit,
+      value: widget.visible ? 1.0 : 0.0,
+    );
+    _animation = CurvedAnimation(
+      parent: _controller,
+      curve: SlimMotion.easeOut,
+      reverseCurve: SlimMotion.exitCurve,
+    )..addStatusListener(_handleStatusChanged);
+    _slideAnimation = Tween<Offset>(
+      begin: widget.slideBegin,
+      end: Offset.zero,
+    ).animate(_animation);
+  }
+
+  void _handleStatusChanged(AnimationStatus status) {
+    if (_syncingVisibility) return;
+    if (status.isDismissed && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _syncVisualState() {
+    if (SlimMotion.reducedMotion(context)) {
+      _snapToTarget();
+    } else if (widget.visible) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  void _snapToTarget() {
+    _syncingVisibility = true;
+    try {
+      _controller.value = widget.visible ? 1.0 : 0.0;
+    } finally {
+      _syncingVisibility = false;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _MobileRevealSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible != oldWidget.visible) {
+      _syncVisualState();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (SlimMotion.reducedMotion(context) &&
+        !_controller.isDismissed &&
+        !_controller.isCompleted) {
+      _snapToTarget();
+    }
+  }
+
+  @override
+  void dispose() {
+    _animation.removeStatusListener(_handleStatusChanged);
+    _animation.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _controller.isDismissed) {
+      return const SizedBox.shrink();
+    }
+
+    Widget content = widget.child;
+    if (widget.slideBegin != Offset.zero) {
+      content = SlideTransition(
+        position: _slideAnimation,
+        child: content,
+      );
+    }
+
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: SizeTransition(
+        alignment: widget.alignment,
+        sizeFactor: _animation,
+        child: FadeTransition(
+          opacity: _animation,
+          child: content,
+        ),
+      ),
+    );
   }
 }
 
