@@ -113,29 +113,30 @@ class _QueueDrawerState extends State<QueueDrawer> {
               right: isDesktop ? 16 : 8,
               left: isDesktop ? null : 8,
               bottom: widget.bottomInset,
-              child: FadeTransition(
-                opacity: _curved,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: beginOffset,
-                    end: Offset.zero,
-                  ).animate(_curved),
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.97, end: 1.0).animate(_curved),
-                    alignment: isDesktop
-                        ? Alignment.bottomRight
-                        : Alignment.bottomCenter,
-                    child: SizedBox(
-                      key: const Key('queue-drawer-panel'),
-                      width: panelWidth,
-                      height: panelHeight,
-                      child: LiquidGlassSurface(
-                        borderRadius: const BorderRadius.all(
-                          Radius.circular(20),
-                        ),
-                        variant: LiquidGlassVariant.panel,
-                        bevel: 16,
-                        useBackdropTexture: widget.useBackdropTexture,
+              // 仅对玻璃面板本体做纯位移滑入（Transform/Translate 不产生 SaveLayer），
+              // 避免外层 FadeTransition/ScaleTransition 产生嵌套 SaveLayer 破坏 Impeller
+              // 局部坐标（impellerDesync）或在 opacity<1 时整块发灰。
+              // 内容淡入移到 LiquidGlassSurface 内部，保持玻璃本体留在根 pass。
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: beginOffset,
+                  end: Offset.zero,
+                ).animate(_curved),
+                child: SizedBox(
+                  key: const Key('queue-drawer-panel'),
+                  width: panelWidth,
+                  height: panelHeight,
+                  child: LiquidGlassSurface(
+                    borderRadius: const BorderRadius.all(
+                      Radius.circular(20),
+                    ),
+                    variant: LiquidGlassVariant.panel,
+                    elevated: true,
+                    bevel: 18,
+                    useBackdropTexture: widget.useBackdropTexture,
+                    child: RepaintBoundary(
+                      child: FadeTransition(
+                        opacity: _curved,
                         child: _QueueDrawerBody(
                           runtime: widget.runtime,
                           onClose: widget.onClose,

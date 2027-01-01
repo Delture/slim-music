@@ -11,7 +11,9 @@ import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/desktop_update_installer.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
 import 'package:slim_music/src/platform/update_service.dart';
+import 'package:slim_music/src/ui/pages/home_page.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
+import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
@@ -182,10 +184,26 @@ void main() {
 
     // 页面顶栏与操作按钮全部位于独立桌面标题栏下方，不与 Windows 三金刚平齐。
     final titleBarRect = tester.getRect(find.byKey(const Key('desktop-title-bar')));
+    final topBarOverlay = find.byKey(const Key('workspace-top-bar-overlay'));
+    expect(topBarOverlay, findsOneWidget);
+    final backdropHost = tester.widget<LiquidGlassBackdropHost>(
+      find.byType(LiquidGlassBackdropHost),
+    );
+    expect(
+      backdropHost.overlays.any(
+        (w) => w.key == const Key('workspace-top-bar-overlay'),
+      ),
+      isTrue,
+    );
     final topBarRect = tester.getRect(find.byKey(const Key('workspace-top-bar')));
     final avatarRect = tester.getRect(find.byKey(const Key('topbar-avatar-button')));
+    expect(tester.getRect(topBarOverlay).top, greaterThanOrEqualTo(titleBarRect.bottom));
     expect(topBarRect.top, greaterThanOrEqualTo(titleBarRect.bottom));
     expect(avatarRect.top, greaterThanOrEqualTo(titleBarRect.bottom));
+    expect(
+      MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
+      closeTo(58.0, 0.5),
+    );
 
     await tester.tap(find.byKey(const Key('win-btn-minimize')));
     await tester.tap(find.byKey(const Key('win-btn-maximize')));
@@ -280,11 +298,17 @@ void main() {
     // macOS 模式不渲染 Windows 窗口按钮。
     expect(find.byKey(const Key('windows-window-buttons')), findsNothing);
 
-    // 主动触发更新检查后，主页顶栏展示轻量更新胶囊。
+    // 主动触发更新检查后，主页顶栏展示轻量更新胶囊，且使用真实液态玻璃而非实心色块。
     await updater.checkUpdate();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('topbar-update-pill')), findsOneWidget);
     expect(find.text('新版本 v2.1.0'), findsOneWidget);
+    final updatePillSurface = tester.widget<LiquidGlassSurface>(
+      find.byKey(const Key('topbar-update-pill')),
+    );
+    expect(updatePillSurface.variant, LiquidGlassVariant.pill);
+    expect(updatePillSurface.elevated, isTrue);
+    expect(updatePillSurface.useBackdropTexture, isTrue);
 
     // 点击顶栏更新胶囊直达设置页。
     await tester.tap(find.text('新版本 v2.1.0'));

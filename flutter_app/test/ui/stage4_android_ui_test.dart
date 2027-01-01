@@ -8,6 +8,8 @@ import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/library/android_local_source.dart';
 import 'package:slim_music/src/platform/android_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
+import 'package:slim_music/src/ui/pages/home_page.dart';
+import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
@@ -238,6 +240,81 @@ void main() {
     await tester.tap(find.text('JayChou'));
     await tester.pumpAndSettle();
     expect(find.text('晴天'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('Android 悬浮顶栏纳入背景捕获，状态栏高度叠加顶栏 66px 暴露给页面 MediaQuery.padding.top', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 36);
+    tester.view.viewPadding = const FakeViewPadding(top: 36);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+    });
+
+    final core = _AndroidUiCoreApi();
+    final bridge = _FakeAndroidBridge();
+    final source = AndroidLocalLibrarySource(bridge);
+
+    await tester.pumpWidget(
+      SlimMusicBootstrapApp(
+        runtimeLoader: () => AppRuntime.create(
+          core: core,
+          libraryCore: FakeLibraryCoreApi(),
+          audioBackend: FakeAudioBackend(),
+          androidBridge: bridge,
+          androidLocalSource: source,
+          awaitRestore: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final host = tester.widget<LiquidGlassBackdropHost>(
+      find.byType(LiquidGlassBackdropHost),
+    );
+    expect(
+      host.overlays.any(
+        (w) => w.key == const Key('workspace-top-bar-overlay'),
+      ),
+      isTrue,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('route-home')),
+        matching: find.byKey(const Key('workspace-top-bar')),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.getRect(find.byKey(const Key('workspace-top-bar-overlay'))).top,
+      closeTo(36.0, 0.5),
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('route-home'))).top,
+      closeTo(0.0, 0.5),
+    );
+    expect(
+      MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
+      closeTo(36.0 + 66.0, 0.5),
+    );
+    expect(find.byKey(const Key('workspace-ambient-backdrop')), findsOneWidget);
+
+    final searchPillSurface = tester.widget<LiquidGlassSurface>(
+      find.descendant(
+        of: find.byKey(const Key('topbar-search-pill')),
+        matching: find.byType(LiquidGlassSurface),
+      ),
+    );
+    expect(searchPillSurface.variant, LiquidGlassVariant.pill);
+    expect(searchPillSurface.elevated, isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));

@@ -11,6 +11,9 @@ import 'package:slim_music/src/ui/pages/home_page.dart';
 import 'package:slim_music/src/ui/pages/local_library_page.dart';
 import 'package:slim_music/src/ui/pages/search_page.dart';
 import 'package:slim_music/src/ui/pages/settings_page.dart';
+import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
+import 'package:slim_music/src/ui/widgets/floating_player_bar.dart';
+import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
@@ -57,12 +60,15 @@ Future<AppRuntime> _mount(
   WidgetTester tester, {
   required _TransitionCoreApi core,
   required FakeLibraryCoreApi libraryCore,
+  DesktopChromeStyle? chromeOverride,
 }) async {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(() {
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+    tester.view.resetPadding();
+    tester.view.resetViewPadding();
   });
 
   final runtime = await AppRuntime.create(
@@ -72,7 +78,11 @@ Future<AppRuntime> _mount(
     awaitRestore: true,
   );
   await tester.pumpWidget(
-    SlimMusicShellApp(runtime: runtime, enableSilentUpdateCheck: false),
+    SlimMusicShellApp(
+      runtime: runtime,
+      desktopChromeOverride: chromeOverride,
+      enableSilentUpdateCheck: false,
+    ),
   );
   await tester.pumpAndSettle();
   return runtime;
@@ -611,5 +621,341 @@ void main() {
 
     expect(tester.takeException(), isNull);
     await _dispose(tester, runtime);
+  });
+
+  group('液态玻璃顶栏叠层、氛围底与无 SaveLayer 回归', () {
+    List<Widget> ancestorsOf(
+      WidgetTester tester,
+      Finder finder, {
+      required Type stopAt,
+    }) {
+      final ancestors = <Widget>[];
+      tester.element(finder).visitAncestorElements((element) {
+        final widget = element.widget;
+        if (widget.runtimeType == stopAt) return false;
+        ancestors.add(widget);
+        return true;
+      });
+      return ancestors;
+    }
+
+    testWidgets('桌面端：顶栏移入 overlays 并纳入背景捕获，页面区域延伸至顶栏下方且暴露 MediaQuery.padding.top = 58', (
+      tester,
+    ) async {
+      final core = _TransitionCoreApi();
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        chromeOverride: DesktopChromeStyle.macos,
+      );
+
+      final host = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(
+        host.overlays.any(
+          (w) => w.key == const Key('workspace-top-bar-overlay'),
+        ),
+        isTrue,
+        reason: '顶栏必须位于 LiquidGlassBackdropHost.overlays 内以进入背景捕获作用域',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('route-home')),
+          matching: find.byKey(const Key('workspace-top-bar')),
+        ),
+        findsNothing,
+        reason: '顶栏不得继续留在 backdrop 页面列内',
+      );
+
+      final titleBarRect = tester.getRect(
+        find.byKey(const Key('desktop-title-bar')),
+      );
+      final overlayRect = tester.getRect(
+        find.byKey(const Key('workspace-top-bar-overlay')),
+      );
+      final homeRect = tester.getRect(
+        find.byKey(const ValueKey('route-home')),
+      );
+      expect(overlayRect.top, greaterThanOrEqualTo(titleBarRect.bottom));
+      expect(
+        homeRect.top,
+        closeTo(titleBarRect.bottom, 0.5),
+        reason: '页面区域必须延伸至悬浮顶栏下方，使滚动内容可穿过玻璃被折射',
+      );
+      expect(
+        MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
+        closeTo(58.0, 0.5),
+        reason: '桌面端页面应通过 MediaQuery.padding.top 获知悬浮顶栏高度 58px',
+      );
+
+      // 环境氛围底位于页面槽位不透明画布之上、页面正文之下。
+      final ambientFinder = find.byKey(const Key('workspace-ambient-backdrop'));
+      expect(ambientFinder, findsOneWidget);
+      final ambientWidget = tester.widget<CustomPaint>(ambientFinder);
+      expect(ambientWidget.painter, isNotNull);
+      expect(
+        find.descendant(of: ambientFinder, matching: find.byType(HomePage)),
+        findsOneWidget,
+      );
+
+      // 顶栏胶囊使用真实 LiquidGlassSurface(variant: pill, elevated: true)。
+      final searchSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: find.byKey(const Key('topbar-search-pill')),
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(searchSurface.variant, LiquidGlassVariant.pill);
+      expect(searchSurface.elevated, isTrue);
+      expect(searchSurface.useBackdropTexture, isTrue);
+
+      final avatarSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: find.byKey(const Key('topbar-avatar-button')),
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(avatarSurface.variant, LiquidGlassVariant.pill);
+      expect(avatarSurface.elevated, isTrue);
+
+      // 顶栏标题区域包在 IgnorePointer 内，不吞掉下方页面的点按与滚动。
+      final titleFinder = find.descendant(
+        of: find.byKey(const Key('workspace-top-bar')),
+        matching: find.text('SlimMusic'),
+      );
+      expect(titleFinder, findsOneWidget);
+      expect(
+        ancestorsOf(
+          tester,
+          titleFinder,
+          stopAt: LiquidGlassBackdropHost,
+        ).whereType<IgnorePointer>(),
+        isNotEmpty,
+      );
+
+      // 二级页返回胶囊同样走 LiquidGlassSurface(variant: pill, elevated: true)。
+      await tester.tap(find.byKey(const Key('topbar-avatar-button')));
+      await tester.pumpAndSettle();
+      final backSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: find.byKey(const Key('topbar-back-button')),
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(backSurface.variant, LiquidGlassVariant.pill);
+      expect(backSurface.elevated, isTrue);
+
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('移动端：顶栏悬浮于状态栏下方并暴露 状态栏 + 66，播放条开合期间无外层 Opacity/FadeTransition', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 44);
+      tester.view.viewPadding = const FakeViewPadding(top: 44);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+        tester.view.resetViewPadding();
+      });
+
+      final track = neteaseTrack(501, title: '半岛铁盒');
+      final core = _TransitionCoreApi()
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: Duration.zero,
+          wasPlaying: false,
+        );
+      final runtime = await AppRuntime.create(
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        audioBackend: FakeAudioBackend(),
+        awaitRestore: true,
+      );
+      await tester.pumpWidget(
+        SlimMusicShellApp(
+          runtime: runtime,
+          desktopChromeOverride: DesktopChromeStyle.none,
+          enableSilentUpdateCheck: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getRect(find.byKey(const Key('workspace-top-bar-overlay'))).top,
+        closeTo(44.0, 0.5),
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('route-home'))).top,
+        closeTo(0.0, 0.5),
+      );
+      expect(
+        MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
+        closeTo(44.0 + 66.0, 0.5),
+        reason: '移动端页面 MediaQuery.padding.top 应为状态栏安全区 + 顶栏高度 66px',
+      );
+
+      // 播放条玻璃壳体留在根 pass，内容由内层 RepaintBoundary 隔离。
+      final barSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: find.byType(FloatingPlayerBar),
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(barSurface.variant, LiquidGlassVariant.bar);
+      expect(barSurface.elevated, isTrue);
+      expect(barSurface.useBackdropTexture, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(FloatingPlayerBar),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
+
+      // 展开全屏播放页过渡中间帧：播放条只做 Transform.translate，绝不能包 Opacity/FadeTransition。
+      await tester.tap(find.text('半岛铁盒'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final openAncestors = ancestorsOf(
+        tester,
+        find.byType(FloatingPlayerBar),
+        stopAt: LiquidGlassBackdropHost,
+      );
+      expect(openAncestors.whereType<Opacity>(), isEmpty);
+      expect(openAncestors.whereType<FadeTransition>(), isEmpty);
+      expect(openAncestors.whereType<Transform>(), isNotEmpty);
+
+      // 收起全屏播放页过渡中间帧同样无外层透明包裹。
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('np-mobile-drag-handle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final closeAncestors = ancestorsOf(
+        tester,
+        find.byType(FloatingPlayerBar),
+        stopAt: LiquidGlassBackdropHost,
+      );
+      expect(closeAncestors.whereType<Opacity>(), isEmpty);
+      expect(closeAncestors.whereType<FadeTransition>(), isEmpty);
+      expect(closeAncestors.whereType<Transform>(), isNotEmpty);
+
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('队列抽屉：玻璃面板无外层 FadeTransition/ScaleTransition/Opacity，且 NowPlaying 打开时仍保持 useBackdropTexture', (
+      tester,
+    ) async {
+      final track = neteaseTrack(502, title: '晴天');
+      final core = _TransitionCoreApi()
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: const Duration(seconds: 12),
+          wasPlaying: false,
+        );
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        chromeOverride: DesktopChromeStyle.macos,
+      );
+
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final panelFinder = find.byKey(const Key('queue-drawer-panel'));
+      expect(panelFinder, findsOneWidget);
+      final surfaceFinder = find.descendant(
+        of: panelFinder,
+        matching: find.byType(LiquidGlassSurface),
+      );
+      final surface = tester.widget<LiquidGlassSurface>(surfaceFinder);
+      expect(surface.variant, LiquidGlassVariant.panel);
+      expect(surface.elevated, isTrue);
+      expect(surface.useBackdropTexture, isTrue);
+
+      final panelAncestors = ancestorsOf(
+        tester,
+        surfaceFinder,
+        stopAt: LiquidGlassBackdropHost,
+      );
+      expect(
+        panelAncestors.whereType<FadeTransition>(),
+        isEmpty,
+        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 FadeTransition（避免嵌套 SaveLayer）',
+      );
+      expect(
+        panelAncestors.whereType<Opacity>(),
+        isEmpty,
+        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 Opacity',
+      );
+      expect(
+        panelAncestors.whereType<ScaleTransition>(),
+        isEmpty,
+        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 ScaleTransition',
+      );
+      expect(panelAncestors.whereType<SlideTransition>(), isNotEmpty);
+      // 内容淡入保留在玻璃内部。
+      expect(
+        find.descendant(of: panelFinder, matching: find.byType(FadeTransition)),
+        findsOneWidget,
+      );
+
+      // 点击空白遮罩关闭抽屉并展开全屏播放页，再从 NowPlaying 打开队列抽屉。
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(120, 400));
+      await tester.pumpAndSettle();
+      expect(panelFinder, findsNothing);
+
+      await tester.tap(find.byTooltip('展开全屏播放页'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('now-playing-page')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('np-queue-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(panelFinder, findsOneWidget);
+
+      final npQueueSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: panelFinder,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(
+        npQueueSurface.useBackdropTexture,
+        isTrue,
+        reason: '全屏播放页打开时队列抽屉仍应保持真实背景纹理捕获，不退化为假磨砂',
+      );
+      final npPanelAncestors = ancestorsOf(
+        tester,
+        find.descendant(
+          of: panelFinder,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+        stopAt: LiquidGlassBackdropHost,
+      );
+      expect(npPanelAncestors.whereType<FadeTransition>(), isEmpty);
+      expect(npPanelAncestors.whereType<ScaleTransition>(), isEmpty);
+      expect(npPanelAncestors.whereType<Opacity>(), isEmpty);
+
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
   });
 }

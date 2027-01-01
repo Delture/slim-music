@@ -7,6 +7,7 @@ import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
+import 'package:slim_music/src/ui/pages/home_page.dart';
 import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
@@ -160,6 +161,10 @@ void main() {
       final titleRect = tester.getRect(titleBar);
       expect(titleRect.height, inInclusiveRange(32.0, 36.0));
       expect(
+        tester.getRect(find.byKey(const Key('workspace-top-bar-overlay'))).top,
+        greaterThanOrEqualTo(titleRect.bottom),
+      );
+      expect(
         tester.getRect(find.byKey(const Key('topbar-search-pill'))).top,
         greaterThanOrEqualTo(titleRect.bottom),
       );
@@ -167,6 +172,18 @@ void main() {
         tester.getRect(find.byKey(const Key('topbar-avatar-button'))).top,
         greaterThanOrEqualTo(titleRect.bottom),
       );
+      expect(
+        MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
+        closeTo(58.0, 0.5),
+      );
+      final searchPillSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: find.byKey(const Key('topbar-search-pill')),
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(searchPillSurface.variant, LiquidGlassVariant.pill);
+      expect(searchPillSurface.elevated, isTrue);
 
       // 进入二级页：返回胶囊同样位于独立标题栏下方
       await tester.tap(find.byKey(const Key('topbar-search-pill')));
@@ -243,6 +260,9 @@ void main() {
           desktopSurface.borderRadius,
           const BorderRadius.all(Radius.circular(999)),
         );
+        expect(desktopSurface.variant, LiquidGlassVariant.bar);
+        expect(desktopSurface.elevated, isTrue);
+        expect(desktopSurface.useBackdropTexture, isTrue);
 
         // 播放键彻底无实体圆形背景盘，且渲染粗实 Apple 播放图标与双三角切歌图标
         final desktopPlayMaterial = tester.widget<Material>(
@@ -276,6 +296,9 @@ void main() {
           mobileSurface.borderRadius,
           const BorderRadius.all(Radius.circular(999)),
         );
+        expect(mobileSurface.variant, LiquidGlassVariant.bar);
+        expect(mobileSurface.elevated, isTrue);
+        expect(mobileSurface.useBackdropTexture, isTrue);
 
         final mobilePlayMaterial = tester.widget<Material>(
           find.descendant(

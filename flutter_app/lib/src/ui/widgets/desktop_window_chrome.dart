@@ -58,8 +58,8 @@ class DesktopDragArea extends StatelessWidget {
 /// - Windows：全宽窗口拖拽/双击最大化 + 最右侧仅放置原生风格最小化/最大化/关闭三金刚；
 /// - Android / 非桌面（[DesktopChromeStyle.none]）：不占任何高度。
 ///
-/// 页面顶栏（标题/返回/搜索/头像）与全屏播放页内容统一排布在 [DesktopTitleBar] 下方，
-/// 彻底避免页面操作按钮与红绿灯或 Windows 三金刚平齐。
+/// 页面悬浮顶栏（标题/返回/搜索/头像）位于 [DesktopTitleBar] 下方的独立玻璃叠层中，
+/// 页面内容可自玻璃胶囊与标题后方穿透滚动，彻底避免页面操作按钮与红绿灯或 Windows 三金刚平齐。
 class DesktopTitleBar extends StatelessWidget {
   const DesktopTitleBar({
     super.key,

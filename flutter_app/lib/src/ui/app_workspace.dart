@@ -334,6 +334,15 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
       desktopBridge: widget.runtime.desktopBridge,
       override: widget.desktopChromeOverride,
     );
+    final hasDesktopTitleBar = chromeStyle != DesktopChromeStyle.none;
+    final desktopTitleBarHeight =
+        hasDesktopTitleBar ? DesktopTitleBar.height : 0.0;
+    // 桌面端由独立 DesktopTitleBar 占顶部 34px；移动端由状态栏占 safeTopInset。
+    final safeTopInset = hasDesktopTitleBar ? 0.0 : media.padding.top;
+    final topBarTotalHeight = _TopBar.totalHeight(
+      hasDesktopTitleBar: hasDesktopTitleBar,
+    );
+    final topBarZoneHeight = safeTopInset + topBarTotalHeight;
 
     return PopScope(
       canPop: !hasInAppBack && androidBridge == null,
@@ -376,44 +385,65 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   media.viewInsets.bottom,
                   media.viewPadding.bottom,
                   media.padding.bottom,
+                  media.padding.top,
                   media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
                 backdrop: Column(
                   children: [
-                    // 桌面端独立顶部窗口标题栏（34px），页面顶栏与内容位于其下方独立排版
+                    // 桌面端独立顶部窗口标题栏（34px）；页面区域全高延伸至悬浮顶栏下方
                     DesktopTitleBar(
                       chromeStyle: chromeStyle,
                       desktopBridge: widget.runtime.desktopBridge,
                     ),
                     Expanded(
-                      child: SafeArea(
-                        top: chromeStyle == DesktopChromeStyle.none,
-                        bottom: false,
-                        child: Column(
-                          children: [
-                            _TopBar(
-                              runtime: widget.runtime,
-                              route: _current,
-                              canPop: _canPop,
-                              hasDesktopTitleBar:
-                                  chromeStyle != DesktopChromeStyle.none,
-                              onBack: _pop,
-                              onOpenSearch: () => _push(const SearchRoute()),
-                              onOpenSettings: () =>
-                                  _push(const SettingsRoute()),
+                      child: Builder(
+                        builder: (pageContext) {
+                          final pageMedia = MediaQuery.of(pageContext);
+                          final exposedTopPadding =
+                              safeTopInset + topBarTotalHeight;
+                          return MediaQuery(
+                            data: pageMedia.copyWith(
+                              padding: pageMedia.padding.copyWith(
+                                top: math.max(
+                                  pageMedia.padding.top,
+                                  exposedTopPadding,
+                                ),
+                              ),
                             ),
-                            Expanded(
-                              child: _buildAnimatedCurrentPage(context),
+                            child: _buildAnimatedCurrentPage(
+                              pageContext,
+                              topBarZoneHeight: topBarZoneHeight,
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
                   ],
                 ),
                 overlays: [
-                  // 底部唯一常驻悬浮播放条（随全屏播放页展开平滑退让）
+                  // 悬浮顶栏：纳入背景捕获与 _LiquidGlassBackdropScope，
+                  // 页面内容从玻璃胶囊与标题后方穿过，桌面端仍位于 DesktopTitleBar 下方。
+                  Positioned(
+                    key: const Key('workspace-top-bar-overlay'),
+                    top: desktopTitleBarHeight + safeTopInset,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      ignoring: _nowPlayingOpen,
+                      child: _TopBar(
+                        runtime: widget.runtime,
+                        route: _current,
+                        canPop: _canPop,
+                        hasDesktopTitleBar: hasDesktopTitleBar,
+                        onBack: _pop,
+                        onOpenSearch: () => _push(const SearchRoute()),
+                        onOpenSettings: () =>
+                            _push(const SettingsRoute()),
+                      ),
+                    ),
+                  ),
+                  // 底部唯一常驻悬浮播放条（随全屏播放页展开纯位移退让，避免外层 Opacity SaveLayer）
                   if (!_nowPlayingController.isCompleted)
                     Positioned(
                       left: 0,
@@ -427,12 +457,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                           );
                           return IgnorePointer(
                             ignoring: _nowPlayingOpen,
-                            child: Opacity(
-                              opacity: (1.0 - progress).clamp(0.0, 1.0),
-                              child: Transform.translate(
-                                offset: Offset(0, progress * 24),
-                                child: child,
-                              ),
+                            child: Transform.translate(
+                              offset: Offset(0, progress * 32),
+                              child: child,
                             ),
                           );
                         },
@@ -494,7 +521,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                       runtime: widget.runtime,
                       bottomInset: _nowPlayingOpen ? 24 : 88,
                       animation: _queueController,
-                      useBackdropTexture: !_nowPlayingOpen,
+                      useBackdropTexture: true,
                       onClose: () => _setQueueOpen(false),
                     ),
                 ],
@@ -523,7 +550,10 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     ),
   };
 
-  Widget _buildAnimatedCurrentPage(BuildContext context) {
+  Widget _buildAnimatedCurrentPage(
+    BuildContext context, {
+    required double topBarZoneHeight,
+  }) {
     final palette = context.palette;
     final reduced = SlimMotion.reducedMotion(context);
     final underRoute = _transitionUnderRoute;
@@ -537,7 +567,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
           _buildPageSlot(
             route: _current,
             offset: _restAnimation,
+            palette: palette,
             canvasColor: palette.canvas,
+            topBarZoneHeight: topBarZoneHeight,
             castLeadingShadow: false,
           ),
         ],
@@ -551,13 +583,17 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
         _buildPageSlot(
           route: underRoute,
           offset: _underPageOffset,
+          palette: palette,
           canvasColor: palette.canvas,
+          topBarZoneHeight: topBarZoneHeight,
           castLeadingShadow: false,
         ),
         _buildPageSlot(
           route: overRoute,
           offset: _overPageOffset,
+          palette: palette,
           canvasColor: palette.canvas,
+          topBarZoneHeight: topBarZoneHeight,
           castLeadingShadow: true,
         ),
       ],
@@ -567,7 +603,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   Widget _buildPageSlot({
     required WorkspaceRoute route,
     required Animation<Offset> offset,
+    required SlimPalette palette,
     required Color canvasColor,
+    required double topBarZoneHeight,
     required bool castLeadingShadow,
   }) {
     return KeyedSubtree(
@@ -580,7 +618,12 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
               : _stillValueAnimation,
           child: ColoredBox(
             color: canvasColor,
-            child: _buildPage(route),
+            child: _PageAmbientBackdrop(
+              runtime: widget.runtime,
+              palette: palette,
+              topZoneHeight: topBarZoneHeight,
+              child: _buildPage(route),
+            ),
           ),
           builder: (context, child) {
             if (!castLeadingShadow) {
@@ -650,7 +693,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   }
 }
 
-/// 页面顶栏（位于独立桌面窗口标题栏下方）：
+/// 页面顶栏（悬浮于页面之上、纳入液态玻璃背景捕获，桌面端位于独立窗口标题栏下方）：
 /// - 主页：左侧主页标题 + 右侧搜索胶囊与头像按钮；
 /// - 二级页：左侧返回胶囊 + 当前页标题 + 右侧搜索胶囊与头像按钮。
 class _TopBar extends StatelessWidget {
@@ -663,6 +706,18 @@ class _TopBar extends StatelessWidget {
     required this.onOpenSearch,
     required this.onOpenSettings,
   });
+
+  static const double _desktopTopPadding = 4.0;
+  static const double _mobileTopPadding = 12.0;
+  static const double _rowHeight = 44.0;
+  static const double _bottomPadding = 10.0;
+
+  /// 顶栏总高度，供工作区向页面注入 `MediaQuery.padding.top` 并与悬浮定位保持单一事实来源。
+  static double totalHeight({required bool hasDesktopTitleBar}) {
+    final topPad =
+        hasDesktopTitleBar ? _desktopTopPadding : _mobileTopPadding;
+    return topPad + _rowHeight + _bottomPadding;
+  }
 
   final AppRuntime runtime;
   final WorkspaceRoute route;
@@ -681,18 +736,27 @@ class _TopBar extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final horizontalPad = width >= 960 ? 36.0 : (width >= 640 ? 24.0 : 16.0);
-        final topPad = hasDesktopTitleBar ? 4.0 : 12.0;
+        final topPad =
+            hasDesktopTitleBar ? _desktopTopPadding : _mobileTopPadding;
         final compact = width < 520;
+        final titleShadowColor = palette.isDark
+            ? const Color(0x99000000)
+            : const Color(0xB3FFFFFF);
 
         return Padding(
           key: const Key('workspace-top-bar'),
-          padding: EdgeInsets.fromLTRB(horizontalPad, topPad, horizontalPad, 10),
+          padding: EdgeInsets.fromLTRB(
+            horizontalPad,
+            topPad,
+            horizontalPad,
+            _bottomPadding,
+          ),
           child: SizedBox(
-            height: 44,
+            height: _rowHeight,
             child: Row(
               children: [
                 if (canPop) ...[
-                  LiquidGlassPillButton(
+                  _TopBarGlassPill(
                     key: const Key('topbar-back-button'),
                     tooltip: '返回 (Esc)',
                     onTap: onBack,
@@ -721,16 +785,29 @@ class _TopBar extends StatelessWidget {
                   const SizedBox(width: 12),
                 ],
                 Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _routeTitle(route),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: canPop
-                          ? Theme.of(context).textTheme.titleMedium
-                          : Theme.of(context).textTheme.headlineMedium
-                              ?.copyWith(fontSize: compact ? 22 : 25),
+                  // 仅标题视觉悬浮在滚动内容之上，不拦截下方页面的滚动与点按。
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _routeTitle(route),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: (canPop
+                                ? Theme.of(context).textTheme.titleMedium
+                                : Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(fontSize: compact ? 22 : 25))
+                            ?.copyWith(
+                              shadows: [
+                                Shadow(
+                                  color: titleShadowColor,
+                                  blurRadius: 10,
+                                ),
+                              ],
+                            ),
+                      ),
                     ),
                   ),
                 ),
@@ -754,7 +831,7 @@ class _TopBar extends StatelessWidget {
                     },
                   ),
                 if (route is! SearchRoute) ...[
-                  LiquidGlassPillButton(
+                  _TopBarGlassPill(
                     key: const Key('topbar-search-pill'),
                     tooltip: '搜索本地与网易云歌曲',
                     onTap: onOpenSearch,
@@ -790,7 +867,7 @@ class _TopBar extends StatelessWidget {
                   builder: (context, _) {
                     final profile = runtime.session.profile;
                     final inSettings = route is SettingsRoute;
-                    return LiquidGlassPillButton(
+                    return _TopBarGlassPill(
                       key: const Key('topbar-avatar-button'),
                       tooltip: profile == null
                           ? '设置（未登录网易云）'
@@ -876,8 +953,91 @@ class _TopBar extends StatelessWidget {
   };
 }
 
-/// 顶栏轻量更新提示胶囊：发现新版本时克制提示，点击前往设置页更新或直接关闭。
-class _UpdatePromptPill extends StatelessWidget {
+/// 顶栏悬浮液态玻璃胶囊按钮：
+/// 位于 `LiquidGlassBackdropHost.overlays` 与 `_LiquidGlassBackdropScope` 内，
+/// 直接复用 `LiquidGlassSurface(variant: pill, elevated: true)` 获得真实背景折射/色散与统一悬浮影。
+class _TopBarGlassPill extends StatefulWidget {
+  const _TopBarGlassPill({
+    super.key,
+    required this.onTap,
+    required this.child,
+    this.tooltip,
+    this.height = 38,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14),
+  });
+
+  final VoidCallback? onTap;
+  final Widget child;
+  final String? tooltip;
+  final double height;
+  final EdgeInsetsGeometry padding;
+
+  static const BorderRadius pillBorderRadius = BorderRadius.all(
+    Radius.circular(999),
+  );
+
+  @override
+  State<_TopBarGlassPill> createState() => _TopBarGlassPillState();
+}
+
+class _TopBarGlassPillState extends State<_TopBarGlassPill> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    final targetInteract =
+        !enabled ? 0.0 : (_pressed ? 1.0 : (_hovered ? 0.45 : 0.0));
+
+    Widget pill = SlimPressable(
+      enabled: enabled,
+      pressedScale: 0.96,
+      onHoverChanged: (v) {
+        if (_hovered != v) setState(() => _hovered = v);
+      },
+      onPressedChanged: (v) {
+        if (_pressed != v) setState(() => _pressed = v);
+      },
+      child: TweenAnimationBuilder<double>(
+        duration: SlimMotion.resolveDuration(context, SlimMotion.micro),
+        curve: SlimMotion.easeOut,
+        tween: Tween<double>(end: targetInteract),
+        builder: (context, level, child) {
+          return LiquidGlassSurface(
+            borderRadius: _TopBarGlassPill.pillBorderRadius,
+            variant: LiquidGlassVariant.pill,
+            elevated: true,
+            interactiveLevel: level,
+            useBackdropTexture: true,
+            child: child!,
+          );
+        },
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: _TopBarGlassPill.pillBorderRadius,
+            child: SizedBox(
+              height: widget.height,
+              child: Padding(
+                padding: widget.padding,
+                child: Center(widthFactor: 1, child: widget.child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (widget.tooltip != null) {
+      pill = Tooltip(message: widget.tooltip!, child: pill);
+    }
+    return pill;
+  }
+}
+
+/// 顶栏轻量更新提示胶囊：基于真实液态玻璃承载浅强调色磨砂釉层，点击前往设置页更新或直接关闭。
+class _UpdatePromptPill extends StatefulWidget {
   const _UpdatePromptPill({
     required this.version,
     required this.compact,
@@ -891,81 +1051,432 @@ class _UpdatePromptPill extends StatelessWidget {
   final VoidCallback onDismiss;
 
   @override
+  State<_UpdatePromptPill> createState() => _UpdatePromptPillState();
+}
+
+class _UpdatePromptPillState extends State<_UpdatePromptPill> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final targetInteract = _pressed ? 0.85 : (_hovered ? 0.40 : 0.0);
+    final accentGlazeAlpha = palette.isDark ? 0.14 : 0.09;
+
     return SlimPressable(
       pressedScale: 0.96,
-      child: Material(
-        key: const Key('topbar-update-pill'),
-        color: palette.accentSoft,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          height: 34,
+      onHoverChanged: (v) {
+        if (_hovered != v) setState(() => _hovered = v);
+      },
+      onPressedChanged: (v) {
+        if (_pressed != v) setState(() => _pressed = v);
+      },
+      child: TweenAnimationBuilder<double>(
+        duration: SlimMotion.resolveDuration(context, SlimMotion.micro),
+        curve: SlimMotion.easeOut,
+        tween: Tween<double>(end: targetInteract),
+        builder: (context, level, child) {
+          return LiquidGlassSurface(
+            key: const Key('topbar-update-pill'),
+            borderRadius: const BorderRadius.all(Radius.circular(999)),
+            variant: LiquidGlassVariant.pill,
+            elevated: true,
+            interactiveLevel: level,
+            useBackdropTexture: true,
+            child: child!,
+          );
+        },
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
+            color: palette.accent.withValues(alpha: accentGlazeAlpha),
+            borderRadius: const BorderRadius.all(Radius.circular(999)),
             border: Border.all(
-              color: palette.accent.withValues(alpha: 0.32),
+              color: palette.accent.withValues(alpha: 0.30),
               width: 0.8,
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                onTap: onOpen,
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(999),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: 11,
-                    right: compact ? 6 : 8,
-                    top: 6,
-                    bottom: 6,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.system_update_alt_rounded,
-                        size: 14,
-                        color: palette.accent,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SizedBox(
+              height: 34,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  InkWell(
+                    onTap: widget.onOpen,
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(999),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        left: 11,
+                        right: widget.compact ? 6 : 8,
+                        top: 6,
+                        bottom: 6,
                       ),
-                      const SizedBox(width: 5),
-                      Text(
-                        compact ? '新版本' : '新版本 v$version',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.system_update_alt_rounded,
+                            size: 14,
+                            color: palette.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            widget.compact
+                                ? '新版本'
+                                : '新版本 v${widget.version}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: palette.accent,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  InkWell(
+                    key: const Key('topbar-update-dismiss'),
+                    onTap: widget.onDismiss,
+                    borderRadius: const BorderRadius.horizontal(
+                      right: Radius.circular(999),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 13,
+                        color: palette.accent.withValues(alpha: 0.8),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              InkWell(
-                key: const Key('topbar-update-dismiss'),
-                onTap: onDismiss,
-                borderRadius: const BorderRadius.horizontal(
-                  right: Radius.circular(999),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 13,
-                    color: palette.accent.withValues(alpha: 0.8),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// 页面背景环境层：
+/// 在不遮挡正文画布的前提下绘制克制的暖陶土/中性环境光晕，
+/// 让悬浮在页面上方的顶栏玻璃胶囊、底部播放条与队列抽屉在任何页面都有真实色阶可供折射；
+/// 仅监听当前曲目 ID 变化做确定性相位微调，不因播放进度 tick 重建。
+class _PageAmbientBackdrop extends StatefulWidget {
+  const _PageAmbientBackdrop({
+    required this.runtime,
+    required this.palette,
+    required this.topZoneHeight,
+    required this.child,
+  });
+
+  final AppRuntime runtime;
+  final SlimPalette palette;
+  final double topZoneHeight;
+  final Widget child;
+
+  @override
+  State<_PageAmbientBackdrop> createState() => _PageAmbientBackdropState();
+}
+
+class _PageAmbientBackdropState extends State<_PageAmbientBackdrop> {
+  String? _trackId;
+  int _toneSeed = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindPlayback(widget.runtime);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PageAmbientBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.runtime, widget.runtime)) {
+      oldWidget.runtime.playback.removeListener(_onPlaybackChanged);
+      _bindPlayback(widget.runtime);
+    }
+  }
+
+  void _bindPlayback(AppRuntime runtime) {
+    _trackId = runtime.playback.state.current?.id;
+    _toneSeed = _seedFromTrackId(_trackId);
+    runtime.playback.addListener(_onPlaybackChanged);
+  }
+
+  void _onPlaybackChanged() {
+    final nextId = widget.runtime.playback.state.current?.id;
+    if (nextId == _trackId) return;
+    _trackId = nextId;
+    final nextSeed = _seedFromTrackId(nextId);
+    if (nextSeed != _toneSeed && mounted) {
+      setState(() => _toneSeed = nextSeed);
+    }
+  }
+
+  static int _seedFromTrackId(String? trackId) {
+    if (trackId == null || trackId.isEmpty) return 0;
+    var hash = 2166136261;
+    for (final unit in trackId.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 16777619) & 0x7fffffff;
+    }
+    return hash;
+  }
+
+  @override
+  void dispose() {
+    widget.runtime.playback.removeListener(_onPlaybackChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final enabled =
+        widget.palette.glassMode != GlassRenderMode.solid && !highContrast;
+    return CustomPaint(
+      key: const Key('workspace-ambient-backdrop'),
+      painter: _WorkspaceAmbientBackdropPainter(
+        palette: widget.palette,
+        toneSeed: _toneSeed,
+        topZoneHeight: widget.topZoneHeight,
+        enabled: enabled,
+      ),
+      child: RepaintBoundary(child: widget.child),
+    );
+  }
+}
+
+/// 工作区克制环境氛围画笔：
+/// - 严格保持纯中性灰底 + 暖陶土橙 `#D97757` 体系（无蓝紫渐变、无高饱和花哨图块）；
+/// - 在顶栏与底栏背后提供柔和渐变色场，中部保持高纯度中性留白；
+/// - 方便玻璃折射带与 7-tap 光谱色散在任意页面（含空列表/纯灰卡片）可见。
+class _WorkspaceAmbientBackdropPainter extends CustomPainter {
+  const _WorkspaceAmbientBackdropPainter({
+    required this.palette,
+    required this.toneSeed,
+    required this.topZoneHeight,
+    required this.enabled,
+  });
+
+  final SlimPalette palette;
+  final int toneSeed;
+  final double topZoneHeight;
+  final bool enabled;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!enabled || size.width <= 1 || size.height <= 1) return;
+
+    final isDark = palette.isDark;
+    final w = size.width;
+    final h = size.height;
+    final topZone = topZoneHeight.clamp(48.0, math.min(128.0, h * 0.26));
+
+    // 严格限定在暖陶土/杏砂/暖赭中性色域内（零蓝紫），按曲目种子做克制相位微调。
+    final anchorTerracotta = Color.lerp(
+      palette.accent,
+      const Color(0xFFD97757),
+      0.55,
+    )!;
+    final variant = toneSeed & 3;
+    final Color warmPrimary;
+    final Color warmSecondary;
+    final Color warmTertiary;
+    switch (variant) {
+      case 0:
+        warmPrimary = anchorTerracotta;
+        warmSecondary = const Color(0xFFE1A173);
+        warmTertiary = const Color(0xFFC9876B);
+      case 1:
+        warmPrimary =
+            Color.lerp(anchorTerracotta, const Color(0xFFE08E6D), 0.45)!;
+        warmSecondary = const Color(0xFFD9A47E);
+        warmTertiary = const Color(0xFFC47D68);
+      case 2:
+        warmPrimary =
+            Color.lerp(anchorTerracotta, const Color(0xFFD48363), 0.45)!;
+        warmSecondary = const Color(0xFFE3AD84);
+        warmTertiary = const Color(0xFFBC826C);
+      default:
+        warmPrimary =
+            Color.lerp(anchorTerracotta, const Color(0xFFDF8B5E), 0.5)!;
+        warmSecondary = const Color(0xFFDAA683);
+        warmTertiary = const Color(0xFFC88A72);
+    }
+
+    final shiftX = switch (variant) {
+      0 => 0.0,
+      1 => 0.03,
+      2 => -0.025,
+      _ => 0.015,
+    };
+
+    // 1. 极轻斜向环境洗色：保持画面纯净，同时消除空页大面积死平底。
+    final washRect = Offset.zero & size;
+    canvas.drawRect(
+      washRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            warmPrimary.withValues(alpha: isDark ? 0.085 : 0.055),
+            warmSecondary.withValues(alpha: isDark ? 0.025 : 0.018),
+            Colors.transparent,
+            warmTertiary.withValues(alpha: isDark ? 0.03 : 0.02),
+            warmPrimary.withValues(alpha: isDark ? 0.075 : 0.045),
+          ],
+          stops: const [0.0, 0.22, 0.52, 0.80, 1.0],
+        ).createShader(washRect),
+    );
+
+    // 2. 顶栏左侧暖陶土环境光晕（主页标题与返回/更新胶囊折射源）。
+    _drawRadialGlow(
+      canvas,
+      size,
+      center: Offset(w * (0.14 + shiftX), topZone * 0.42),
+      radius: math.max(w * 0.36, 280.0),
+      color: warmPrimary,
+      peakAlpha: isDark ? 0.24 : 0.19,
+      midAlpha: isDark ? 0.10 : 0.075,
+    );
+
+    // 3. 顶栏右侧暖砂环境光晕（搜索胶囊与头像胶囊折射源）。
+    _drawRadialGlow(
+      canvas,
+      size,
+      center: Offset(w * (0.86 - shiftX), topZone * 0.58),
+      radius: math.max(w * 0.32, 260.0),
+      color: warmSecondary,
+      peakAlpha: isDark ? 0.21 : 0.16,
+      midAlpha: isDark ? 0.085 : 0.06,
+    );
+
+    // 4. 顶栏区域柔和水平天光带（为顶栏胶囊提供清晰边缘亮度阶跃）。
+    final topSheenHeight = math.min(topZone * 1.25, h * 0.26);
+    final topSheenRect = Rect.fromLTWH(0, 0, w, topSheenHeight);
+    canvas.drawRect(
+      topSheenRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: isDark ? 0.05 : 0.28),
+            warmPrimary.withValues(alpha: isDark ? 0.02 : 0.015),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(topSheenRect),
+    );
+
+    // 5. 底栏左侧光晕（覆盖播放条左侧圆弧与播控组下方）。
+    _drawRadialGlow(
+      canvas,
+      size,
+      center: Offset(w * (0.20 + shiftX * 0.6), h - 34),
+      radius: math.max(w * 0.36, 280.0),
+      color: warmSecondary,
+      peakAlpha: isDark ? 0.24 : 0.18,
+      midAlpha: isDark ? 0.10 : 0.07,
+    );
+
+    // 6. 底栏右侧光晕（覆盖桌面端音量/队列区与移动端下一首下方）。
+    _drawRadialGlow(
+      canvas,
+      size,
+      center: Offset(w * (0.82 - shiftX * 0.6), h - 28),
+      radius: math.max(w * 0.34, 260.0),
+      color: warmPrimary,
+      peakAlpha: isDark ? 0.24 : 0.185,
+      midAlpha: isDark ? 0.10 : 0.075,
+    );
+
+    // 7. 底栏背后横贯长胶囊的暖色地平过渡带（消除底部 112px 平底留白）。
+    final bottomBandHeight = math.min(172.0, h * 0.28);
+    final bottomBandRect = Rect.fromLTWH(
+      0,
+      h - bottomBandHeight,
+      w,
+      bottomBandHeight,
+    );
+    canvas.drawRect(
+      bottomBandRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            warmTertiary.withValues(alpha: isDark ? 0.085 : 0.06),
+            warmPrimary.withValues(alpha: isDark ? 0.17 : 0.125),
+            anchorTerracotta.withValues(alpha: isDark ? 0.12 : 0.09),
+          ],
+          stops: const [0.0, 0.42, 0.82, 1.0],
+        ).createShader(bottomBandRect),
+    );
+
+    final bottomCoreRect = Rect.fromCenter(
+      center: Offset(w * 0.5, h - 24),
+      width: math.min(w * 0.74, 840.0),
+      height: math.min(112.0, h * 0.2),
+    );
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            warmPrimary.withValues(alpha: isDark ? 0.16 : 0.11),
+            warmSecondary.withValues(alpha: isDark ? 0.06 : 0.04),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(bottomCoreRect),
+    );
+  }
+
+  void _drawRadialGlow(
+    Canvas canvas,
+    Size size, {
+    required Offset center,
+    required double radius,
+    required Color color,
+    required double peakAlpha,
+    required double midAlpha,
+  }) {
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: peakAlpha),
+            color.withValues(alpha: midAlpha),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.48, 1.0],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WorkspaceAmbientBackdropPainter oldDelegate) {
+    return oldDelegate.enabled != enabled ||
+        oldDelegate.toneSeed != toneSeed ||
+        (oldDelegate.topZoneHeight - topZoneHeight).abs() > 0.5 ||
+        oldDelegate.palette.isDark != palette.isDark ||
+        oldDelegate.palette.canvas != palette.canvas ||
+        oldDelegate.palette.accent != palette.accent ||
+        oldDelegate.palette.accentId != palette.accentId;
   }
 }

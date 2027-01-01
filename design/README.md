@@ -7,21 +7,34 @@
 - **整体调性**：融合 Material Design 3（清晰层级与触控反馈）与 Apple Liquid Glass 光学材质，兼顾 Apple Music 的视觉优先卡片质感与沉浸播放体验。
 - **画布与色彩**：
   - 内容画布保持克制的纯中性灰（深色 `#1F1F1F` / 浅色 `#F5F5F7`），不做廉价大面积渐变或正文列表背景模糊；
-  - 强调色提供 **网易云红（`#EC4141`）** 与 **陶土橙（`#D97757`）**，接入 MD3 色彩角色；
+  - 强调色提供 **网易云红（`#EC4141`）** 与 **陶土橙（`#D97757`）**，接入 MD3 色彩角色；环境氛围底严格限定在中性灰 + 暖陶土/杏砂/暖赭色域内，**严禁蓝紫渐变或花哨装饰色块**；
   - 字体按平台适配：Windows 统一 `Segoe UI` + `Microsoft YaHei UI` / `Microsoft YaHei` 回退栈，macOS 走系统字体 + `PingFang SC` 回退，Android 保持系统无衬线体。
 - **全局胶囊按钮规范**：
   - 所有操作按钮（`FilledButton` / `OutlinedButton` / `TextButton` / `ElevatedButton`）、筛选 Chip、分类入口、分段切换器、输入框、更新提示条与悬浮播放栏统一采用**两头半圆胶囊型**（`StadiumBorder` / `BorderRadius.circular(999)`）；
   - 仅专辑封面、歌单卡片、分组面板与对话框保留克制圆角（`12–20px`）。
 
-## 2. Liquid Glass 光学层规范
+## 2. 材质三层分层与 Liquid Glass 光学规范
 
-统一封装为 `LiquidGlassSurface`，仅用于浮动功能控件（底部悬浮播放条、顶栏胶囊、队列抽屉与悬浮弹层），不用于滚动正文与曲目列表行：
+材质按视觉层级划分为 **L0 / L1 / L2** 三层，避免在纯平灰底上滥用模糊或嵌套渲染层：
 
-- **光学特征**：高通透基底（降低中心灰雾遮盖），基于胶囊/圆角矩形 SDF 凸透镜曲面法线实现边缘 Snell 折射与曲率带 RGB 棱镜色散，配合纤细锐利镜面高光环边（Specular Rim），不做常驻彩虹描边或光标聚光灯。
-- **三端策略**：
-  - **macOS / Android**：基于 Flutter Impeller 渲染引擎启用自定义 GLSL Fragment Shader（`ui.ImageFilter.shader` + `BackdropFilter`）；
-  - **Windows**：运行时通过 `ui.ImageFilter.isShaderFilterSupported` 探测 Impeller 支持；不可用时自动降级为高通透 `BackdropFilter.blur` + 同款镜面高光描边；
-  - **无障碍兜底**：响应系统“减少透明度 / 高对比度”设置并支持在设置页切换纯色模式。
+- **L0 纯中性实体（Solid / Content Base）**：
+  - 覆盖页面中性灰画布、正文内容卡片、曲目列表行、歌词区与设置分组；
+  - 保持完全实体底色，不施加模糊、折射或半透明叠加；用户切换“纯色模式（`GlassRenderMode.solid`）”或系统开启高对比度时，所有 L1/L2 浮层统一降级为 L0 实体，并关闭背景氛围光晕。
+- **L1 轻磨砂浮层（Frosted Overlay）**：
+  - 用于输入框、轻量分组浮层及无背景纹理宿主场景的 Path 3 降级；
+  - 采用高通透半透基底 + 双向衰减 1.3px 镜面切边高光（Specular Rim）+ 7px 柔和内晕 + 指针追光，不增加额外重背景抓帧。
+- **L2 核心折射液态玻璃（Refractive Liquid Glass）**：
+  - 统一封装为 `LiquidGlassSurface`，仅用于悬浮功能控件（底部悬浮播放条、顶栏返回/搜索/头像/更新胶囊、悬浮队列抽屉与悬浮玻璃图标按钮），绝不用于滚动正文与曲目列表行；
+  - 光学特征：高通透基底（降低中心灰雾遮盖），基于胶囊/圆角矩形 SDF 凸透镜曲面法线实现边缘 Snell 折射与曲率带 7-tap 连续光谱色散，配合纤细锐利镜面高光环边（Specular Rim）与指针追光，不做常驻彩虹描边或光标聚光灯；
+  - **工作区氛围底（折射源）**：`app_workspace.dart` 在 L0 画布与页面正文之间绘制克制的暖陶土/杏砂环境光晕（主要集中在顶栏区与底栏区，中部保持高纯度中性留白，随当前曲目 ID 做确定性相位微调，严禁蓝紫渐变），确保空列表或纯灰卡片页面上方的玻璃仍能呈现清晰折射、边缘色散与切边高光。
+
+- **三端渲染策略**：
+  - **macOS / Android（Impeller）**：Path 1，基于 `ui.ImageFilter.shader` + `BackdropFilter` 零拷贝直连 GLSL，在 paint 阶段按真实 `localToGlobal` 同步物理 rect；
+  - **Windows / Linux（Skia）**：Path 2，通过 `LiquidGlassBackdropHost` 共享实时 GPU 背景纹理快照 + 自定义 FragmentShader 实现同等真折射与色散；
+  - **无背景宿主 / 降级**：Path 3，高通透半透底色 + 双向镜面环边；高对比度或纯色模式走实体兜底。
+- **嵌套 SaveLayer 禁止规则**：
+  - 严禁在 `LiquidGlassSurface` 外层包裹 `Opacity`、`FadeTransition` 或 `ScaleTransition`（如播放条随全屏播放页退让只允许 `Transform.translate` 纯位移；队列抽屉玻璃面板只做 `SlideTransition` 纯位移，淡入动画移入玻璃内部内容，避免嵌套 SaveLayer 造成 Impeller 局部坐标 `impellerDesync` 与 `opacity < 1` 整块发灰）；
+  - 高频变化的内容（播放条进度 tick、抽屉列表滚动）位于玻璃内部并由 `RepaintBoundary` 隔离，避免驱动外层玻璃着色器重复重绘。
 
 ## 3. 动效规范（Emil Kowalski 交互原则）
 
@@ -40,9 +53,12 @@
   - **macOS**：承载红绿灯安全区与全宽拖拽/双击最大化；
   - **Windows**：承载全宽拖拽/双击最大化与右侧原生风格最小化/最大化/关闭三金刚；
   - **Android / 非桌面**：高度为 0。
-- **页面顶栏（位于 `DesktopTitleBar` 下方）**：
+- **页面悬浮顶栏（纳入玻璃背景捕获、可穿透）**：
+  - `_TopBar` 置于 `LiquidGlassBackdropHost.overlays` 的 `_LiquidGlassBackdropScope` 内，通过 `Positioned` 悬浮于页面之上；桌面端仍位于独立 `DesktopTitleBar`（`34px`）下方；
+  - 页面区域延伸至顶栏下方，滚动内容可从悬浮顶栏玻璃胶囊与标题后方穿过并被实时折射；工作区通过 `MediaQuery.padding.top` 向页面暴露顶栏占位高度（桌面 `58px`；移动端为 `状态栏安全区 + 66px`），各二级页首屏滚动顶部 padding 直接使用 `MediaQuery.paddingOf(context).top + 原有间隙`（独立单页测试中 `padding.top = 0` 保持原布局）；
+  - 顶栏标题使用 `IgnorePointer` 透传滚动与点按手势；
   - 左侧：主页标题；进入二级页后切换为返回胶囊（桌面支持 `Esc` 与鼠标侧键返回）；
-  - 右侧：轻量更新提示胶囊（有新版本时）、紧凑搜索胶囊（本地拼音 + 网易云联合搜索）与头像/设置按钮。
+  - 右侧：轻量更新提示胶囊（发现新版本时，浅强调色釉层叠加于真实液态玻璃之上而非实心色块）、紧凑搜索胶囊（本地拼音 + 网易云联合搜索）与头像/设置按钮；所有顶栏胶囊统一采用 `LiquidGlassSurface(variant: pill, elevated: true)`。
 - **视觉优先卡片主页**：
   1. **每日推荐横幅卡片**：未登录网易云时自动折叠不留占位；移动端封面（`104px`）与右侧标题、预览及单行胶囊按钮严格等高齐平，桌面端（`116px`）同步保持紧凑比例；
   2. **网易云歌单封面墙**：响应式圆角封面卡片网格，点击进入详情，支持右键 / 长按菜单操作；
@@ -55,12 +71,14 @@
   - 删去解释实现细节的冗长副标题，仅保留简洁标签与有价值的动态状态（登录态、已索引曲目数、缓存占用、版本更新状态）；
   - 本地音乐目录头部操作与目录列表归属同一子区块，不产生多余横线；多档选项（音质、缓存上限）采用胶囊轻弹窗选择器，避免碎片按钮堆砌。
 
-## 5. 底部悬浮播放栏（对标 Apple Music）
+## 5. 底部悬浮播放栏与队列抽屉（对标 Apple Music）
 
-- **全圆角长胶囊形态**：桌面端（高 `58–60px`、自适应宽 `680–780px`）与移动端（高 `58px`）统一采用 `BorderRadius.circular(999)` 全圆角长胶囊；
+- **全圆角长胶囊形态**：桌面端（高 `60px`，自适应宽 `620–772px` 覆盖常用 `680–780px` 区间）与移动端（高 `58px`，左右外边距 `14px`，动态避让键盘与安全区）统一采用 `BorderRadius.circular(999)` 全圆角长胶囊；
+- **玻璃光学参数**：统一使用 `LiquidGlassSurface(variant: bar, elevated: true, useBackdropTexture: true)`，桌面端 `bevel: 18`（30% 胶囊高度）、水平内边距 `20px`，移动端 `bevel: 17.4`（30% 胶囊高度）；玻璃壳体保留在根层，内部播控内容由 `RepaintBoundary` 隔离，播放进度 tick 不触发外层玻璃着色器重复绘制；
 - **去播放键背景圆盘 + 粗实高对比图标**：桌面端与移动端一律不给播放/暂停键加实体底色圆盘，采用大尺寸粗实矢量图标（深色玻璃纯白、浅色玻璃深炭黑），非激活次级开关保持清晰可见对比度；
-- **桌面端三段式**：左为播控组，中为圆角封面 + 歌名/歌手 + 纤细进度条，右为红心 + 队列抽屉 + 音量；
-- **移动端**：内嵌圆角封面 + 歌名/歌手 + 粗实播放/暂停与下一首 + 贴边纤细进度线，点击展开全屏播放页。
+- **桌面端三段式**：左为播控组，中为圆角封面 + 歌名/歌手 + 纤细进度条，右为红心 + 队列抽屉 + 音量；展开全屏播放页时仅以 `Transform.translate` 退让，不包裹外层 `Opacity`；
+- **移动端**：内嵌圆角封面 + 歌名/歌手 + 粗实播放/暂停与下一首 + 贴边纤细进度线，点击展开全屏播放页；
+- **悬浮队列抽屉**：采用 `LiquidGlassSurface(variant: panel, elevated: true, bevel: 18, useBackdropTexture: true)` 与 `20px` 圆角；玻璃面板本体仅做 `SlideTransition` 纯位移，淡入移置玻璃内部并由 `RepaintBoundary` 隔离，避免外层 `FadeTransition` + `ScaleTransition` 产生嵌套 SaveLayer。
 
 ## 6. 沉浸全屏播放页（对标 Apple Music）
 
