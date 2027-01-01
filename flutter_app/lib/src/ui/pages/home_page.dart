@@ -744,7 +744,7 @@ class _DailyRecommendBanner extends StatelessWidget {
       pressedScale: 0.99,
       child: Material(
         key: const Key('daily-recommend-banner'),
-        color: palette.surface,
+        color: palette.surfaceRaised,
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           onTap: onOpen,
@@ -753,14 +753,6 @@ class _DailyRecommendBanner extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: palette.borderSubtle),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  palette.accent.withValues(alpha: palette.isDark ? 0.16 : 0.10),
-                  palette.surface,
-                ],
-              ),
             ),
             padding: EdgeInsets.all(compact ? 14 : 18),
             child: Row(

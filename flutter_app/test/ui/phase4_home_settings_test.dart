@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
+import 'package:slim_music/src/theme/slim_theme.dart';
 import 'package:slim_music/src/ui/pages/home_page.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -86,6 +88,23 @@ List<LocalTrack> _buildManyLocalAlbums(int albumCount) {
   ];
 }
 
+double _relativeLuminance(Color color) {
+  double linear(double channel) => channel <= 0.03928
+      ? channel / 12.92
+      : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * linear(color.r) +
+      0.7152 * linear(color.g) +
+      0.0722 * linear(color.b);
+}
+
+double _contrastRatio(Color foreground, Color background) {
+  final l1 = _relativeLuminance(foreground);
+  final l2 = _relativeLuminance(background);
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 void main() {
   group('Phase 4.1 每日推荐卡片比例重构', () {
     for (final size in const [Size(390, 844), Size(360, 780)]) {
@@ -138,6 +157,204 @@ void main() {
         await _dispose(tester, runtime);
       });
     }
+  });
+
+  group('Phase 4.1 每日推荐卡片纯灰底样式与对比度', () {
+    for (final appearance in const [
+      ThemeAppearance.dark,
+      ThemeAppearance.light,
+    ]) {
+      for (final size in const [Size(390, 844), Size(1280, 800)]) {
+        final themeLabel = appearance == ThemeAppearance.dark ? '深色' : '浅色';
+        testWidgets(
+          '$themeLabel主题 ${size.width.toInt()}px 下每日推荐为纯灰底无渐变、对比度清晰且无溢出',
+          (tester) async {
+            _setViewport(tester, size);
+            final core = _Phase4CoreApi()
+              ..mockProfile = const Profile(userId: 1, nickname: '听歌人')
+              ..settings = Settings(themeAppearance: appearance);
+            final libraryCore = FakeLibraryCoreApi()
+              ..dailyTracks = [
+                neteaseTrack(1, title: '晴天'),
+                neteaseTrack(2, title: '七里香'),
+                neteaseTrack(3, title: '夜曲'),
+              ];
+            final runtime = await _mount(
+              tester,
+              core: core,
+              libraryCore: libraryCore,
+            );
+
+            final bannerFinder = find.byKey(const Key('daily-recommend-banner'));
+            expect(bannerFinder, findsOneWidget);
+            final bannerContext = tester.element(bannerFinder);
+            final palette = bannerContext.palette;
+            final material = tester.widget<Material>(bannerFinder);
+            final bg = material.color;
+
+            // 纯灰底：使用 SlimPalette.surfaceRaised 中性灰，明暗主题分别与画布区分
+            expect(bg, palette.surfaceRaised);
+            expect(bg, isNot(palette.canvas));
+            expect(palette.isDark, appearance == ThemeAppearance.dark);
+            if (appearance == ThemeAppearance.light) {
+              expect(bg, isNot(const Color(0xFFFFFFFF)));
+            }
+            final channelSpread =
+                [bg!.r, bg.g, bg.b].reduce(math.max) -
+                [bg.r, bg.g, bg.b].reduce(math.min);
+            expect(channelSpread, lessThan(0.05));
+
+            // 卡片背景装饰不含线性/径向/扫描渐变，保留圆角与边框
+            final cardContainer = tester.widget<Container>(
+              find
+                  .descendant(
+                    of: bannerFinder,
+                    matching: find.byType(Container),
+                  )
+                  .first,
+            );
+            final decoration = cardContainer.decoration as BoxDecoration;
+            expect(decoration.gradient, isNull);
+            expect(decoration.gradient, isNot(isA<LinearGradient>()));
+            expect(decoration.gradient, isNot(isA<RadialGradient>()));
+            expect(decoration.gradient, isNot(isA<SweepGradient>()));
+            expect(decoration.borderRadius, BorderRadius.circular(20));
+            expect(decoration.border, isNotNull);
+
+            // 卡片内部所有装饰框均无渐变
+            final decoratedBoxes = tester.widgetList<DecoratedBox>(
+              find.descendant(
+                of: bannerFinder,
+                matching: find.byType(DecoratedBox),
+              ),
+            );
+            for (final box in decoratedBoxes) {
+              final deco = box.decoration;
+              if (deco is BoxDecoration) {
+                expect(deco.gradient, isNull);
+              }
+            }
+
+            // 标题与副标题在纯灰底上满足 WCAG AA 正文对比度（>= 4.5）
+            final titleText = tester.widget<Text>(find.text('每日推荐'));
+            expect(titleText.style?.color, palette.textPrimary);
+            expect(
+              _contrastRatio(titleText.style!.color!, bg),
+              greaterThanOrEqualTo(4.5),
+            );
+
+            final subtitleText = tester.widget<Text>(
+              find.text('晴天 · 七里香 · 夜曲'),
+            );
+            expect(subtitleText.style?.color, palette.textSecondary);
+            expect(
+              _contrastRatio(subtitleText.style!.color!, bg),
+              greaterThanOrEqualTo(4.5),
+            );
+
+            // 操作按钮保持主题色可读性
+            final theme = Theme.of(bannerContext);
+            final playBtn = tester.widget<FilledButton>(
+              find.byKey(const Key('daily-play-all-btn')),
+            );
+            final openBtn = tester.widget<OutlinedButton>(
+              find.byKey(const Key('daily-open-list-btn')),
+            );
+            final playBg =
+                playBtn.style?.backgroundColor?.resolve(const <WidgetState>{}) ??
+                theme.filledButtonTheme.style?.backgroundColor?.resolve(
+                  const <WidgetState>{},
+                );
+            final playFg =
+                playBtn.style?.foregroundColor?.resolve(const <WidgetState>{}) ??
+                theme.filledButtonTheme.style?.foregroundColor?.resolve(
+                  const <WidgetState>{},
+                );
+            expect(playBg, palette.accent);
+            expect(playFg, palette.onAccent);
+
+            final openFg =
+                openBtn.style?.foregroundColor?.resolve(const <WidgetState>{}) ??
+                theme.outlinedButtonTheme.style?.foregroundColor?.resolve(
+                  const <WidgetState>{},
+                );
+            expect(openFg, palette.textPrimary);
+            expect(_contrastRatio(openFg!, bg), greaterThanOrEqualTo(4.5));
+
+            // 操作按钮位于卡片内且无布局溢出
+            final bannerRect = tester.getRect(bannerFinder);
+            final playRect = tester.getRect(
+              find.byKey(const Key('daily-play-all-btn')),
+            );
+            final openRect = tester.getRect(
+              find.byKey(const Key('daily-open-list-btn')),
+            );
+            expect(bannerRect.contains(playRect.center), isTrue);
+            expect(bannerRect.contains(openRect.center), isTrue);
+            expect(tester.takeException(), isNull);
+
+            await _dispose(tester, runtime);
+          },
+        );
+      }
+    }
+
+    testWidgets('每日推荐纯灰底卡片未登录自动折叠，已登录点击进入详情页并可返回', (
+      tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 800));
+
+      // 未登录时自动折叠，不展示每日推荐卡片
+      final loggedOutCore = _Phase4CoreApi()..mockProfile = null;
+      final loggedOutRuntime = await _mount(
+        tester,
+        core: loggedOutCore,
+        libraryCore: FakeLibraryCoreApi(),
+      );
+      expect(find.byKey(const Key('daily-recommend-banner')), findsNothing);
+      await _dispose(tester, loggedOutRuntime);
+
+      // 已登录点击每日推荐卡片主体进入详情页，返回后仍保持纯灰底无渐变
+      final loggedInCore = _Phase4CoreApi()
+        ..mockProfile = const Profile(userId: 1, nickname: '听歌人')
+        ..settings = const Settings(themeAppearance: ThemeAppearance.dark);
+      final loggedInLibrary = FakeLibraryCoreApi()
+        ..dailyTracks = [neteaseTrack(1, title: '晴天')];
+      final loggedInRuntime = await _mount(
+        tester,
+        core: loggedInCore,
+        libraryCore: loggedInLibrary,
+      );
+
+      final bannerFinder = find.byKey(const Key('daily-recommend-banner'));
+      expect(bannerFinder, findsOneWidget);
+
+      await tester.tap(
+        find.descendant(of: bannerFinder, matching: find.text('每日推荐')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('topbar-back-button')), findsOneWidget);
+      expect(find.text('晴天'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('topbar-back-button')));
+      await tester.pumpAndSettle();
+      expect(bannerFinder, findsOneWidget);
+      final bannerContext = tester.element(bannerFinder);
+      final palette = bannerContext.palette;
+      expect(
+        tester.widget<Material>(bannerFinder).color,
+        palette.surfaceRaised,
+      );
+      final returnedCard = tester.widget<Container>(
+        find
+            .descendant(of: bannerFinder, matching: find.byType(Container))
+            .first,
+      );
+      expect((returnedCard.decoration as BoxDecoration).gradient, isNull);
+      expect(tester.takeException(), isNull);
+
+      await _dispose(tester, loggedInRuntime);
+    });
   });
 
   group('Phase 4.2 首页本地音乐方案 A 与专属本地曲库二级页', () {
