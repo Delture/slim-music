@@ -866,4 +866,102 @@ void main() {
       expect(item['referer'], 'https://music.163.com/');
     }
   });
+
+  group('统一封面缓存档位', () {
+    test('缩略图尺寸收敛到 300 档，大图与 preferLarge 收敛到 640 档', () {
+      for (final logical in <double>[40, 46, 64, 120, 199]) {
+        expect(
+          coverArtCacheBucketPx(logicalSize: logical),
+          kCoverArtThumbCachePx,
+        );
+      }
+      for (final logical in <double>[200, 240, 378, 930]) {
+        expect(
+          coverArtCacheBucketPx(logicalSize: logical),
+          kCoverArtLargeCachePx,
+        );
+      }
+      expect(
+        coverArtCacheBucketPx(logicalSize: 46, preferLarge: true),
+        kCoverArtLargeCachePx,
+      );
+    });
+
+    test('同曲不同缩略尺寸共享同一 ImageProvider 缓存键', () {
+      const url = 'https://p1.music.126.net/abc==/1.jpg?param=200y200';
+      final a = buildCoverArtImageProvider(url, logicalSize: 46);
+      final b = buildCoverArtImageProvider(url, logicalSize: 42);
+      final c = buildCoverArtImageProvider(url, logicalSize: 64);
+      final d = buildCoverArtImageProvider(url, logicalSize: 930);
+      final e = buildCoverArtImageProvider(
+        url,
+        logicalSize: 46,
+        preferLarge: true,
+      );
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      expect(a, c);
+      expect(a, isNot(d));
+      expect(d, e);
+
+      expect(a, isA<ResizeImage>());
+      final thumb = a as ResizeImage;
+      expect(thumb.width, kCoverArtThumbCachePx);
+      expect(thumb.height, kCoverArtThumbCachePx);
+      final large = d as ResizeImage;
+      expect(large.width, kCoverArtLargeCachePx);
+      expect(large.height, kCoverArtLargeCachePx);
+
+      // 底层网络图片同步收敛到 300y300 / 640y640
+      final thumbInner = thumb.imageProvider as CoverNetworkImage;
+      expect(thumbInner.url, contains('param=300y300'));
+      final largeInner = large.imageProvider as CoverNetworkImage;
+      expect(largeInner.url, contains('param=640y640'));
+    });
+
+    testWidgets('同曲多尺寸缩略图仅发起一次网络请求，大图独立使用 640 档', (tester) async {
+      const source =
+          'https://p1.music.126.net/shared_cache.jpg?param=200y200';
+      await tester.pumpWidget(
+        _host(
+          const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              CoverArt(source: source, size: 46),
+              CoverArt(source: source, size: 42),
+              CoverArt(source: source, size: 64),
+            ],
+          ),
+        ),
+      );
+      await _pumpFrames(tester, rounds: 10);
+
+      expect(_httpState!.requests, hasLength(1));
+      expect(
+        _httpState!.requests.single.uri.toString(),
+        'https://p1.music.126.net/shared_cache.jpg?param=300y300',
+      );
+      expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+
+      await tester.pumpWidget(
+        _host(
+          const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              CoverArt(source: source, size: 46),
+              CoverArt(source: source, size: 240),
+            ],
+          ),
+        ),
+      );
+      await _pumpFrames(tester, rounds: 10);
+
+      expect(_httpState!.requests, hasLength(2));
+      expect(
+        _httpState!.requests.last.uri.toString(),
+        'https://p1.music.126.net/shared_cache.jpg?param=640y640',
+      );
+      expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+    });
+  });
 }

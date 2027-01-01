@@ -1,6 +1,32 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 
 import '../domain/models.dart';
+
+/// 结构变更时一次性冻结的不可变列表；[PlaybackState.copyWith] 复用未变更引用，
+/// 避免每次进度/状态更新重新拷贝包装 O(N) 列表。
+class _FrozenTrackList extends UnmodifiableListView<Track> {
+  _FrozenTrackList(List<Track> source)
+      : super(List<Track>.of(source, growable: false));
+}
+
+class _FrozenOrderList extends UnmodifiableListView<int> {
+  _FrozenOrderList(List<int> source)
+      : super(List<int>.of(source, growable: false));
+}
+
+List<Track> _freezeTracks(List<Track> source) {
+  if (source is _FrozenTrackList) return source;
+  if (source.isEmpty) return const <Track>[];
+  return _FrozenTrackList(source);
+}
+
+List<int> _freezeOrder(List<int> source) {
+  if (source is _FrozenOrderList) return source;
+  if (source.isEmpty) return const <int>[];
+  return _FrozenOrderList(source);
+}
 
 /// 播放器对外不可变状态快照。
 @immutable
@@ -18,8 +44,24 @@ class PlaybackState {
     required this.duration,
     required this.volume,
     required this.error,
-  })  : queue = List<Track>.unmodifiable(queue),
-        order = List<int>.unmodifiable(order);
+  })  : queue = _freezeTracks(queue),
+        order = _freezeOrder(order);
+
+  /// 内部构造：入参列表已通过 [_freezeTracks] / [_freezeOrder] 冻结。
+  PlaybackState._({
+    required this.queue,
+    required this.order,
+    required this.pos,
+    required this.playing,
+    required this.loading,
+    required this.buffering,
+    required this.shuffle,
+    required this.repeat,
+    required this.position,
+    required this.duration,
+    required this.volume,
+    required this.error,
+  });
 
   final List<Track> queue;
 
@@ -60,9 +102,9 @@ class PlaybackState {
     double? volume,
     String? error,
   }) {
-    return PlaybackState(
-      queue: queue ?? this.queue,
-      order: order ?? this.order,
+    return PlaybackState._(
+      queue: queue == null ? this.queue : _freezeTracks(queue),
+      order: order == null ? this.order : _freezeOrder(order),
       pos: pos ?? this.pos,
       playing: playing ?? this.playing,
       loading: loading ?? this.loading,
@@ -94,19 +136,21 @@ class PlaybackState {
         other.error == error;
   }
 
+  late final int _hashCode = Object.hash(
+    Object.hashAll(queue),
+    Object.hashAll(order),
+    pos,
+    playing,
+    loading,
+    buffering,
+    shuffle,
+    repeat,
+    position,
+    duration,
+    volume,
+    error,
+  );
+
   @override
-  int get hashCode => Object.hash(
-        Object.hashAll(queue),
-        Object.hashAll(order),
-        pos,
-        playing,
-        loading,
-        buffering,
-        shuffle,
-        repeat,
-        position,
-        duration,
-        volume,
-        error,
-      );
+  int get hashCode => _hashCode;
 }

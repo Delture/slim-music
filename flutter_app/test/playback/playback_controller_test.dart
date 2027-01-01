@@ -7,6 +7,7 @@ import 'package:slim_music/src/audio/audio_backend.dart';
 import 'package:slim_music/src/core/core_api.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/playback/playback_controller.dart';
+import 'package:slim_music/src/playback/playback_state.dart';
 
 import 'support/fakes.dart';
 
@@ -1611,6 +1612,104 @@ void main() {
         expect(env.controller.state.playing, isTrue);
         env.disposeInside(fake);
       });
+    });
+  });
+
+  group('进度轻量通知与状态列表复用', () {
+    test('positionListenable 独立更新进度且不触发主 state 广播，seek 同步两者', () {
+      fakeAsync((fake) {
+        final env = TestEnv();
+        final a = localTrack('a', title: 'A', durationMs: 200000);
+        env.controller.playList([a], startIndex: 0);
+        settle(fake);
+
+        var mainNotifications = 0;
+        void onMain() => mainNotifications++;
+        env.controller.addListener(onMain);
+
+        final observed = <Duration>[];
+        void onPosition() =>
+            observed.add(env.controller.positionListenable.value);
+        env.controller.positionListenable.addListener(onPosition);
+
+        final h1 = env.audio.handles[0];
+        h1.emitPosition(const Duration(seconds: 42));
+        expect(env.controller.state.position, const Duration(seconds: 42));
+        expect(
+          env.controller.positionListenable.value,
+          const Duration(seconds: 42),
+        );
+        expect(observed, <Duration>[const Duration(seconds: 42)]);
+        expect(mainNotifications, 0);
+
+        // 同一进度重复回调不重复通知
+        h1.emitPosition(const Duration(seconds: 42));
+        expect(observed, <Duration>[const Duration(seconds: 42)]);
+        expect(mainNotifications, 0);
+
+        unawaited(env.controller.seek(const Duration(seconds: 12)));
+        settle(fake);
+        expect(env.controller.state.position, const Duration(seconds: 12));
+        expect(
+          env.controller.positionListenable.value,
+          const Duration(seconds: 12),
+        );
+        expect(observed, <Duration>[
+          const Duration(seconds: 42),
+          const Duration(seconds: 12),
+        ]);
+        expect(mainNotifications, 0);
+
+        // 结构性状态变更仍走主导播通知，且同步 positionListenable
+        unawaited(env.controller.pause());
+        settle(fake);
+        expect(mainNotifications, greaterThan(0));
+
+        env.controller.removeListener(onMain);
+        env.controller.positionListenable.removeListener(onPosition);
+        env.disposeInside(fake);
+      });
+    });
+
+    test('PlaybackState.copyWith 仅改进度时复用冻结的 queue/order 引用', () {
+      final a = localTrack('a', title: 'A', durationMs: 200000);
+      final b = localTrack('b', title: 'B', durationMs: 300000);
+      final queueInput = <Track>[a, b];
+      final orderInput = <int>[1, 0];
+      final state = PlaybackState(
+        queue: queueInput,
+        order: orderInput,
+        pos: 0,
+        playing: true,
+        loading: false,
+        buffering: false,
+        shuffle: true,
+        repeat: RepeatMode.off,
+        position: Duration.zero,
+        duration: const Duration(seconds: 300),
+        volume: 0.8,
+        error: '',
+      );
+      // 冻结列表不受入参后续修改影响，且保持只读
+      queueInput.clear();
+      orderInput.clear();
+      expect(state.queue, hasLength(2));
+      expect(state.order, <int>[1, 0]);
+      expect(() => state.queue.add(a), throwsUnsupportedError);
+      expect(() => state.order[0] = 0, throwsUnsupportedError);
+
+      final ticked = state.copyWith(position: const Duration(seconds: 15));
+      expect(identical(ticked.queue, state.queue), isTrue);
+      expect(identical(ticked.order, state.order), isTrue);
+      expect(ticked.position, const Duration(seconds: 15));
+      expect(ticked == state, isFalse);
+      expect(ticked.hashCode, isNot(state.hashCode));
+
+      final same = state.copyWith(position: state.position);
+      expect(same, state);
+      expect(same.hashCode, state.hashCode);
+      expect(identical(same.queue, state.queue), isTrue);
+      expect(identical(same.order, state.order), isTrue);
     });
   });
 }

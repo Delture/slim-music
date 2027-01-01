@@ -448,6 +448,64 @@ CoverNetworkImage buildCoverNetworkImage(
   );
 }
 
+/// 统一封面解码缓存档位：缩略图 300px（匹配网易云 `300y300`）与大图 640px（匹配 `640y640`）。
+///
+/// 同一封面在首页卡片、悬浮播放栏、全屏封面、顶部曲目条与氛围背景间共享同一缓存键，
+/// 避免各组件按 `size * dpr` 生成 64/126/138/378/930 等不同 `ResizeImage` 尺寸
+/// 导致同一 URL 重复下载与解码。
+const int kCoverArtThumbCachePx = 300;
+const int kCoverArtLargeCachePx = 640;
+
+/// 是否使用大图档（显式 [preferLarge] 或逻辑尺寸 >= 200）。
+bool coverArtPrefersLarge({
+  required double logicalSize,
+  bool preferLarge = false,
+}) {
+  return preferLarge || logicalSize >= 200;
+}
+
+/// 解析统一后的封面解码缓存像素档位。
+int coverArtCacheBucketPx({
+  required double logicalSize,
+  bool preferLarge = false,
+}) {
+  return coverArtPrefersLarge(logicalSize: logicalSize, preferLarge: preferLarge)
+      ? kCoverArtLargeCachePx
+      : kCoverArtThumbCachePx;
+}
+
+/// 构建跨组件共享缓存键的封面 [ImageProvider]：
+/// 网络 URL 使用带候选节点回退与网易云请求头的 [CoverNetworkImage]，
+/// 本地文件使用 [FileImage]，并统一收敛到 [kCoverArtThumbCachePx] /
+/// [kCoverArtLargeCachePx] 两档 [ResizeImage] 缓存键。
+ImageProvider buildCoverArtImageProvider(
+  String source, {
+  required double logicalSize,
+  bool preferLarge = false,
+}) {
+  final raw = source.trim();
+  final large = coverArtPrefersLarge(
+    logicalSize: logicalSize,
+    preferLarge: preferLarge,
+  );
+  final bucket = large ? kCoverArtLargeCachePx : kCoverArtThumbCachePx;
+  final primary = resolveCoverArtUrls(raw, preferLarge: large).primary;
+  final isNetwork =
+      primary.startsWith('http://') || primary.startsWith('https://');
+  if (isNetwork) {
+    return ResizeImage.resizeIfNeeded(
+      bucket,
+      bucket,
+      buildCoverNetworkImage(raw, preferLarge: large),
+    );
+  }
+  return ResizeImage.resizeIfNeeded(
+    bucket,
+    bucket,
+    FileImage(File(raw)),
+  );
+}
+
 /// 统一圆角封面组件：兼容网络 URL 与本地文件绝对路径，失败/缺失时展示克制音符占位。
 class CoverArt extends StatefulWidget {
   const CoverArt({
@@ -485,7 +543,10 @@ class _CoverArtState extends State<CoverArt> {
   bool _lockScheduled = false;
   ImageProvider? _activeProvider;
 
-  bool get _large => widget.preferLarge || widget.size >= 200;
+  bool get _large => coverArtPrefersLarge(
+    logicalSize: widget.size,
+    preferLarge: widget.preferLarge,
+  );
 
   static String? _normalizedSource(String? value) {
     final trimmed = value?.trim();
@@ -498,7 +559,11 @@ class _CoverArtState extends State<CoverArt> {
     final sourceChanged =
         _normalizedSource(oldWidget.source) != _normalizedSource(widget.source);
     final largeChanged =
-        (oldWidget.preferLarge || oldWidget.size >= 200) != _large;
+        coverArtPrefersLarge(
+          logicalSize: oldWidget.size,
+          preferLarge: oldWidget.preferLarge,
+        ) !=
+        _large;
     final retryChanged = oldWidget.retryToken != widget.retryToken;
     if (sourceChanged || largeChanged || retryChanged) {
       if (retryChanged && _lockedPlaceholder && _activeProvider != null) {
@@ -517,10 +582,8 @@ class _CoverArtState extends State<CoverArt> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final cachePx = (widget.size * dpr).round().clamp(48, 1024);
 
-    Widget inner = _buildImage(palette, cachePx);
+    Widget inner = _buildImage(palette);
     inner = ClipRRect(
       borderRadius: BorderRadius.circular(widget.borderRadius),
       child: SizedBox(
@@ -593,13 +656,17 @@ class _CoverArtState extends State<CoverArt> {
     );
   }
 
-  Widget _buildImage(SlimPalette palette, int cachePx) {
+  Widget _buildImage(SlimPalette palette) {
     final raw = widget.source?.trim();
     if (raw == null || raw.isEmpty) {
       _activeProvider = null;
       return _placeholder(palette);
     }
 
+    final cachePx = coverArtCacheBucketPx(
+      logicalSize: widget.size,
+      preferLarge: _large,
+    );
     final primary = resolveCoverArtUrls(raw, preferLarge: _large).primary;
     final isNetwork =
         primary.startsWith('http://') || primary.startsWith('https://');
@@ -628,10 +695,10 @@ class _CoverArtState extends State<CoverArt> {
       return _placeholder(palette);
     }
 
-    final provider = ResizeImage.resizeIfNeeded(
-      cachePx,
-      cachePx,
-      buildCoverNetworkImage(raw, preferLarge: _large),
+    final provider = buildCoverArtImageProvider(
+      raw,
+      logicalSize: widget.size,
+      preferLarge: _large,
     );
     _activeProvider = provider;
     final generation = _requestGeneration;

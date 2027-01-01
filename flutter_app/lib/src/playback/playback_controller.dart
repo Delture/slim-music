@@ -74,6 +74,30 @@ class PlaybackController extends ChangeNotifier {
   PlaybackState _state;
   PlaybackState get state => _state;
 
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(
+    Duration.zero,
+  );
+
+  /// 轻量进度监听：仅 `position` 变化时通知，不触发主 [ChangeNotifier] 全量广播，
+  /// 用于进度条、时间文本与歌词高亮，避免 4–10Hz 进度回调导致整页重建。
+  ValueListenable<Duration> get positionListenable => _positionNotifier;
+
+  void _syncPositionNotifier(Duration position) {
+    if (_positionNotifier.value != position) {
+      _positionNotifier.value = position;
+    }
+  }
+
+  void _updatePositionOnly(Duration position) {
+    if (_disposed) return;
+    if (_state.position == position) {
+      _syncPositionNotifier(position);
+      return;
+    }
+    _state = _state.copyWith(position: position);
+    _syncPositionNotifier(position);
+  }
+
   int _userIntentVersion = 0;
 
   /// 用户 / 外部主动操作版本号；焦点暂停与恢复不递增。
@@ -164,6 +188,7 @@ class PlaybackController extends ChangeNotifier {
       volume: volume,
       error: error,
     );
+    _syncPositionNotifier(_state.position);
     notifyListeners();
   }
 
@@ -240,8 +265,8 @@ class PlaybackController extends ChangeNotifier {
 
   void _applyDisplayedQueue(List<Track> list, int pos) {
     _updateState(
-      queue: List<Track>.unmodifiable(list),
-      order: List<int>.unmodifiable(List<int>.generate(list.length, (i) => i)),
+      queue: list,
+      order: List<int>.generate(list.length, (i) => i),
       pos: pos,
     );
   }
@@ -264,8 +289,8 @@ class PlaybackController extends ChangeNotifier {
     );
     final target = copy[computed.order[computed.pos]];
     _updateState(
-      queue: List<Track>.unmodifiable(copy),
-      order: List<int>.unmodifiable(computed.order),
+      queue: copy,
+      order: computed.order,
       pos: computed.pos,
     );
     _stopCurrentBeforeTrackSwitch(target);
@@ -284,8 +309,8 @@ class PlaybackController extends ChangeNotifier {
     if (_state.pos < 0) {
       _userIntentVersion++;
       _updateState(
-        queue: List<Track>.unmodifiable(newQueue),
-        order: List<int>.unmodifiable(newOrder),
+        queue: newQueue,
+        order: newOrder,
         pos: newOrder.length - 1,
         playing: false,
         buffering: false,
@@ -298,8 +323,8 @@ class PlaybackController extends ChangeNotifier {
       return;
     }
     _updateState(
-      queue: List<Track>.unmodifiable(newQueue),
-      order: List<int>.unmodifiable(newOrder),
+      queue: newQueue,
+      order: newOrder,
     );
     _log('enqueue', {'id': track.id, 'queueLen': newQueue.length});
     _maybePrefetchNext(force: true);
@@ -376,7 +401,7 @@ class PlaybackController extends ChangeNotifier {
     );
     _updateState(
       shuffle: nextShuffle,
-      order: List<int>.unmodifiable(computed.order),
+      order: computed.order,
       pos: computed.pos,
     );
     _onPrefsChanged(shuffle: nextShuffle);
@@ -433,7 +458,7 @@ class PlaybackController extends ChangeNotifier {
   Future<void> _seekInternal(Duration position) async {
     if (_disposed) return;
     final target = position.isNegative ? Duration.zero : position;
-    _updateState(position: target);
+    _updatePositionOnly(target);
     _lastTickPosition = target;
     final handle = _handle;
     if (handle != null) {
@@ -574,7 +599,7 @@ class PlaybackController extends ChangeNotifier {
       final cur = _state.current;
       final handle = _handle;
       if (cur != null && handle != null && _loadedId == cur.id) {
-        _updateState(position: Duration.zero);
+        _updatePositionOnly(Duration.zero);
         _lastTickPosition = Duration.zero;
         _armStallWatch();
         _runAsync(() async {
@@ -988,7 +1013,7 @@ class PlaybackController extends ChangeNotifier {
         }
       case AudioPositionChanged(:final position):
         final advanced = position > _lastTickPosition;
-        _updateState(position: position);
+        _updatePositionOnly(position);
         if (advanced) {
           _recoverAttempts = 0;
           _lastTickPosition = position;
@@ -1356,8 +1381,8 @@ class PlaybackController extends ChangeNotifier {
       );
       if (restored == null) return;
       _updateState(
-        queue: List<Track>.unmodifiable(restored.queue),
-        order: List<int>.unmodifiable(restored.order),
+        queue: restored.queue,
+        order: restored.order,
         pos: restored.pos,
       );
       final cur = _state.current;
@@ -1448,6 +1473,7 @@ class PlaybackController extends ChangeNotifier {
     } catch (_) {
       // 释放阶段异常忽略。
     }
+    _positionNotifier.dispose();
     super.dispose();
   }
 }

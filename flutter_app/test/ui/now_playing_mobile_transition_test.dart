@@ -487,4 +487,78 @@ void main() {
 
     await _disposeShell(tester, runtime);
   });
+
+  testWidgets('切封面↔歌词期间主舞台高度恒定、不重复下载封面且长歌词自动定位当前行', (
+    tester,
+  ) async {
+    final track = _coverTrack(904, '长歌词定位曲');
+    final core = _TransitionCoreApi()
+      ..session = PlaybackSession(
+        queue: [track],
+        order: const [0],
+        pos: 0,
+        currentTime: const Duration(seconds: 82),
+        wasPlaying: false,
+      );
+    core.lyrics[904] = LyricPayload(
+      lines: [
+        for (var i = 0; i < 30; i++)
+          LyricLine(
+            time: Duration(seconds: i * 4),
+            text: '第${i + 1}行性能压测中文歌词',
+            translation: i.isEven ? 'Translation line ${i + 1}' : null,
+          ),
+      ],
+      raw: '',
+    );
+
+    final runtime = await _mountMobileNowPlaying(
+      tester,
+      core: core,
+      openTitle: '长歌词定位曲',
+    );
+
+    final stageFinder = find.byKey(const ValueKey<String>('np-mobile-stage'));
+    expect(stageFinder, findsOneWidget);
+    final coverStageHeight = tester.getSize(stageFinder).height;
+    expect(coverStageHeight, greaterThan(200));
+
+    // 打开播放页后封面与氛围层收敛到缩略图/大图两档（最多 2 次请求）
+    expect(httpState.requests, isNotEmpty);
+    final requestsAtCover = httpState.requests.length;
+    expect(requestsAtCover, lessThanOrEqualTo(2));
+
+    await tester.tap(find.byKey(_toggleKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.getSize(stageFinder).height, coverStageHeight);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.getSize(stageFinder).height, coverStageHeight);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(stageFinder).height, coverStageHeight);
+    expect(find.byKey(_mobileLyricsKey), findsOneWidget);
+    expect(find.byKey(_mobileCoverKey), findsNothing);
+    // 歌词页复用同一封面缩略图档位，不再重复发起网络请求
+    expect(httpState.requests.length, requestsAtCover);
+
+    // 82s 对应第 21 行：长歌词列表自动定位到中部而非停在顶部
+    final lyricsList = find.byKey(const Key('now-playing-lyrics-list'));
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(of: lyricsList, matching: find.byType(Scrollable)),
+    );
+    expect(scrollable.position.pixels, greaterThan(0));
+    expect(find.text('第21行性能压测中文歌词'), findsOneWidget);
+
+    await tester.tap(find.byKey(_lyricsHeaderKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.getSize(stageFinder).height, coverStageHeight);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(stageFinder).height, coverStageHeight);
+    expect(find.byKey(_mobileCoverKey), findsOneWidget);
+    expect(httpState.requests.length, requestsAtCover);
+    expect(tester.takeException(), isNull);
+
+    await _disposeShell(tester, runtime);
+  });
 }

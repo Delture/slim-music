@@ -69,6 +69,7 @@ class SystemMediaSync {
     );
     _lastUserIntentVersion = _playback.userIntentVersion;
     _playback.addListener(_onPlaybackChanged);
+    _playback.positionListenable.addListener(_onPlaybackChanged);
     _onPlaybackChanged();
   }
 
@@ -79,6 +80,7 @@ class SystemMediaSync {
     _detached = true;
     if (wasStarted) {
       _playback.removeListener(_onPlaybackChanged);
+      _playback.positionListenable.removeListener(_onPlaybackChanged);
     }
     _positionTimer?.cancel();
     _positionTimer = null;
