@@ -279,23 +279,36 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  ButtonStyle _compactFilledStyle() => FilledButton.styleFrom(
-    shape: const StadiumBorder(),
-    minimumSize: const Size(0, 34),
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    visualDensity: VisualDensity.compact,
-    textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-  );
+  ButtonStyle _compactFilledStyle(BuildContext context) {
+    final palette = context.palette;
+    final base = Theme.of(context).textTheme.labelLarge ?? const TextStyle();
+    return FilledButton.styleFrom(
+      shape: const StadiumBorder(),
+      minimumSize: const Size(0, 34),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      textStyle: base.copyWith(
+        fontSize: 12.5,
+        fontWeight: palette.uiButtonWeight,
+      ),
+    );
+  }
 
-  ButtonStyle _compactOutlinedStyle() => OutlinedButton.styleFrom(
-    shape: const StadiumBorder(),
-    minimumSize: const Size(0, 34),
-    padding: const EdgeInsets.symmetric(horizontal: 13),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    visualDensity: VisualDensity.compact,
-    textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-  );
+  ButtonStyle _compactOutlinedStyle(BuildContext context) {
+    final base = Theme.of(context).textTheme.labelLarge ?? const TextStyle();
+    return OutlinedButton.styleFrom(
+      shape: const StadiumBorder(),
+      minimumSize: const Size(0, 34),
+      padding: const EdgeInsets.symmetric(horizontal: 13),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      textStyle: base.copyWith(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -366,12 +379,12 @@ class _SettingsPageState extends State<SettingsPage> {
                                   subtitle: profile != null ? '已登录' : '未登录',
                                   trailing: profile != null
                                       ? OutlinedButton(
-                                          style: _compactOutlinedStyle(),
+                                          style: _compactOutlinedStyle(context),
                                           onPressed: _logout,
                                           child: const Text('退出登录'),
                                         )
                                       : FilledButton(
-                                          style: _compactFilledStyle(),
+                                          style: _compactFilledStyle(context),
                                           onPressed: _qrLoading
                                               ? null
                                               : _startQrLogin,
@@ -417,14 +430,16 @@ class _SettingsPageState extends State<SettingsPage> {
                                                       : _qrStatus,
                                                   style: TextStyle(
                                                     fontSize: 13.5,
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight:
+                                                        palette.uiTitleWeight,
                                                     color: palette.textPrimary,
                                                   ),
                                                 ),
                                                 const SizedBox(height: 12),
                                                 OutlinedButton(
-                                                  style:
-                                                      _compactOutlinedStyle(),
+                                                  style: _compactOutlinedStyle(
+                                                    context,
+                                                  ),
                                                   onPressed: () {
                                                     _stopQrPoll();
                                                     setState(() {
@@ -532,7 +547,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     ? '未授权音频读取权限'
                                     : '已索引 ${library.localTracks.length} 首',
                                 trailing: FilledButton.icon(
-                                  style: _compactFilledStyle(),
+                                  style: _compactFilledStyle(context),
                                   onPressed: library.localScanning
                                       ? null
                                       : () => unawaited(
@@ -575,7 +590,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                       runSpacing: 8,
                                       children: [
                                         OutlinedButton.icon(
-                                          style: _compactOutlinedStyle(),
+                                          style: _compactOutlinedStyle(context),
                                           onPressed: library.localScanning
                                               ? null
                                               : () => unawaited(
@@ -592,7 +607,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           ),
                                         ),
                                         FilledButton.icon(
-                                          style: _compactFilledStyle(),
+                                          style: _compactFilledStyle(context),
                                           onPressed: _addFolder,
                                           icon: const Icon(
                                             Icons.create_new_folder_outlined,
@@ -669,7 +684,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             _SettingsRow(
                               title: '清理缓存',
                               trailing: OutlinedButton(
-                                style: _compactOutlinedStyle(),
+                                style: _compactOutlinedStyle(context),
                                 onPressed:
                                     library.cacheBusy ? null : _clearCache,
                                 child: Text(library.cacheBusy ? '清理中…' : '清空'),
@@ -681,13 +696,13 @@ class _SettingsPageState extends State<SettingsPage> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   OutlinedButton(
-                                    style: _compactOutlinedStyle(),
+                                    style: _compactOutlinedStyle(context),
                                     onPressed: _logBusy ? null : _copyPlayLog,
                                     child: const Text('复制'),
                                   ),
                                   const SizedBox(width: 8),
                                   OutlinedButton(
-                                    style: _compactOutlinedStyle(),
+                                    style: _compactOutlinedStyle(context),
                                     onPressed: _logBusy ? null : _clearPlayLog,
                                     child: const Text('清空'),
                                   ),
@@ -722,7 +737,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           key: const Key(
                                             'settings-check-update-btn',
                                           ),
-                                          style: _compactOutlinedStyle(),
+                                          style: _compactOutlinedStyle(context),
                                           onPressed: updater.checking ||
                                                   updater.downloading ||
                                                   updater.installing
@@ -739,7 +754,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                             key: const Key(
                                               'settings-install-update-btn',
                                             ),
-                                            style: _compactFilledStyle(),
+                                            style: _compactFilledStyle(context),
                                             onPressed: updater.downloading ||
                                                     updater.installing
                                                 ? null
@@ -809,8 +824,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                                   key: const Key(
                                                     'settings-cancel-update-btn',
                                                   ),
-                                                  style:
-                                                      _compactOutlinedStyle(),
+                                                  style: _compactOutlinedStyle(
+                                                    context,
+                                                  ),
                                                   onPressed:
                                                       updater.cancelDownload,
                                                   child: const Text('取消'),
@@ -847,7 +863,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                               key: const Key(
                                                 'settings-fallback-update-btn',
                                               ),
-                                              style: _compactOutlinedStyle(),
+                                              style: _compactOutlinedStyle(
+                                                context,
+                                              ),
                                               onPressed: () => unawaited(
                                                 updater.openFallbackDownload(),
                                               ),
@@ -993,7 +1011,7 @@ class _FolderCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: palette.uiTitleWeight,
                     color: palette.textPrimary,
                   ),
                 ),
@@ -1039,7 +1057,7 @@ class _GroupHeading extends StatelessWidget {
         title,
         style: TextStyle(
           fontSize: 12,
-          fontWeight: FontWeight.w600,
+          fontWeight: palette.uiTitleWeight,
           color: palette.textTertiary,
           letterSpacing: 0.25,
         ),
@@ -1127,7 +1145,7 @@ class _SettingsRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: palette.uiTitleWeight,
                         color: palette.textPrimary,
                       ),
                     ),
@@ -1233,7 +1251,7 @@ class _CapsulePickerButton<T> extends StatelessWidget {
                 labelOf(selected),
                 style: TextStyle(
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: palette.uiButtonWeight,
                   color: palette.textPrimary,
                 ),
               ),
@@ -1304,7 +1322,8 @@ class _AccentSwatchChip extends StatelessWidget {
                   SlimPalette.accentLabel(accent),
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontWeight:
+                        selected ? palette.uiButtonWeight : FontWeight.w400,
                     color: selected ? palette.accent : palette.textPrimary,
                   ),
                 ),

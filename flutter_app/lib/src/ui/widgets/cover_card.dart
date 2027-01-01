@@ -21,6 +21,7 @@ class CoverCard extends StatefulWidget {
     this.badge,
     this.placeholderIcon = Icons.music_note_rounded,
     this.circularAvatar = false,
+    this.coverRetryToken = 0,
   });
 
   final String title;
@@ -33,6 +34,7 @@ class CoverCard extends StatefulWidget {
   final String? badge;
   final IconData placeholderIcon;
   final bool circularAvatar;
+  final int coverRetryToken;
 
   @override
   State<CoverCard> createState() => _CoverCardState();
@@ -78,6 +80,7 @@ class _CoverCardState extends State<CoverCard> {
                                 size: side,
                                 borderRadius: radius,
                                 placeholderIcon: widget.placeholderIcon,
+                                retryToken: widget.coverRetryToken,
                               ),
                               if (widget.badge != null)
                                 Positioned(
@@ -157,7 +160,7 @@ class _CoverCardState extends State<CoverCard> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: palette.uiTitleWeight,
                       color: palette.textPrimary,
                     ),
                   ),

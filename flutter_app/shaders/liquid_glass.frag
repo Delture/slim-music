@@ -2,168 +2,256 @@
 
 #include <flutter/runtime_effect.glsl>
 
-// Flutter Impeller ImageFilter.shader 契约：
-// 1. 首个 uniform 必须为 vec2（引擎自动填入输入纹理物理尺寸）
-// 2. 至少存在一个 sampler2D（引擎自动绑定 BackdropFilter 背景画面）
-uniform vec2 uSize;
-uniform vec4 uRect;      // 控件物理像素边界 (left, top, width, height)
-uniform float uRadius;   // 物理像素圆角半径
-uniform float uDark;     // 1.0 深色 / 0.0 浅色
-uniform float uBevel;    // 物理像素边缘凸面折射带厚度
-uniform float uInteract; // 0.0 静息 / ~0.45 悬停 / 1.0 按压
-uniform sampler2D uTexture;
+// SlimMusic v2 Apple Liquid Glass 物理光学着色器
+// 融合 Apple iOS 26 / macOS 26 `.glassEffect()` 物理光学模型
+//（参考 glisse.kelvinzhang.ca 与 liquidglass.onemorethink.dev）：
+//   1. 精确圆角/胶囊 SDF 与连续外法线；
+//   2. 四分之一圆弧凸透镜 Bezel 折射剖面：pull = bend * (1 - sqrt((2 - x) * x))；
+//   3. 7-tap 连续光谱加权色散（能量守恒、零断层、零故障风鬼影）；
+//   4. 13-tap 黄金角高斯柔焦（自然通透、无颗粒噪点）；
+//   5. Apple 真实亮度曲线（lift + luma * (gain - curve * luma)）与鲜活度提纯；
+//   6. 左上主光 + 右下回光双向衰减 1.3px Specular Rim + 7px 柔光内晕 + 指针追光。
+//
+// 双后端兼容契约：
+// - uMode < 0.5：Impeller ImageFilter.shader（uSize 由引擎自动填入输入纹理物理尺寸，
+//   FlutterFragCoord() 为屏幕物理像素坐标）；
+// - uMode >= 0.5：Skia Canvas.drawRRect + FragmentShader（uSize 为控件逻辑尺寸，
+//   FlutterFragCoord() 为控件局部逻辑坐标，通过 uBackdropRect 映射到捕获的背景纹理）。
+
+uniform vec2 uSize;          // [0, 1] Impeller: 纹理物理尺寸 | Skia: 控件逻辑尺寸
+uniform vec4 uRect;          // [2..5] 控件边界 (left, top, width, height)
+uniform vec4 uBackdropRect;  // [6..9] Skia 模式下控件在背景纹理中的逻辑位置与背景尺寸 (ox, oy, bw, bh)
+uniform float uRadius;       // [10] 圆角半径（与 uRect 同单位）
+uniform float uDark;         // [11] 1.0 深色 / 0.0 浅色
+uniform float uBevel;        // [12] 边缘凸透镜折射带宽度（与 uRect 同单位）
+uniform float uFrost;        // [13] 柔焦扩散半径（逻辑像素）
+uniform float uBend;         // [14] 折射强度倍率（默认 ~1.0）
+uniform float uDispersion;   // [15] 棱镜色散强度（0.0 ~ 1.0）
+uniform float uInteract;     // [16] 交互强度：0.0 静息 / ~0.45 悬停 / 1.0 按压
+uniform vec2 uPointer;       // [17, 18] 归一化指针位置 (-1..1, -1..1)
+uniform float uDpr;          // [19] 像素缩放比（Impeller: dpr | Skia: 1.0）
+uniform float uMode;         // [20] 0.0 Impeller ImageFilter | 1.0 Skia Backdrop Texture | 2.0 Skia 无背景纹理纯光学模式
+uniform vec4 uSurfaceRgb;    // [21..24] 背景基础画布色 (r, g, b, tintOverrideAlpha)
+uniform sampler2D uTexture;  // sampler 0: 背景画面纹理
 
 out vec4 fragColor;
 
-// 圆角胶囊/矩形有符号距离函数（SDF）
+// 圆角矩形 / 胶囊有符号距离函数（内部 < 0，边界 = 0）
 float roundedBoxSdf(vec2 p, vec2 halfSize, float radius) {
   vec2 q = abs(p) - halfSize + vec2(radius);
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
-// 解析平滑数值法线（从几何中心指向外轮廓）
-vec2 roundedBoxNormal(vec2 p, vec2 halfSize, float radius, float eps) {
-  float dx = roundedBoxSdf(p + vec2(eps, 0.0), halfSize, radius) -
-             roundedBoxSdf(p - vec2(eps, 0.0), halfSize, radius);
-  float dy = roundedBoxSdf(p + vec2(0.0, eps), halfSize, radius) -
-             roundedBoxSdf(p - vec2(0.0, eps), halfSize, radius);
-  vec2 grad = vec2(dx, dy);
-  float len = length(grad);
-  return len > 1e-4 ? grad / len : vec2(0.0, -1.0);
+// 精确解析外法线（沿圆角弧面平滑转向，与 glisse_optics.ts `out_` 等价）
+vec2 roundedBoxOutwardNormal(vec2 p, vec2 halfSize, float radius) {
+  vec2 sgn = vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+  vec2 roundPos = abs(p) - halfSize + vec2(radius);
+  if (roundPos.x > 0.0 && roundPos.y > 0.0) {
+    float len = length(roundPos);
+    return len > 1e-4 ? sgn * (roundPos / len) : normalize(sgn);
+  }
+  return roundPos.x > roundPos.y ? vec2(sgn.x, 0.0) : vec2(0.0, sgn.y);
 }
 
-vec2 safeUv(vec2 px, vec2 texSize) {
-  vec2 inv = 1.0 / max(texSize, vec2(1.0));
-  return clamp(px * inv, vec2(0.001), vec2(0.999));
+// 将控件坐标系下的采样点转换为 uTexture 的安全 UV
+vec2 toSampleUv(vec2 pos) {
+  if (uMode < 0.5) {
+    vec2 inv = 1.0 / max(uSize, vec2(1.0));
+    return clamp(pos * inv, vec2(0.0005), vec2(0.9995));
+  }
+  vec2 uv = (uBackdropRect.xy + pos) / max(uBackdropRect.zw, vec2(1.0));
+  return clamp(uv, vec2(0.0005), vec2(0.9995));
 }
 
-// 双环 9 点平滑柔焦采样：中心清透锐利，边缘柔和无锯齿
-vec3 sampleSoft9(vec2 px, vec2 texSize, float spread) {
-  vec2 d1 = vec2(spread * 0.62, spread * 0.62);
-  float d2 = spread * 1.18;
-  vec3 c = texture(uTexture, safeUv(px, texSize)).rgb * 0.28;
-  c += texture(uTexture, safeUv(px + vec2(d1.x, d1.y), texSize)).rgb * 0.11;
-  c += texture(uTexture, safeUv(px + vec2(-d1.x, d1.y), texSize)).rgb * 0.11;
-  c += texture(uTexture, safeUv(px + vec2(d1.x, -d1.y), texSize)).rgb * 0.11;
-  c += texture(uTexture, safeUv(px + vec2(-d1.x, -d1.y), texSize)).rgb * 0.11;
-  c += texture(uTexture, safeUv(px + vec2(d2, 0.0), texSize)).rgb * 0.07;
-  c += texture(uTexture, safeUv(px + vec2(-d2, 0.0), texSize)).rgb * 0.07;
-  c += texture(uTexture, safeUv(px + vec2(0.0, d2), texSize)).rgb * 0.07;
-  c += texture(uTexture, safeUv(px + vec2(0.0, -d2), texSize)).rgb * 0.07;
+vec3 fetchBackdrop(vec2 pos) {
+  if (uMode > 1.5) {
+    return uSurfaceRgb.rgb;
+  }
+  return texture(uTexture, toSampleUv(pos)).rgb;
+}
+
+// 5-tap 轻量高斯采样（用于 7-tap 光谱色散内部，消除高频闪烁与阶梯感）
+vec3 sampleSoft5(vec2 pos, float spread) {
+  if (uMode > 1.5 || spread <= 0.15) {
+    return fetchBackdrop(pos);
+  }
+  vec2 d = vec2(spread * 0.7071);
+  vec3 c = fetchBackdrop(pos) * 0.36;
+  c += fetchBackdrop(pos + vec2( d.x,  d.y)) * 0.16;
+  c += fetchBackdrop(pos + vec2(-d.x,  d.y)) * 0.16;
+  c += fetchBackdrop(pos + vec2( d.x, -d.y)) * 0.16;
+  c += fetchBackdrop(pos + vec2(-d.x, -d.y)) * 0.16;
   return c;
 }
 
-// 轻量 5 点柔化单通道采样，用于边缘色散通道抗锯齿
-vec3 sampleSoft5(vec2 px, vec2 texSize, float spread) {
-  vec3 c = texture(uTexture, safeUv(px, texSize)).rgb * 0.44;
-  c += texture(uTexture, safeUv(px + vec2(spread, spread), texSize)).rgb * 0.14;
-  c += texture(uTexture, safeUv(px + vec2(-spread, spread), texSize)).rgb * 0.14;
-  c += texture(uTexture, safeUv(px + vec2(spread, -spread), texSize)).rgb * 0.14;
-  c += texture(uTexture, safeUv(px + vec2(-spread, -spread), texSize)).rgb * 0.14;
-  return c;
+// 13-tap 双环高斯圆盘柔焦（中心清晰通透，大半径柔焦丝滑无块状伪影）
+vec3 sampleGaussian13(vec2 pos, float radius) {
+  if (uMode > 1.5 || radius <= 0.25) {
+    return fetchBackdrop(pos);
+  }
+  float r1 = radius * 0.52;
+  float r2 = radius * 1.05;
+  float r1d = r1 * 0.7071;
+  float r2c = r2 * 0.9239;
+  float r2s = r2 * 0.3827;
+
+  vec3 sum = fetchBackdrop(pos) * 0.20;
+  // 内环 4 点（45° 对角）
+  sum += fetchBackdrop(pos + vec2( r1d,  r1d)) * 0.105;
+  sum += fetchBackdrop(pos + vec2(-r1d,  r1d)) * 0.105;
+  sum += fetchBackdrop(pos + vec2( r1d, -r1d)) * 0.105;
+  sum += fetchBackdrop(pos + vec2(-r1d, -r1d)) * 0.105;
+  // 外环 8 点（22.5° 旋转八边形，彻底消除横竖网格感）
+  sum += fetchBackdrop(pos + vec2( r2c,  r2s)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2(-r2c,  r2s)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2( r2c, -r2s)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2(-r2c, -r2s)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2( r2s,  r2c)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2(-r2s,  r2c)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2( r2s, -r2c)) * 0.0475;
+  sum += fetchBackdrop(pos + vec2(-r2s, -r2c)) * 0.0475;
+  return sum;
 }
 
-// 适度提升玻璃背后色彩鲜活度，呈现 Apple 原生液态玻璃的透亮感而非灰雾感
-vec3 adjustVibrancy(vec3 rgb, float boost) {
-  float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-  return clamp(mix(vec3(luma), rgb, 1.0 + boost), 0.0, 1.0);
-}
-
-// 按 Snell 定律计算通过凸透镜边缘后的物理像素偏移
-vec2 snellOffset(vec3 normal3d, float ior, float thickness) {
-  vec3 refr = refract(vec3(0.0, 0.0, -1.0), normal3d, 1.0 / ior);
-  return refr.xy / max(-refr.z, 0.28) * thickness;
+float luminance(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
 void main() {
-  vec2 fragPx = FlutterFragCoord().xy;
-  vec2 texSize = max(uSize, vec2(1.0));
-
-  vec2 rectPos = uRect.xy;
-  vec2 rectSize = max(uRect.zw, vec2(2.0));
+  vec2 fragPos = FlutterFragCoord().xy;
+  vec2 rectPos = uMode < 0.5 ? uRect.xy : vec2(0.0);
+  vec2 rectSize = uMode < 0.5 ? max(uRect.zw, vec2(2.0)) : max(uSize, vec2(2.0));
   vec2 halfSize = rectSize * 0.5;
+  vec2 center = rectPos + halfSize;
   float minHalf = min(halfSize.x, halfSize.y);
+  float px = max(uDpr, 0.5);
+
   float radius = clamp(uRadius, 1.0, minHalf);
-  float bevel = clamp(uBevel, 6.0, minHalf);
-  float pxScale = clamp(bevel / 14.0, 1.0, 4.0);
+  float bevelDepth = clamp(uBevel, 4.0 * px, minHalf * 0.68);
   float interact = clamp(uInteract, 0.0, 1.0);
 
-  vec2 local = fragPx - (rectPos + halfSize);
-  float dist = roundedBoxSdf(local, halfSize, radius);
-  float inside = max(0.0, -dist);
+  vec2 from = fragPos - center;
+  float edge = roundedBoxSdf(from, halfSize, radius);
+  float inside = max(0.0, -edge);
+  float insideLogical = inside / px;
 
-  // 3D 凸面玻璃高度场：中心平坦（s=0），边缘 bevel 带按四次曲面平滑弯折（s->1）
-  float s = clamp(1.0 - inside / bevel, 0.0, 1.0);
-  float edgeCurvature = pow(s, 1.75);
-  vec2 normal2d = roundedBoxNormal(local, halfSize, radius, 0.75 * pxScale);
+  // 平滑外法线（转角圆润过渡）
+  vec2 outN = roundedBoxOutwardNormal(from, halfSize, max(radius, bevelDepth * 0.5));
 
-  // 构造 3D 凸透镜表面法线
-  float sinTheta = clamp(edgeCurvature * (0.84 + interact * 0.05), 0.0, 0.89);
-  float cosTheta = sqrt(max(0.02, 1.0 - sinTheta * sinTheta));
-  vec3 normal3d = vec3(normal2d * sinTheta, cosTheta);
+  // Apple 原生四分之一圆弧凸透镜剖面（glisse_optics.ts）：
+  // 边缘 x=0 折射最大，向内至 bevelDepth 处 x=1 平滑归零
+  float x = clamp(inside / max(bevelDepth, 0.001), 0.0, 1.0);
+  float arcProfile = 1.0 - sqrt(max(0.0, (2.0 - x) * x));
 
-  // 物理 Snell 折射 + 真实色散（仅在曲率边缘带自然分裂 R/G/B，中心色散严格为 0）
-  float lensThickness = bevel * (0.98 + interact * 0.14);
-  vec2 offsetG = snellOffset(normal3d, 1.52, lensThickness);
-  float softSpread = mix(1.55, 2.95, edgeCurvature) * pxScale;
+  // 轻微中心透镜放大（按压时柔和膨起）+ 边缘强折射吸入
+  float zoom = 1.016 + interact * 0.022;
+  float bendReach = bevelDepth * (0.95 + interact * 0.16) * max(uBend, 0.0);
+  float pull = bendReach * arcProfile;
+  vec2 refractedPos = center + from / zoom - outN * pull;
+
+  // 柔焦与 7-tap 连续光谱色散（仅在折射曲率带显现，中心严格零色散）
+  float frostPx = max(uFrost, 0.0) * px;
+  vec2 spread = outN * (pull * clamp(uDispersion, 0.0, 0.85));
+  float spreadLen = length(spread);
 
   vec3 glassRgb;
-  if (edgeCurvature > 0.04) {
-    // 不同波长在玻璃中的折射率差异：红光折射较弱、蓝光折射更强
-    vec2 offsetR = snellOffset(normal3d, 1.44, lensThickness);
-    vec2 offsetB = snellOffset(normal3d, 1.62, lensThickness);
-    // 沿边缘法线追加极克制的棱镜色散增强（与 Snell 折射同向：红光少偏折、蓝光多偏折）
-    vec2 extraDisp = normal2d * (edgeCurvature * 1.45 * pxScale);
-    vec3 gSample = sampleSoft9(fragPx + offsetG, texSize, softSpread);
-    float rChan = sampleSoft5(fragPx + offsetR + extraDisp, texSize, softSpread * 0.72).r;
-    float bChan = sampleSoft5(fragPx + offsetB - extraDisp, texSize, softSpread * 0.72).b;
-    float dispWeight = smoothstep(0.04, 0.45, edgeCurvature) * 0.82;
-    glassRgb = mix(gSample, vec3(rChan, gSample.g, bChan), dispWeight);
+  if (spreadLen > 0.35 * px && uMode < 1.5) {
+    // 边缘处适度柔化色散样本，避免锐利文字出现色彩条纹
+    float dispBlur = max(frostPx * 0.62, spreadLen * 0.28);
+    vec3 sA = sampleSoft5(refractedPos + spread, dispBlur);
+    vec3 sB = sampleSoft5(refractedPos + spread * 0.6667, dispBlur);
+    vec3 sC = sampleSoft5(refractedPos + spread * 0.3333, dispBlur);
+    vec3 sD = sampleSoft5(refractedPos, dispBlur);
+    vec3 sE = sampleSoft5(refractedPos - spread * 0.3333, dispBlur);
+    vec3 sF = sampleSoft5(refractedPos - spread * 0.6667, dispBlur);
+    vec3 sG = sampleSoft5(refractedPos - spread, dispBlur);
+
+    float r = (sA.r + sB.r * 0.6667 + sC.r * 0.3333) * 0.5;
+    float g = (sB.g * 0.3333 + sC.g * 0.6667 + sD.g + sE.g * 0.6667 + sF.g * 0.3333) / 3.0;
+    float b = (sE.b * 0.3333 + sF.b * 0.6667 + sG.b) * 0.5;
+    glassRgb = vec3(r, g, b);
   } else {
-    glassRgb = sampleSoft9(fragPx + offsetG, texSize, softSpread);
+    glassRgb = sampleGaussian13(refractedPos, frostPx);
   }
 
-  // 提升玻璃背后透光质感（轻微鲜活度与环境提亮）
-  glassRgb = adjustVibrancy(glassRgb, mix(0.10, 0.16, uDark));
+  // 1. 鲜活度提纯（Apple Liquid Glass 标志性的通透色彩饱和增益，告别灰雾感）
+  float rawLuma = luminance(glassRgb);
+  float satBoost = mix(1.36, 1.48, uDark);
+  vec3 vivid = clamp(mix(vec3(rawLuma), glassRgb, satBoost), 0.0, 1.0);
 
-  // 高通透玻璃染色：大幅降低深灰雾感，同时根据底层明暗自适应保障图标/文字对比度
-  float bgLuma = dot(glassRgb, vec3(0.2126, 0.7152, 0.0722));
-  vec3 tintColor = mix(vec3(0.985, 0.988, 0.996), vec3(0.095, 0.098, 0.112), uDark);
-  float baseAlpha = mix(0.39, 0.27, uDark);
-  float adaptiveGuard = uDark > 0.5
-      ? smoothstep(0.55, 0.95, bgLuma) * 0.11
-      : smoothstep(0.35, 0.05, bgLuma) * 0.08;
-  float edgeThickness = edgeCurvature * mix(0.07, 0.06, uDark);
-  float tintAlpha = clamp(baseAlpha + adaptiveGuard + edgeThickness, 0.18, 0.58);
-  vec3 tinted = mix(glassRgb, tintColor, tintAlpha);
+  // 2. Apple 真实亮度映射曲线（参考 liquidglass.onemorethink.dev FROSTED/HYBRID 实测系数）
+  // 深色玻璃：在暗画布上保持晶莹轻盈灰透感，遇亮色专辑封面自动压稳对比度；
+  // 浅色玻璃：纯净清透牛奶水晶感，不发脏灰。
+  float lift = mix(0.42, 0.082, uDark);
+  float gain = mix(0.56, 0.72, uDark);
+  float curve = mix(0.05, 0.28, uDark);
+  float targetLuma = clamp(lift + rawLuma * (gain - curve * rawLuma), 0.0, 1.0);
 
-  // 表面微弱环境天光渐变（顶部略亮、底部微收，增强立体体量）
-  float verticalNorm = clamp(local.y / max(halfSize.y, 1.0), -1.0, 1.0);
-  float topSheen = smoothstep(0.2, -1.0, verticalNorm) * mix(0.05, 0.032, uDark);
-  tinted += vec3(topSheen + interact * mix(0.035, 0.045, uDark));
+  vec3 baseGlassTone = mix(vec3(0.975, 0.980, 0.992), vec3(0.20, 0.205, 0.225), uDark);
+  // 对极暗背景采用受控提亮混合，避免放大传感器/量化噪声；对中亮背景按目标亮度缩放保持色彩纯度
+  float colorPreserve = smoothstep(0.03, 0.22, rawLuma);
+  vec3 lumaMapped = vivid * (targetLuma / max(rawLuma, 0.06));
+  vec3 neutralMapped = mix(vivid, baseGlassTone, mix(0.44, 0.30, uDark)) + vec3(lift * 0.38);
+  vec3 body = clamp(mix(neutralMapped, lumaMapped, colorPreserve * 0.78), 0.0, 1.0);
 
-  // 精细 Fresnel 镜面高光环边（主光左上 + 次级右下反光 + 连续切边反光）
-  float rimSharp = smoothstep(2.4 * pxScale, 0.0, inside);
-  float rimSoft = smoothstep(6.0 * pxScale, 0.0, inside);
-  float fresnel = pow(1.0 - cosTheta, 2.4);
+  // 极轻微的玻璃本体环境色调（保留 70%+ 真实透射）
+  vec3 subtleTint = mix(vec3(1.0, 1.0, 1.0), vec3(0.145, 0.148, 0.165), uDark);
+  float tintMix = mix(0.22, 0.20, uDark) + arcProfile * mix(0.05, 0.035, uDark);
+  body = mix(body, subtleTint, tintMix);
 
-  vec2 lightPrimary = normalize(vec2(-0.58, -0.81));
-  vec2 lightSecondary = normalize(vec2(0.58, 0.81));
-  float specA = pow(max(dot(normal2d, lightPrimary), 0.0), 2.8);
-  float specB = pow(max(dot(normal2d, lightSecondary), 0.0), 3.4);
-  float topLip = pow(max(-normal2d.y, 0.0), 1.6) * smoothstep(2.0 * pxScale, 0.0, inside);
+  // 3. 顶部柔和天光体量渐变 + 边缘极轻微内景深（打造立体凸面质感而不压黑中心）
+  float vNorm = clamp(from.y / max(halfSize.y, 1.0), -1.0, 1.0);
+  float topAmbient = smoothstep(0.15, -1.0, vNorm) * mix(0.07, 0.042, uDark);
+  float bottomBounce = smoothstep(0.35, 1.0, vNorm) * mix(0.02, 0.018, uDark);
+  body += vec3(topAmbient + bottomBounce);
 
-  float specBase = mix(0.56, 0.34, uDark) * (1.0 + interact * 0.38);
-  float rimEnergy = rimSharp * (0.20 + specA * 0.92 + specB * 0.44) +
-                    topLip * 0.28 +
-                    rimSoft * fresnel * 0.22;
-  vec3 specular = vec3(1.0) * rimEnergy * specBase;
+  // 边缘折射带极克制的光学折射暗角过渡（增强玻璃厚度层次，不发黑）
+  float bevelShade = smoothstep(bevelDepth * 0.85, bevelDepth * 0.12, inside) *
+                     smoothstep(0.0, 3.0 * px, inside) *
+                     mix(0.025, 0.045, uDark);
+  body = max(body - vec3(bevelShade), vec3(0.0));
 
-  // 极克制的内缘暗影层次，界定凸面弧度而非压黑整个框
-  float innerShade = smoothstep(bevel * 0.52, bevel * 0.08, inside) *
-                     (1.0 - rimSharp) *
-                     mix(0.02, 0.055, uDark);
+  // 4. 交互指针追光（悬停/按压时玻璃表面与高光朝指针方向柔亮）
+  vec2 normPos = from / max(halfSize, vec2(1.0));
+  vec2 toPtr = normPos - uPointer;
+  float aspect = rectSize.x / max(rectSize.y, 1.0);
+  vec2 scaledDelta = vec2(toPtr.x * min(aspect, 4.0) * 0.35, toPtr.y);
+  float ptrGlow = exp(-dot(scaledDelta, scaledDelta) * 2.4) * interact * mix(0.08, 0.075, uDark);
+  body += vec3(ptrGlow);
 
-  vec3 finalRgb = clamp(tinted + specular - vec3(innerShade), 0.0, 1.0);
-  fragColor = vec4(finalRgb, 1.0);
+  // 5. Apple iOS 26.1 / macOS 26 双向衰减 Specular Rim 高光环边（glisse_refraction.ts）
+  // 主光源左上 (-0.7071, -0.7071) + 次级回光右下 (+0.7071, +0.7071)，
+  // 右上角与左下角自然熄灭过渡，彻底告别死白均匀硬描边！
+  vec2 ptrDir = length(uPointer) > 0.05 ? normalize(uPointer) : vec2(-0.7071, -0.7071);
+  vec2 keyDir = normalize(mix(vec2(-0.7071, -0.7071), ptrDir, interact * 0.38));
+  float keyDot = max(0.0, dot(outN, keyDir));
+  float fillDot = max(0.0, dot(outN, -keyDir));
+  float diagFacing = abs(outN.x + outN.y); // 左上/右下角达 √2，右上/左下角为 0
+
+  // 锐利 1.3px 物理切边高光线（受光转角略宽至 ~1.55px）
+  float rimWidth = 1.32 * sqrt(max(1.0, diagFacing));
+  float rimT = clamp(insideLogical / rimWidth, 0.0, 1.0);
+  float sharpRim = pow(1.0 - rimT, 1.55);
+
+  // 7px 柔和内焦散光晕（沿边缘指数衰减，营造真实厚玻璃导光感）
+  float softGlow = 0.28 * exp(-insideLogical / 2.3) * clamp(1.0 - insideLogical / 7.5, 0.0, 1.0);
+
+  // 双向光强分布：左上主光 100%，右下回光 58%，非受光象限柔滑收敛
+  float directional = pow(keyDot, 1.35) + 0.56 * pow(fillDot, 1.55);
+  float rimShine = mix(0.62, 0.44, uDark) * (1.0 + interact * 0.35);
+  float specularEnergy = rimShine * directional * max(sharpRim, softGlow);
+
+  // 顶部与底部极柔和连续微光（让宽长胶囊的水平边缘也有玻璃导光质感）
+  float horizontalLip = pow(abs(outN.y), 2.4) * (sharpRim * 0.18 + softGlow * 0.14) * mix(0.55, 0.36, uDark);
+
+  // 0.65px 极纤细全周微界定线（保证非受光角不消失在深灰背景中，同时毫不刺眼）
+  float hairline = smoothstep(0.85, 0.0, insideLogical) * mix(0.11, 0.12, uDark);
+
+  float totalRim = clamp(specularEnergy + horizontalLip + hairline, 0.0, 0.92);
+  // 用 screen-like 融合叠入白光，高光通透自然不过曝
+  vec3 finalRgb = body + (vec3(1.0) - body) * totalRim;
+
+  // 6. 形状抗锯齿边缘（Skia 路径下保持像素级平滑边缘，Impeller 由 ClipRRect 裁切同样干净）
+  float alpha = uMode < 0.5 ? 1.0 : clamp(0.5 - edge, 0.0, 1.0);
+  fragColor = vec4(clamp(finalRgb, 0.0, 1.0) * alpha, alpha);
 }

@@ -355,6 +355,7 @@ class _HomePageState extends State<HomePage> {
                               subtitle: '${pl.trackCount} 首',
                               cover: pl.cover,
                               badge: pl.isLiked ? '我喜欢' : null,
+                              coverRetryToken: library.playlistsRefreshEpoch,
                               onTap: () => widget.onNavigate(
                                 NeteasePlaylistDetailRoute(pl),
                               ),
@@ -902,10 +903,14 @@ class _DailyRecommendBanner extends StatelessWidget {
                                 ),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 visualDensity: VisualDensity.compact,
-                                textStyle: TextStyle(
-                                  fontSize: compact ? 12.5 : 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                textStyle: (Theme.of(context)
+                                            .textTheme
+                                            .labelLarge ??
+                                        const TextStyle())
+                                    .copyWith(
+                                      fontSize: compact ? 12.5 : 13,
+                                      fontWeight: palette.uiButtonWeight,
+                                    ),
                               ),
                               onPressed: onPlayAll,
                               icon: Icon(
@@ -931,10 +936,14 @@ class _DailyRecommendBanner extends StatelessWidget {
                                   tapTargetSize:
                                       MaterialTapTargetSize.shrinkWrap,
                                   visualDensity: VisualDensity.compact,
-                                  textStyle: TextStyle(
-                                    fontSize: compact ? 12.5 : 13,
-                                    fontWeight: FontWeight.w500,
-                                  ),
+                                  textStyle: (Theme.of(context)
+                                              .textTheme
+                                              .labelLarge ??
+                                          const TextStyle())
+                                      .copyWith(
+                                        fontSize: compact ? 12.5 : 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                 ),
                                 onPressed: onOpen,
                                 child: const Text(

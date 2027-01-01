@@ -30,6 +30,7 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
     required this.shadowColor,
     required this.accentId,
     required this.glassMode,
+    this.isWindowsPlatform = false,
   });
 
   final Color canvas;
@@ -51,8 +52,19 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
   final Color shadowColor;
   final AccentId accentId;
   final GlassRenderMode glassMode;
+  final bool isWindowsPlatform;
 
   bool get isDark => ThemeData.estimateBrightnessForColor(canvas) == Brightness.dark;
+
+  /// Windows 下 `Microsoft YaHei UI` 无 600 Semibold 字重，12–15px 小号标题写 `w600`
+  /// 会暴力跳档到过粗发闷的 700 Bold；因此 Windows 小号 UI 标题统一用 `w500` 保持清秀锐利，
+  /// macOS（PingFang SC 原生 600）与移动端保持 `w600`。
+  FontWeight get uiTitleWeight =>
+      isWindowsPlatform ? FontWeight.w500 : FontWeight.w600;
+
+  /// 紧凑胶囊按钮字重（避免 Windows 下部分按钮暴力加粗、部分按钮偏细的割裂感）。
+  FontWeight get uiButtonWeight =>
+      isWindowsPlatform ? FontWeight.w500 : FontWeight.w600;
 
   static Color accentSeed(AccentId accent) => switch (accent) {
     AccentId.red => const Color(0xFFEC4141),
@@ -80,6 +92,7 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
     required Brightness brightness,
     required AccentId accent,
     required GlassRenderMode glassMode,
+    bool isWindowsPlatform = false,
   }) {
     final seed = accentSeed(accent);
     if (brightness == Brightness.dark) {
@@ -99,14 +112,15 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
         accent: accentOnDark,
         accentSoft: accentOnDark.withValues(alpha: 0.16),
         onAccent: const Color(0xFFFFFFFF),
-        // 高通透深色玻璃基底（有效染色约 0.29，告别深灰雾框）
-        glassTint: const Color(0x4A1D1D21),
+        // Apple iOS 26 实测晶透深色玻璃基底（透亮微灰而非死黑遮盖）
+        glassTint: const Color(0x4C34343A),
         glassSolid: const Color(0xFF2B2B2E),
-        glassRimLight: const Color(0x66FFFFFF),
+        glassRimLight: const Color(0x8AFFFFFF),
         glassRimDark: const Color(0x28FFFFFF),
-        shadowColor: const Color(0x66000000),
+        shadowColor: const Color(0x59000000),
         accentId: accent,
         glassMode: glassMode,
+        isWindowsPlatform: isWindowsPlatform,
       );
     }
 
@@ -123,14 +137,15 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       accent: seed,
       accentSoft: seed.withValues(alpha: 0.12),
       onAccent: const Color(0xFFFFFFFF),
-      // 高通透浅色玻璃基底（有效染色约 0.42）
-      glassTint: const Color(0x6BFFFFFF),
+      // Apple iOS 26 实测晶透浅色玻璃基底
+      glassTint: const Color(0x70FFFFFF),
       glassSolid: const Color(0xFFFFFFFF),
-      glassRimLight: const Color(0xEBFFFFFF),
+      glassRimLight: const Color(0xF5FFFFFF),
       glassRimDark: const Color(0x1F000000),
       shadowColor: const Color(0x1F000000),
       accentId: accent,
       glassMode: glassMode,
+      isWindowsPlatform: isWindowsPlatform,
     );
   }
 
@@ -155,6 +170,7 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
     Color? shadowColor,
     AccentId? accentId,
     GlassRenderMode? glassMode,
+    bool? isWindowsPlatform,
   }) {
     return SlimPalette(
       canvas: canvas ?? this.canvas,
@@ -176,6 +192,7 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       shadowColor: shadowColor ?? this.shadowColor,
       accentId: accentId ?? this.accentId,
       glassMode: glassMode ?? this.glassMode,
+      isWindowsPlatform: isWindowsPlatform ?? this.isWindowsPlatform,
     );
   }
 
@@ -202,6 +219,8 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       shadowColor: Color.lerp(shadowColor, other.shadowColor, t)!,
       accentId: t < 0.5 ? accentId : other.accentId,
       glassMode: t < 0.5 ? glassMode : other.glassMode,
+      isWindowsPlatform:
+          t < 0.5 ? isWindowsPlatform : other.isWindowsPlatform,
     );
   }
 }
@@ -247,11 +266,15 @@ ThemeData buildSlimTheme({
   final fontFamily = platformFonts.$1;
   final fontFamilyFallback = platformFonts.$2;
 
+  final isWindows = resolvedPlatform == TargetPlatform.windows;
   final palette = SlimPalette.resolve(
     brightness: brightness,
     accent: accent,
     glassMode: glassMode,
+    isWindowsPlatform: isWindows,
   );
+  final uiWeight = palette.uiTitleWeight;
+  final buttonWeight = palette.uiButtonWeight;
   final baseScheme = ColorScheme.fromSeed(
     seedColor: SlimPalette.accentSeed(accent),
     brightness: brightness,
@@ -297,7 +320,7 @@ ThemeData buildSlimTheme({
     ),
     titleMedium: baseText.titleMedium?.copyWith(
       fontSize: 15,
-      fontWeight: FontWeight.w600,
+      fontWeight: uiWeight,
       letterSpacing: -0.1,
       color: palette.textPrimary,
       height: 1.3,
@@ -322,7 +345,7 @@ ThemeData buildSlimTheme({
     ),
     labelMedium: baseText.labelMedium?.copyWith(
       fontSize: 12,
-      fontWeight: FontWeight.w600,
+      fontWeight: uiWeight,
       letterSpacing: 0.1,
       color: palette.textSecondary,
     ),
@@ -375,7 +398,7 @@ ThemeData buildSlimTheme({
         shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13.5,
-          fontWeight: FontWeight.w600,
+          fontWeight: buttonWeight,
           fontFamily: fontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
@@ -402,7 +425,7 @@ ThemeData buildSlimTheme({
         shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13,
-          fontWeight: FontWeight.w600,
+          fontWeight: buttonWeight,
           fontFamily: fontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
@@ -417,7 +440,7 @@ ThemeData buildSlimTheme({
         shape: const StadiumBorder(),
         textStyle: TextStyle(
           fontSize: 13,
-          fontWeight: FontWeight.w600,
+          fontWeight: buttonWeight,
           fontFamily: fontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),

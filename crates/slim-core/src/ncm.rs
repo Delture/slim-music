@@ -35,11 +35,34 @@ pub fn ncm_https_url(raw: &str) -> String {
     }
 }
 
-/// 封面图：升 https 并规范 ?param= 尺寸。
+/// 封面图：升 https 并仅替换/追加 `param=` 尺寸参数，完整保留其余查询参数（避免破坏带签名的 CDN URL）。
 pub fn ncm_img_url(raw: &str, param: &str) -> String {
     let s = ncm_https_url(raw);
-    let base = s.split_once('?').map(|(b, _)| b).unwrap_or(s.as_str());
-    format!("{base}?param={param}")
+    let (body, fragment) = match s.find('#') {
+        Some(idx) => (&s[..idx], &s[idx..]),
+        None => (s.as_str(), ""),
+    };
+    let (base, query) = match body.split_once('?') {
+        Some((b, q)) => (b, q),
+        None => (body, ""),
+    };
+    let mut rebuilt: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for entry in query.split('&').filter(|e| !e.is_empty()) {
+        let name = entry.split_once('=').map(|(k, _)| k).unwrap_or(entry);
+        if name == "param" {
+            if !replaced {
+                rebuilt.push(format!("param={param}"));
+                replaced = true;
+            }
+            continue;
+        }
+        rebuilt.push(entry.to_string());
+    }
+    if !replaced {
+        rebuilt.push(format!("param={param}"));
+    }
+    format!("{base}?{}{fragment}", rebuilt.join("&"))
 }
 
 /// 单个候选封面地址：先 trim 判非空，再统一转成 200y200 缓存规范。
@@ -57,11 +80,16 @@ fn pick_ncm_cover<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> 
     candidates.into_iter().flatten().find_map(ncm_cover_url)
 }
 
-/// 歌单封面：优先 coverImgUrl，缺失或空白时回退 picUrl。
+/// 歌单封面：依次回退 coverImgUrl / picUrl / coverUrl / 首曲封面。
 fn playlist_cover(p: &Value) -> Option<String> {
     pick_ncm_cover([
         p.get("coverImgUrl").and_then(Value::as_str),
         p.get("picUrl").and_then(Value::as_str),
+        p.get("coverUrl").and_then(Value::as_str),
+        p.pointer("/tracks/0/al/picUrl").and_then(Value::as_str),
+        p.pointer("/tracks/0/album/picUrl").and_then(Value::as_str),
+        p.pointer("/tracks/0/al/blurPicUrl").and_then(Value::as_str),
+        p.pointer("/tracks/0/album/blurPicUrl").and_then(Value::as_str),
     ])
 }
 
@@ -197,7 +225,7 @@ pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist
     let query = q(cookie).param("uid", &uid.to_string()).param("limit", "1000");
     let res = ok(create_client(None).user_playlist(&query).await)?;
     let list = res.body["playlist"].as_array().cloned().unwrap_or_default();
-    Ok(list
+    let mut playlists: Vec<Playlist> = list
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -215,7 +243,36 @@ pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist
                 creator_id,
             }
         })
-        .collect())
+        .collect();
+
+    // 若接口偶发未带非空歌单封面，轻量并发通过 playlist/detail 补查一次（上限 8 个，失败静默忽略）。
+    let missing_indices: Vec<(usize, i64)> = playlists
+        .iter()
+        .enumerate()
+        .filter(|(_, pl)| pl.cover.is_none() && pl.id > 0 && pl.track_count > 0)
+        .take(8)
+        .map(|(idx, pl)| (idx, pl.id))
+        .collect();
+    if !missing_indices.is_empty() {
+        let mut futs = Vec::with_capacity(missing_indices.len());
+        for (idx, id) in missing_indices {
+            let cookie_clone = cookie.clone();
+            futs.push(async move {
+                let query = q(&cookie_clone).param("id", &id.to_string()).param("s", "0");
+                let cover = ok(create_client(None).playlist_detail(&query).await)
+                    .ok()
+                    .and_then(|detail| playlist_cover(&detail.body["playlist"]));
+                (idx, cover)
+            });
+        }
+        for (idx, cover) in futures_util::future::join_all(futs).await {
+            if let Some(url) = cover {
+                playlists[idx].cover = Some(url);
+            }
+        }
+    }
+
+    Ok(playlists)
 }
 
 pub async fn playlist_tracks(cookie: &Option<String>, id: i64) -> R<Vec<Track>> {
@@ -732,6 +789,13 @@ mod tests {
         assert_eq!(
             super::ncm_img_url("//p1.music.126.net/x.jpg", "500y500"),
             "https://p1.music.126.net/x.jpg?param=500y500"
+        );
+        assert_eq!(
+            super::ncm_img_url(
+                "http://p1.music.126.net/x.jpg?authSecret=abc&param=140y140&v=2",
+                "200y200"
+            ),
+            "https://p1.music.126.net/x.jpg?authSecret=abc&param=200y200&v=2"
         );
     }
 

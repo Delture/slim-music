@@ -21,12 +21,14 @@ class QueueDrawer extends StatefulWidget {
     required this.onClose,
     required this.bottomInset,
     this.animation = kAlwaysCompleteAnimation,
+    this.useBackdropTexture = true,
   });
 
   final AppRuntime runtime;
   final VoidCallback onClose;
   final double bottomInset;
   final Animation<double> animation;
+  final bool useBackdropTexture;
 
   @override
   State<QueueDrawer> createState() => _QueueDrawerState();
@@ -131,7 +133,9 @@ class _QueueDrawerState extends State<QueueDrawer> {
                         borderRadius: const BorderRadius.all(
                           Radius.circular(20),
                         ),
-                        bevel: 14,
+                        variant: LiquidGlassVariant.panel,
+                        bevel: 16,
+                        useBackdropTexture: widget.useBackdropTexture,
                         child: _QueueDrawerBody(
                           runtime: widget.runtime,
                           onClose: widget.onClose,

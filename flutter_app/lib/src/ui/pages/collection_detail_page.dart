@@ -386,6 +386,20 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
       case NeteasePlaylistDetailRoute(:final playlist):
         final state = library.playlistTracksState(playlist.id);
+        final latestPlaylist = library.playlists.cast<Playlist?>().firstWhere(
+          (p) => p?.id == playlist.id,
+          orElse: () => null,
+        );
+        String? resolvedCover = latestPlaylist?.cover ?? playlist.cover;
+        if (resolvedCover == null || resolvedCover.trim().isEmpty) {
+          for (final t in state.tracks) {
+            final c = t.cover?.trim();
+            if (c != null && c.isNotEmpty) {
+              resolvedCover = c;
+              break;
+            }
+          }
+        }
         final List<Track> shown;
         if (_filterQuery.trim().isEmpty) {
           shown = state.tracks;
@@ -401,7 +415,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
           title: playlist.name,
           subtitle: playlist.isLiked ? '我喜欢的网易云曲目' : '网易云歌单',
           badge: playlist.isLiked ? '我喜欢' : '网易云',
-          cover: playlist.cover,
+          cover: resolvedCover,
           tracks: shown,
           loading: state.loading,
           fromCache: state.fromCache,

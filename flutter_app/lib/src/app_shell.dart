@@ -85,6 +85,12 @@ class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
     return MaterialApp(
       title: 'SlimMusic',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const <Locale>[
+        Locale('zh', 'CN'),
+        Locale('en', 'US'),
+      ],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: buildSlimTheme(
         brightness: Brightness.light,
         accent: AccentId.terracotta,
@@ -202,6 +208,12 @@ class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
         return MaterialApp(
           title: 'SlimMusic',
           debugShowCheckedModeBanner: false,
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const <Locale>[
+            Locale('zh', 'CN'),
+            Locale('en', 'US'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: buildSlimTheme(
             brightness: Brightness.light,
             accent: settings.accent,

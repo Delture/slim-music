@@ -299,8 +299,11 @@ class SlimSegmentedPill<T> extends StatelessWidget {
                                       .copyWith(
                                         fontSize: 12.5,
                                         fontWeight: value == selected
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
+                                            ? (theme.platform ==
+                                                    TargetPlatform.windows
+                                                ? FontWeight.w500
+                                                : FontWeight.w600)
+                                            : FontWeight.w400,
                                         color: value == selected
                                             ? accent
                                             : (theme.brightness == Brightness.dark

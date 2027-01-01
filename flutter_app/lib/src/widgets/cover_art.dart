@@ -11,9 +11,25 @@ const Map<String, String> _neteaseImageHeaders = <String, String>{
   'Referer': 'https://music.163.com/',
 };
 
+/// 网易云图片回退请求头：仅带浏览器 UA、不带 Referer（等价浏览器 `no-referrer`，绕过部分边缘 CDN 节点 Referer 策略差异）。
+const Map<String, String> _neteaseFallbackHeaders = <String, String>{
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+};
+
 /// 若 [url] 属于网易云图片 CDN，则返回所需请求头，否则返回 null。
 Map<String, String>? neteaseImageHeadersFor(String url) {
   return isNeteaseImageUrl(url) ? _neteaseImageHeaders : null;
+}
+
+/// 若 [url] 属于 `p2~p9.music.126.net` 等副节点，生成指向 `p1.music.126.net` 的等价备用地址。
+String? _neteaseAlternateHostUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  final host = uri.host.toLowerCase();
+  if (!host.endsWith('.music.126.net') || host == 'p1.music.126.net') {
+    return null;
+  }
+  return uri.replace(host: 'p1.music.126.net').toString();
 }
 
 /// 判定是否为网易云图片域名（`music.126.net` 及 `*.music.126.net`）。
@@ -93,6 +109,7 @@ class CoverArt extends StatefulWidget {
     this.showBorder = true,
     this.heroTag,
     this.preferLarge = false,
+    this.retryToken = 0,
   });
 
   final String? source;
@@ -105,22 +122,62 @@ class CoverArt extends StatefulWidget {
   /// 是否优先大图档（全屏封面等大尺寸场景）；`size >= 200` 也会自动使用大图档。
   final bool preferLarge;
 
+  /// 外部刷新代数：变更时自动清理失败缓存并重试当前封面请求。
+  final int retryToken;
+
   @override
   State<CoverArt> createState() => _CoverArtState();
 }
 
+typedef _ImageAttempt = ({
+  String url,
+  Map<String, String>? headers,
+  bool resizeDecode,
+});
+
 class _CoverArtState extends State<CoverArt> {
   int _requestGeneration = 0;
-  bool _usingFallback = false;
+  int _attemptIndex = 0;
   bool _lockedPlaceholder = false;
-  bool _fallbackScheduled = false;
-  bool _lockScheduled = false;
+  bool _advanceScheduled = false;
+  final List<_ImageAttempt> _failedAttempts = <_ImageAttempt>[];
 
   bool get _large => widget.preferLarge || widget.size >= 200;
 
   static String? _normalizedSource(String? value) {
     final trimmed = value?.trim();
     return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  List<_ImageAttempt> _buildAttempts(String raw) {
+    final urls = resolveCoverArtUrls(raw, preferLarge: _large);
+    final isNetease = isNeteaseImageUrl(urls.primary);
+    final attempts = <_ImageAttempt>[
+      (
+        url: urls.primary,
+        headers: isNetease ? _neteaseImageHeaders : null,
+        resizeDecode: true,
+      ),
+    ];
+    final fallback = urls.fallback;
+    if (fallback != null && fallback != urls.primary) {
+      attempts.add((
+        url: fallback,
+        headers: isNetease ? _neteaseFallbackHeaders : null,
+        resizeDecode: false,
+      ));
+      if (isNetease) {
+        final altHost = _neteaseAlternateHostUrl(fallback);
+        if (altHost != null && altHost != fallback) {
+          attempts.add((
+            url: altHost,
+            headers: _neteaseFallbackHeaders,
+            resizeDecode: false,
+          ));
+        }
+      }
+    }
+    return attempts;
   }
 
   @override
@@ -130,17 +187,23 @@ class _CoverArtState extends State<CoverArt> {
         _normalizedSource(oldWidget.source) != _normalizedSource(widget.source);
     final largeChanged =
         (oldWidget.preferLarge || oldWidget.size >= 200) != _large;
-    if (sourceChanged || largeChanged) {
+    final retryChanged = oldWidget.retryToken != widget.retryToken;
+    if (sourceChanged || largeChanged || retryChanged) {
+      if (retryChanged && _failedAttempts.isNotEmpty) {
+        for (final failed in _failedAttempts) {
+          NetworkImage(failed.url, headers: failed.headers).evict();
+        }
+      }
       _resetRequestState();
     }
   }
 
   void _resetRequestState() {
     _requestGeneration++;
-    _usingFallback = false;
+    _attemptIndex = 0;
     _lockedPlaceholder = false;
-    _fallbackScheduled = false;
-    _lockScheduled = false;
+    _advanceScheduled = false;
+    _failedAttempts.clear();
   }
 
   @override
@@ -189,31 +252,28 @@ class _CoverArtState extends State<CoverArt> {
 
   void _handleImageError({
     required int generation,
-    required bool hasFallback,
-    required bool usingFallback,
+    required int attemptIndex,
+    required int totalAttempts,
+    required _ImageAttempt failedAttempt,
   }) {
     if (generation != _requestGeneration) return;
-    if (!usingFallback && hasFallback) {
-      if (_fallbackScheduled) return;
-      _fallbackScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || generation != _requestGeneration) return;
-        if (_usingFallback || _lockedPlaceholder) return;
-        setState(() {
-          _usingFallback = true;
-          _fallbackScheduled = false;
-        });
-      });
-      return;
-    }
-    if (_lockScheduled || _lockedPlaceholder) return;
-    _lockScheduled = true;
+    if (attemptIndex != _attemptIndex || _lockedPlaceholder) return;
+    if (_advanceScheduled) return;
+    _failedAttempts.add(failedAttempt);
+    _advanceScheduled = true;
+    final hasNext = attemptIndex + 1 < totalAttempts;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _requestGeneration) return;
-      setState(() {
-        _lockedPlaceholder = true;
-        _lockScheduled = false;
-      });
+      _advanceScheduled = false;
+      if (hasNext) {
+        setState(() {
+          _attemptIndex = attemptIndex + 1;
+        });
+      } else {
+        setState(() {
+          _lockedPlaceholder = true;
+        });
+      }
     });
   }
 
@@ -273,27 +333,27 @@ class _CoverArtState extends State<CoverArt> {
       return _placeholder(palette);
     }
 
-    final fallback = urls.fallback;
-    final useFallback = _usingFallback && fallback != null;
-    final url = useFallback ? fallback : urls.primary;
+    final attempts = _buildAttempts(raw);
+    final attemptIndex = _attemptIndex.clamp(0, attempts.length - 1);
+    final attempt = attempts[attemptIndex];
     final generation = _requestGeneration;
-    final headers = isNeteaseImageUrl(url) ? _neteaseImageHeaders : null;
     return Image.network(
-      url,
+      attempt.url,
+      key: ValueKey<String>('$generation-$attemptIndex-${attempt.url}'),
       width: widget.size,
       height: widget.size,
       fit: BoxFit.cover,
-      cacheWidth: cachePx,
-      cacheHeight: cachePx,
+      cacheWidth: attempt.resizeDecode ? cachePx : null,
       filterQuality: FilterQuality.medium,
-      headers: headers,
+      headers: attempt.headers,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
           _buildFrame(context, palette, child, frame, wasSynchronouslyLoaded),
       errorBuilder: (_, _, _) {
         _handleImageError(
           generation: generation,
-          hasFallback: fallback != null && fallback != urls.primary,
-          usingFallback: useFallback,
+          attemptIndex: attemptIndex,
+          totalAttempts: attempts.length,
+          failedAttempt: attempt,
         );
         return _placeholder(palette);
       },

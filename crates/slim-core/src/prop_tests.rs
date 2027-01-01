@@ -187,8 +187,15 @@ proptest! {
         prop_assert!(upgraded.starts_with("https://"));
         let img = ncm_img_url(&raw, "200y200");
         prop_assert!(img.starts_with("https://"));
-        prop_assert!(img.ends_with("?param=200y200"));
         prop_assert_eq!(img.matches('?').count(), 1);
+        let (_, query) = img.split_once('?').unwrap();
+        let params: Vec<&str> = query.split('&').collect();
+        prop_assert_eq!(params.iter().filter(|p| p.starts_with("param=")).count(), 1);
+        prop_assert!(params.contains(&"param=200y200"));
+        if extra_q == "?foo=1&bar=2" {
+            prop_assert!(params.contains(&"foo=1"));
+            prop_assert!(params.contains(&"bar=2"));
+        }
     }
 
     #[test]

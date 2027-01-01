@@ -166,4 +166,31 @@ void main() {
       }
     });
   });
+
+  group('Windows 与 macOS 平台小字号字重校准', () {
+    test('Windows 避免 w600 暴力跳档微软雅黑 Bold，macOS 保持 w600', () {
+      final winTheme = buildSlimTheme(
+        brightness: Brightness.dark,
+        accent: AccentId.red,
+        platform: TargetPlatform.windows,
+      );
+      final macTheme = buildSlimTheme(
+        brightness: Brightness.dark,
+        accent: AccentId.red,
+        platform: TargetPlatform.macOS,
+      );
+      final winPalette = winTheme.extension<SlimPalette>()!;
+      final macPalette = macTheme.extension<SlimPalette>()!;
+
+      expect(winPalette.isWindowsPlatform, isTrue);
+      expect(winPalette.uiTitleWeight, FontWeight.w500);
+      expect(winPalette.uiButtonWeight, FontWeight.w500);
+      expect(winTheme.textTheme.titleMedium?.fontWeight, FontWeight.w500);
+
+      expect(macPalette.isWindowsPlatform, isFalse);
+      expect(macPalette.uiTitleWeight, FontWeight.w600);
+      expect(macPalette.uiButtonWeight, FontWeight.w600);
+      expect(macTheme.textTheme.titleMedium?.fontWeight, FontWeight.w600);
+    });
+  });
 }

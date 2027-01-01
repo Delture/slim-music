@@ -116,6 +116,7 @@ class LibraryController extends ChangeNotifier {
   bool _playlistsFromCache = false;
   bool _playlistsLoading = false;
   String _playlistsError = '';
+  int _playlistsRefreshEpoch = 0;
 
   // 歌单曲目内存缓存与按歌单状态。
   final Map<int, List<Track>> _playlistTracks = <int, List<Track>>{};
@@ -164,6 +165,7 @@ class LibraryController extends ChangeNotifier {
   bool get playlistsFromCache => _playlistsFromCache;
   bool get playlistsLoading => _playlistsLoading;
   String get playlistsError => _playlistsError;
+  int get playlistsRefreshEpoch => _playlistsRefreshEpoch;
 
   String get searchQuery => _searchQuery;
   List<Track> get searchNeteaseTracks => _searchNeteaseTracks;
@@ -845,12 +847,15 @@ class LibraryController extends ChangeNotifier {
         final fresh = List<Playlist>.unmodifiable(hit.data);
         final previous = _playlists;
         _invalidateChangedPlaylistTracks(previous, fresh);
-        _playlists = fresh;
+        _playlists = _mergeCachedPlaylistCovers(fresh);
         _playlistsFromCache = refresh ? false : hit.fromCache;
         _playlistsLoading = false;
         _playlistsError = '';
+        if (refresh) {
+          _playlistsRefreshEpoch++;
+        }
         _notify();
-        if (!refresh && hit.fromCache) {
+        if (!refresh && (hit.fromCache || _anyNonEmptyPlaylistMissingCover(_playlists))) {
           unawaited(_startPlaylistsLoad(refresh: true, background: true));
         }
       } catch (error) {
@@ -994,6 +999,7 @@ class LibraryController extends ChangeNotifier {
       }
       final tracks = List<Track>.unmodifiable(hit.data);
       _playlistTracks[id] = tracks;
+      _backfillPlaylistCoverFromTracks(id, tracks);
       _playlistTrackStates[id] = PlaylistTracksState(
         tracks: tracks,
         enrichedTracks: null,
@@ -1023,6 +1029,77 @@ class LibraryController extends ChangeNotifier {
       );
       _notify();
     }
+  }
+
+  bool _anyNonEmptyPlaylistMissingCover(List<Playlist> playlists) {
+    for (final pl in playlists) {
+      if (pl.trackCount <= 0) continue;
+      final cover = pl.cover?.trim();
+      if (cover == null || cover.isEmpty) return true;
+    }
+    return false;
+  }
+
+  /// 歌单列表刷新后，若个别非空歌单接口未带封面而本地已加载其曲目，则用首曲有效封面兜底。
+  List<Playlist> _mergeCachedPlaylistCovers(List<Playlist> playlists) {
+    var changed = false;
+    final merged = <Playlist>[];
+    for (final pl in playlists) {
+      final hasCover = pl.cover != null && pl.cover!.trim().isNotEmpty;
+      if (hasCover) {
+        merged.add(pl);
+        continue;
+      }
+      final fallbackCover = _firstTrackCover(_playlistTracks[pl.id]);
+      if (fallbackCover != null) {
+        changed = true;
+        merged.add(
+          Playlist(
+            id: pl.id,
+            name: pl.name,
+            cover: fallbackCover,
+            trackCount: pl.trackCount,
+            isLiked: pl.isLiked,
+            owned: pl.owned,
+            subscribed: pl.subscribed,
+            creatorId: pl.creatorId,
+          ),
+        );
+      } else {
+        merged.add(pl);
+      }
+    }
+    return changed ? List<Playlist>.unmodifiable(merged) : playlists;
+  }
+
+  void _backfillPlaylistCoverFromTracks(int playlistId, List<Track> tracks) {
+    final fallbackCover = _firstTrackCover(tracks);
+    if (fallbackCover == null) return;
+    final index = _playlists.indexWhere((pl) => pl.id == playlistId);
+    if (index < 0) return;
+    final current = _playlists[index];
+    if (current.cover != null && current.cover!.trim().isNotEmpty) return;
+    final updated = List<Playlist>.of(_playlists);
+    updated[index] = Playlist(
+      id: current.id,
+      name: current.name,
+      cover: fallbackCover,
+      trackCount: current.trackCount,
+      isLiked: current.isLiked,
+      owned: current.owned,
+      subscribed: current.subscribed,
+      creatorId: current.creatorId,
+    );
+    _playlists = List<Playlist>.unmodifiable(updated);
+  }
+
+  String? _firstTrackCover(List<Track>? tracks) {
+    if (tracks == null) return null;
+    for (final track in tracks) {
+      final cover = track.cover?.trim();
+      if (cover != null && cover.isNotEmpty) return cover;
+    }
+    return null;
   }
 
   bool _allNeteaseTracksMissingCover(List<Track> tracks) {

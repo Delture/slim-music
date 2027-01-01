@@ -399,4 +399,67 @@ void main() {
       );
     });
   }
+
+  testWidgets('p2 副节点原图失败时自动切换至 p1 节点并去除 Referer', (tester) async {
+    _httpState!.statusFor = (uri, _) => uri.host == 'p1.music.126.net'
+        ? HttpStatus.ok
+        : HttpStatus.forbidden;
+
+    await tester.pumpWidget(
+      _host(
+        const CoverArt(
+          source: 'https://p2.music.126.net/alt_host.jpg?param=200y200',
+          size: 160,
+        ),
+      ),
+    );
+    await _pumpFrames(tester, rounds: 10);
+
+    expect(_httpState!.requests, hasLength(3));
+    expect(_httpState!.requests[0].uri.host, 'p2.music.126.net');
+    expect(_httpState!.requests[0].headers['referer'], 'https://music.163.com/');
+    expect(_httpState!.requests[1].uri.host, 'p2.music.126.net');
+    expect(_httpState!.requests[1].headers['referer'], isNull);
+    expect(_httpState!.requests[2].uri.host, 'p1.music.126.net');
+    expect(_httpState!.requests[2].headers['referer'], isNull);
+    expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+  });
+
+  testWidgets('retryToken 变化后解除失败锁并重新加载同一 URL', (tester) async {
+    late StateSetter setHostState;
+    var retryToken = 0;
+    var fail = true;
+    _httpState!.statusFor = (_, _) =>
+        fail ? HttpStatus.internalServerError : HttpStatus.ok;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _testTheme,
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            setHostState = setState;
+            return Scaffold(
+              body: Center(
+                child: CoverArt(
+                  source: 'https://p1.music.126.net/retry_me.jpg?param=200y200',
+                  size: 120,
+                  retryToken: retryToken,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(_httpState!.requests, hasLength(2));
+    expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
+
+    fail = false;
+    retryToken = 1;
+    setHostState(() {});
+    await _pumpFrames(tester);
+    expect(_httpState!.requests, hasLength(3));
+    expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+  });
 }

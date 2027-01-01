@@ -155,6 +155,7 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
           height: 60,
           child: LiquidGlassSurface(
             borderRadius: const BorderRadius.all(Radius.circular(999)),
+            variant: LiquidGlassVariant.bar,
             bevel: 18,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             child: Material(
@@ -432,6 +433,7 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
           width: double.infinity,
           child: LiquidGlassSurface(
             borderRadius: const BorderRadius.all(Radius.circular(999)),
+            variant: LiquidGlassVariant.bar,
             bevel: 17,
             child: Stack(
               children: [

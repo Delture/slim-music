@@ -57,6 +57,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   late final AnimationController _nowPlayingController;
   late final CurvedAnimation _nowPlayingCurve;
   late final AnimationController _queueController;
+  late final Listenable _backdropRefreshListenable;
 
   WorkspaceRoute get _current => _stack.last;
   bool get _canPop => _stack.length > 1;
@@ -64,6 +65,10 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   @override
   void initState() {
     super.initState();
+    _backdropRefreshListenable = Listenable.merge([
+      widget.runtime.library,
+      widget.runtime.session,
+    ]);
     _nowPlayingController = AnimationController(
       vsync: this,
       duration: SlimMotion.overlay,
@@ -244,42 +249,50 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
             },
             child: Scaffold(
               backgroundColor: palette.canvas,
-              body: Stack(
-                children: [
-                  Column(
-                    children: [
-                      // 桌面端独立顶部窗口标题栏（34px），页面顶栏与内容位于其下方独立排版
-                      DesktopTitleBar(
-                        chromeStyle: chromeStyle,
-                        desktopBridge: widget.runtime.desktopBridge,
-                      ),
-                      Expanded(
-                        child: SafeArea(
-                          top: chromeStyle == DesktopChromeStyle.none,
-                          bottom: false,
-                          child: Column(
-                            children: [
-                              _TopBar(
-                                runtime: widget.runtime,
-                                route: _current,
-                                canPop: _canPop,
-                                hasDesktopTitleBar:
-                                    chromeStyle != DesktopChromeStyle.none,
-                                onBack: _pop,
-                                onOpenSearch: () => _push(const SearchRoute()),
-                                onOpenSettings: () =>
-                                    _push(const SettingsRoute()),
-                              ),
-                              Expanded(
-                                child: _buildAnimatedCurrentPage(context),
-                              ),
-                            ],
-                          ),
+              body: LiquidGlassBackdropHost(
+                refreshSignal: (
+                  _routeKey(_current),
+                  palette.isDark,
+                  palette.accentId,
+                  palette.glassMode,
+                  _nowPlayingOpen,
+                  _queueOpen,
+                ),
+                refreshListenable: _backdropRefreshListenable,
+                backdrop: Column(
+                  children: [
+                    // 桌面端独立顶部窗口标题栏（34px），页面顶栏与内容位于其下方独立排版
+                    DesktopTitleBar(
+                      chromeStyle: chromeStyle,
+                      desktopBridge: widget.runtime.desktopBridge,
+                    ),
+                    Expanded(
+                      child: SafeArea(
+                        top: chromeStyle == DesktopChromeStyle.none,
+                        bottom: false,
+                        child: Column(
+                          children: [
+                            _TopBar(
+                              runtime: widget.runtime,
+                              route: _current,
+                              canPop: _canPop,
+                              hasDesktopTitleBar:
+                                  chromeStyle != DesktopChromeStyle.none,
+                              onBack: _pop,
+                              onOpenSearch: () => _push(const SearchRoute()),
+                              onOpenSettings: () =>
+                                  _push(const SettingsRoute()),
+                            ),
+                            Expanded(
+                              child: _buildAnimatedCurrentPage(context),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-
+                    ),
+                  ],
+                ),
+                overlays: [
                   // 底部唯一常驻悬浮播放条（随全屏播放页展开平滑退让）
                   if (!_nowPlayingController.isCompleted)
                     Positioned(
@@ -361,6 +374,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                       runtime: widget.runtime,
                       bottomInset: _nowPlayingOpen ? 24 : 88,
                       animation: _queueController,
+                      useBackdropTexture: !_nowPlayingOpen,
                       onClose: () => _setQueueOpen(false),
                     ),
                 ],
