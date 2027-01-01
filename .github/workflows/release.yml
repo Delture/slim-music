@@ -214,15 +214,30 @@ jobs:
           if (Test-Path -LiteralPath $setup) {
             Remove-Item -LiteralPath $setup -Force
           }
-          $makensis = $null
-          $makensisCommand = Get-Command makensis -ErrorAction SilentlyContinue
-          if ($makensisCommand) {
-            $makensis = $makensisCommand.Source
-          } elseif (Test-Path -LiteralPath "C:\Program Files (x86)\NSIS\makensis.exe" -PathType Leaf) {
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          function Resolve-Makensis {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($candidate in @(
+              "C:\Program Files (x86)\NSIS\makensis.exe",
+              "C:\Program Files\NSIS\makensis.exe"
+            )) {
+              if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return $candidate
+              }
+            }
+            return $null
+          }
+          $makensis = Resolve-Makensis
+          if (-not $makensis) {
+            Write-Host "makensis not preinstalled; installing NSIS via Chocolatey..."
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco install nsis failed with exit code $LASTEXITCODE"
+            }
+            $makensis = Resolve-Makensis
           }
           if (-not $makensis) {
-            throw "makensis not found in PATH or C:\Program Files (x86)\NSIS\makensis.exe"
+            throw "makensis not found in PATH or standard NSIS directories after installation"
           }
           Write-Host "Using makensis: $makensis"
           & $makensis "/DVERSION=$ver" "/DPAYLOAD_DIR=$releasePath" "/DOUTFILE=$setup" "/DICON_PATH=$iconPath" $scriptPath
