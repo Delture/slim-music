@@ -115,7 +115,12 @@ void main() {
         for (final entry in componentStyles.entries) {
           final style = entry.value;
           expect(style, isNotNull, reason: entry.key);
-          expect(style!.fontFamily, isNull, reason: entry.key);
+          expect(
+            style!.fontFamily,
+            baseEntries['labelLarge']?.fontFamily,
+            reason: entry.key,
+          );
+          expect(style.fontFamily, isNotNull, reason: entry.key);
           expect(style.fontFamilyFallback, _macosFallback, reason: entry.key);
         }
       });
@@ -146,22 +151,25 @@ void main() {
         expect(style.fontFamilyFallback, isNot(_macosFallback), reason: entry.key);
       }
 
-      expect(theme.tooltipTheme.textStyle?.fontFamily, isNull);
+      final resolvedFamily = baseEntries['labelLarge']?.fontFamily;
+      expect(resolvedFamily, 'Roboto');
+      expect(theme.tooltipTheme.textStyle?.fontFamily, resolvedFamily);
       expect(theme.tooltipTheme.textStyle?.fontFamilyFallback, isNull);
-      expect(theme.popupMenuTheme.textStyle?.fontFamily, isNull);
+      expect(theme.popupMenuTheme.textStyle?.fontFamily, resolvedFamily);
       expect(theme.popupMenuTheme.textStyle?.fontFamilyFallback, isNull);
-      expect(theme.snackBarTheme.contentTextStyle?.fontFamily, isNull);
+      expect(theme.snackBarTheme.contentTextStyle?.fontFamily, resolvedFamily);
       expect(theme.snackBarTheme.contentTextStyle?.fontFamilyFallback, isNull);
-      expect(theme.inputDecorationTheme.hintStyle?.fontFamily, isNull);
+      expect(theme.inputDecorationTheme.hintStyle?.fontFamily, resolvedFamily);
       expect(theme.inputDecorationTheme.hintStyle?.fontFamilyFallback, isNull);
       for (final property in <WidgetStateProperty<TextStyle?>?>[
         theme.filledButtonTheme.style?.textStyle,
         theme.outlinedButtonTheme.style?.textStyle,
         theme.textButtonTheme.style?.textStyle,
+        theme.elevatedButtonTheme.style?.textStyle,
       ]) {
         final style = _resolveButtonTextStyle(property);
         expect(style, isNotNull);
-        expect(style!.fontFamily, isNull);
+        expect(style!.fontFamily, resolvedFamily);
         expect(style.fontFamilyFallback, isNull);
       }
     });

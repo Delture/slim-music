@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:slim_music/src/app_shell.dart';
@@ -88,9 +90,9 @@ void main() {
         radius: 29,
         isDark: false,
         bevel: 17,
-        frost: 3.6,
-        bend: 1.16,
-        dispersion: 0.34,
+        frost: 7.2,
+        bend: 0.86,
+        dispersion: 0.20,
         interact: 0,
         pointerNorm: const Offset(-0.65, -0.65),
         surfaceColor: surfaceColor,
@@ -107,9 +109,9 @@ void main() {
       expect(closed[8], closeTo(29 * 3.0, 0.001)); // [10] uRadius
       expect(closed[9], 0.0); // [11] uDark = light
       expect(closed[10], closeTo(17 * 3.0, 0.001)); // [12] uBevel
-      expect(closed[11], closeTo(3.6, 0.001)); // [13] uFrost
-      expect(closed[12], closeTo(1.16, 0.001)); // [14] uBend
-      expect(closed[13], closeTo(0.34, 0.001)); // [15] uDispersion
+      expect(closed[11], closeTo(7.2, 0.001)); // [13] uFrost
+      expect(closed[12], closeTo(0.86, 0.001)); // [14] uBend
+      expect(closed[13], closeTo(0.20, 0.001)); // [15] uDispersion
       expect(closed[14], closeTo(0.0, 0.001)); // [16] uInteract
       expect(closed[15], closeTo(-0.65, 0.001)); // [17] uPointer.x
       expect(closed[16], closeTo(-0.65, 0.001)); // [18] uPointer.y
@@ -128,9 +130,9 @@ void main() {
         radius: 29,
         isDark: true,
         bevel: 17,
-        frost: 3.6,
-        bend: 1.16,
-        dispersion: 0.34,
+        frost: 7.2,
+        bend: 0.86,
+        dispersion: 0.20,
         interact: 0.45,
         pointerNorm: const Offset(0.2, -0.3),
         surfaceColor: const Color(0xFF1F1F1F),
@@ -309,13 +311,13 @@ void main() {
       expect(lightPalette.glassSolid.toARGB32(), 0xFFFAFAFC);
       expect(lightPalette.glassSolid.toARGB32(), isNot(0xFFFFFFFF));
 
-      // GlassRecipe 统一配方参考锚点：浅 #fff@~0.60、深 #282828@~0.62
+      // GlassRecipe 统一配方参考锚点：浅 #fff / 深 #282828，按层级递进不透明度与柔焦
       final lightBarRecipe = lightPalette.glassRecipeFor(GlassMaterialTier.bar);
       expect(lightBarRecipe.tier, GlassMaterialTier.bar);
       expect(lightBarRecipe.tint.r, closeTo(1.0, 0.005));
       expect(lightBarRecipe.tint.g, closeTo(1.0, 0.005));
       expect(lightBarRecipe.tint.b, closeTo(1.0, 0.005));
-      expect(lightBarRecipe.tint.a, closeTo(0.60, 0.01));
+      expect(lightBarRecipe.tint.a, closeTo(0.45, 0.01));
       expect(lightBarRecipe.edgeBorder.toARGB32(), 0x14000000);
       expect(lightBarRecipe.rimLight, lightPalette.glassRimLight);
 
@@ -323,39 +325,69 @@ void main() {
       expect(darkBarRecipe.tint.r, closeTo(40 / 255, 0.005));
       expect(darkBarRecipe.tint.g, closeTo(40 / 255, 0.005));
       expect(darkBarRecipe.tint.b, closeTo(40 / 255, 0.005));
-      expect(darkBarRecipe.tint.a, closeTo(0.62, 0.01));
+      expect(darkBarRecipe.tint.a, closeTo(0.52, 0.01));
       expect(darkBarRecipe.edgeBorder.toARGB32(), 0x14FFFFFF);
 
-      // 四个材质层级（bar/panel/pill/icon）令牌独立分层且可比例化计算 bevel
+      // 三个材质层级（bar/panel/pill）令牌独立分层且可比例化计算 bevel
       final tiers = GlassMaterialTier.values;
+      expect(tiers, hasLength(3));
       expect(
         tiers
-            .map((t) => lightPalette.glassRecipeFor(t).fallbackBaseAlpha)
+            .map((t) => lightPalette.glassRecipeFor(t).tint.a)
             .toSet(),
-        hasLength(4),
+        hasLength(3),
       );
       expect(
         tiers
-            .map((t) => darkPalette.glassRecipeFor(t).fallbackBaseAlpha)
+            .map((t) => darkPalette.glassRecipeFor(t).tint.a)
             .toSet(),
-        hasLength(4),
+        hasLength(3),
       );
-      expect(lightBarRecipe.resolveBevel(58), closeTo(58 * 0.28, 0.001));
+      expect(lightBarRecipe.resolveBevel(58), closeTo(58 * 0.18, 0.001));
       expect(
         lightBarRecipe.resolveBevel(200),
         closeTo(lightBarRecipe.bevelMax, 0.001),
       );
       expect(lightBarRecipe.resolveBevel(58, override: 17), closeTo(17, 0.001));
+
+      final lightPillRecipe = lightPalette.glassRecipeFor(
+        GlassMaterialTier.pill,
+      );
+      final lightPanelRecipe = lightPalette.glassRecipeFor(
+        GlassMaterialTier.panel,
+      );
+      // 新配方分层：panel 高可读柔焦（16）> bar（7.2）> pill（5.2），收敛弯折与色散
+      expect(lightPanelRecipe.frost, closeTo(16.0, 0.001));
+      expect(lightBarRecipe.frost, closeTo(7.2, 0.001));
+      expect(lightPillRecipe.frost, closeTo(5.2, 0.001));
+      expect(lightPillRecipe.bend, closeTo(0.86, 0.001));
+      expect(lightBarRecipe.bend, closeTo(0.86, 0.001));
+      expect(lightPanelRecipe.bend, closeTo(0.80, 0.001));
+      expect(lightPillRecipe.dispersion, closeTo(0.20, 0.001));
+      expect(lightBarRecipe.dispersion, closeTo(0.20, 0.001));
+      expect(lightPanelRecipe.dispersion, closeTo(0.16, 0.001));
+      expect(lightPillRecipe.resolveBevel(38), closeTo(38 * 0.25, 0.001));
+      expect(lightPanelRecipe.resolveBevel(540), closeTo(16.0, 0.001));
+      expect(lightPanelRecipe.tint.a, closeTo(0.56, 0.01));
+      expect(lightPillRecipe.tint.a, closeTo(0.39, 0.01));
       expect(
-        lightPalette.glassRecipeFor(GlassMaterialTier.panel).frost,
+        darkPalette.glassRecipeFor(GlassMaterialTier.panel).tint.a,
+        closeTo(0.61, 0.01),
+      );
+      expect(
+        darkPalette.glassRecipeFor(GlassMaterialTier.pill).tint.a,
+        closeTo(0.46, 0.01),
+      );
+      expect(
+        lightPanelRecipe.frost,
         greaterThan(lightBarRecipe.frost),
       );
       expect(
-        lightPalette.glassRecipeFor(GlassMaterialTier.icon).frost,
+        lightPillRecipe.frost,
         lessThan(lightBarRecipe.frost),
       );
 
-      // Path 3 浅色兜底基底：浅色 #FFFFFF@0.60 / 深色 #282828@0.62
+      // Path 3 基底层半透染色：与配方 tint 保持一致观感
       final lightBarTint = LiquidGlassSurface.fallbackBaseTint(
         lightPalette,
         LiquidGlassVariant.bar,
@@ -363,7 +395,7 @@ void main() {
       expect(lightBarTint.r, closeTo(1.0, 0.01));
       expect(lightBarTint.g, closeTo(1.0, 0.01));
       expect(lightBarTint.b, closeTo(1.0, 0.01));
-      expect(lightBarTint.a, closeTo(0.60, 0.01));
+      expect(lightBarTint.a, closeTo(0.45, 0.01));
       expect(lightBarTint.a, lessThan(0.85));
 
       final darkBarTint = LiquidGlassSurface.fallbackBaseTint(
@@ -371,7 +403,7 @@ void main() {
         LiquidGlassVariant.bar,
       );
       expect(darkBarTint.r, closeTo(40 / 255, 0.01));
-      expect(darkBarTint.a, closeTo(0.62, 0.01));
+      expect(darkBarTint.a, closeTo(0.52, 0.01));
 
       final accentTint = LiquidGlassSurface.fallbackBaseTint(
         lightPalette,
@@ -382,23 +414,23 @@ void main() {
         accentTint,
         isNot(lightPalette.glassRecipeFor(GlassMaterialTier.pill).tint),
       );
-      expect(accentTint.a, closeTo(0.56, 0.01));
+      expect(accentTint.a, closeTo(0.39, 0.01));
 
-      // 浅色顶部白高光渐变压克制，避免叠加空白画布泛白
+      // 顶部白高光渐变随高可读本体染色同步收敛，避免叠加泛白
       final lightAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         lightPalette,
         0,
       );
-      expect(lightAlphas[0], closeTo(0.24, 0.001));
-      expect(lightAlphas[1], closeTo(0.03, 0.001));
-      expect(lightAlphas[2], closeTo(0.08, 0.001));
+      expect(lightAlphas[0], closeTo(0.20, 0.001));
+      expect(lightAlphas[1], closeTo(0.02, 0.001));
+      expect(lightAlphas[2], closeTo(0.07, 0.001));
       expect(lightAlphas[0], lessThan(0.32));
 
       final darkAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         darkPalette,
         0,
       );
-      expect(darkAlphas[0], closeTo(0.16, 0.001));
+      expect(darkAlphas[0], closeTo(0.14, 0.001));
       expect(darkAlphas[1], closeTo(0.02, 0.001));
       expect(darkAlphas[2], closeTo(0.08, 0.001));
 
@@ -451,6 +483,90 @@ void main() {
       expect(darkRim.hairline.a, closeTo(0.08, 0.005));
       expect(darkRim.keyAlpha, closeTo(0.56, 0.01));
       expect(darkRim.fillAlpha, closeTo(0.28, 0.01));
+    });
+
+    test('宽松约束下按真实 RenderBox 尺寸解析圆角/折射带与指针归一化（#98 P1-1）', () {
+      final pillRecipe = GlassRecipe.forBrightness(
+        false,
+        GlassMaterialTier.pill,
+      );
+      const pillBorderRadius = BorderRadius.all(Radius.circular(999));
+
+      // 旧 LayoutBuilder 在 Row 宽松约束（maxWidth=infinity, maxHeight=42）下误得
+      // Size(0, 42)，导致半径归零、uRadius 被夹到 1.0 且指针追踪早退。
+      expect(
+        LiquidGlassSurface.resolvedCornerRadius(Size.zero, pillBorderRadius),
+        0.0,
+      );
+
+      // 真实 RenderBox.size(102x38)：胶囊圆角=19、bevel=9.5，uRadius 正确放大到物理像素。
+      const actualSize = Size(102, 38);
+      final radius = LiquidGlassSurface.resolvedCornerRadius(
+        actualSize,
+        pillBorderRadius,
+      );
+      final bevel = pillRecipe.resolveBevel(actualSize.height);
+      expect(radius, closeTo(19.0, 0.001));
+      expect(bevel, closeTo(9.5, 0.001));
+
+      final uniforms = LiquidGlassSurface.computeImpellerUniforms(
+        globalRect: const Rect.fromLTWH(331, 10, 102, 38),
+        size: actualSize,
+        dpr: 2.0,
+        radius: radius,
+        isDark: false,
+        bevel: bevel,
+        frost: pillRecipe.frost,
+        bend: pillRecipe.bend,
+        dispersion: pillRecipe.dispersion,
+        interact: 0.0,
+        pointerNorm: Offset.zero,
+        surfaceColor: const Color(0xFFF5F5F7),
+      );
+      expect(uniforms[8], closeTo(38.0, 0.001)); // [10] uRadius = 19 * 2
+      expect(uniforms[10], closeTo(19.0, 0.001)); // [12] uBevel = 9.5 * 2
+
+      // 旧 Bug 对照：Size(0, 42) 会把 uRadius 夹到 1.0。
+      final legacyZeroWidthRadius = LiquidGlassSurface.resolvedCornerRadius(
+        const Size(0, 42),
+        pillBorderRadius,
+      );
+      final legacyUniforms = LiquidGlassSurface.computeImpellerUniforms(
+        globalRect: const Rect.fromLTWH(331, 10, 0, 42),
+        size: const Size(0, 42),
+        dpr: 2.0,
+        radius: legacyZeroWidthRadius,
+        isDark: false,
+        bevel: 10.0,
+        frost: pillRecipe.frost,
+        bend: pillRecipe.bend,
+        dispersion: pillRecipe.dispersion,
+        interact: 0.0,
+        pointerNorm: Offset.zero,
+        surfaceColor: const Color(0xFFF5F5F7),
+      );
+      expect(legacyUniforms[8], 1.0);
+
+      // 指针归一化基于实际 RenderBox.size：中心为 (0,0)，右/下为 (1,1)，零宽早退返回 null。
+      expect(
+        LiquidGlassSurface.normalizePointer(const Offset(0, 0), actualSize),
+        const Offset(-1, -1),
+      );
+      expect(
+        LiquidGlassSurface.normalizePointer(const Offset(51, 19), actualSize),
+        const Offset(0, 0),
+      );
+      expect(
+        LiquidGlassSurface.normalizePointer(const Offset(102, 38), actualSize),
+        const Offset(1, 1),
+      );
+      expect(
+        LiquidGlassSurface.normalizePointer(
+          const Offset(10, 10),
+          const Size(0, 38),
+        ),
+        isNull,
+      );
     });
   });
 
@@ -1085,8 +1201,11 @@ void main() {
         controller.dispose();
       });
 
-      // 初始无挂载边界：连续失败应上报一次 warning 且重试次数有界。
+      // 初始无挂载边界：重试窗口内静默重试，耗尽后有界停止并仅上报一次 warning。
       controller.attachConsumer();
+      await tester.pump();
+      expect(controller.warningCount, 0);
+      expect(warnings, isEmpty);
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -1116,12 +1235,73 @@ void main() {
       expect(controller.captureCount, greaterThanOrEqualTo(1));
       expect(controller.logicalSize, const Size(160, 64));
 
-      // 再次卸载边界触发失败：新的失败段会再次上报一次 warning（而非永久静音）。
+      // 再次卸载边界触发失败：新的失败段耗尽重试后会再次上报一次 warning（而非永久静音）。
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       controller.requestCapture();
-      await tester.pump(const Duration(milliseconds: 16));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       expect(controller.warningCount, 2);
+
+      controller.detachConsumer();
+    });
+
+    testWidgets('动画首帧边界 layer 为空时静默重试不提前告警，绘制后成功捕获（#98 P1-3）', (
+      tester,
+    ) async {
+      final boundaryKey = GlobalKey();
+      final opacity = ValueNotifier<double>(0.0);
+      final warnings = <String>[];
+      final controller = LiquidGlassBackdropController(
+        boundaryKey: boundaryKey,
+        maxCaptureRetries: 3,
+        onCaptureWarning: warnings.add,
+      );
+      addTearDown(() {
+        controller.dispose();
+        opacity.dispose();
+      });
+
+      await tester.pumpWidget(
+        Center(
+          child: ValueListenableBuilder<double>(
+            valueListenable: opacity,
+            builder: (_, value, child) => Opacity(opacity: value, child: child),
+            child: RepaintBoundary(
+              key: boundaryKey,
+              child: const ColoredBox(
+                color: Color(0xFF3A7BD5),
+                child: SizedBox(width: 160, height: 64),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final boundary =
+          boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      // ignore: invalid_use_of_protected_member
+      expect(boundary.layer, isNull); // opacity=0 跳过子绘制，复现动画首帧空 layer。
+
+      controller.attachConsumer();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      // 仍处于静默重试窗口内：不应提前上报 warning。
+      expect(controller.failureAttempts, greaterThanOrEqualTo(1));
+      expect(controller.warningCount, 0);
+      expect(warnings, isEmpty);
+      expect(controller.hasSnapshot, isFalse);
+
+      // 动画进入绘制帧：layer 就绪后下一次重试即成功捕获，全程零告警。
+      opacity.value = 1.0;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(controller.hasSnapshot, isTrue);
+      expect(controller.captureCount, greaterThanOrEqualTo(1));
+      expect(controller.warningCount, 0);
+      expect(warnings, isEmpty);
 
       controller.detachConsumer();
     });
@@ -1260,6 +1440,127 @@ void main() {
       expect(controller.logicalSize, const Size(390, 844));
 
       backdropNotifier.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Row 宽松约束下的顶栏胶囊走真实 Skia Path 2 且圆角/bevel/指针追光正确（#98 P1-1）', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(780, 1688);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.runAsync(() => LiquidGlassProgram.ensureLoaded());
+      expect(LiquidGlassProgram.cached, isNotNull);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            devicePixelRatio: 2.0,
+          ),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Theme(
+              data: buildSlimTheme(
+                brightness: Brightness.light,
+                accent: AccentId.terracotta,
+              ),
+              child: LiquidGlassBackdropHost(
+                backdrop: const ColoredBox(
+                  color: Color(0xFF3A7BD5),
+                  child: SizedBox.expand(),
+                ),
+                overlays: [
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 12,
+                    child: SizedBox(
+                      height: 42,
+                      // 与 _TopBar 一致：Row 对非 Expanded 子项给 maxWidth=infinity，
+                      // 且行高 42px 大于胶囊自身 38px。
+                      child: Row(
+                        children: [
+                          LiquidGlassPillButton(
+                            key: const Key('row-pill'),
+                            onTap: () {},
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: const Text('搜索本地 / 网易云'),
+                          ),
+                          const Expanded(child: SizedBox()),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final pillFinder = find.byKey(const Key('row-pill'));
+      expect(pillFinder, findsOneWidget);
+      final skiaFinder = find.descendant(
+        of: pillFinder,
+        matching: find.byKey(LiquidGlassSurface.skiaBackdropDebugKey),
+      );
+      // 宽松约束下必须走真实 Path 2，绝不能因 LayoutBuilder 约束推导 width=0 掉回 Path 3。
+      expect(skiaFinder, findsOneWidget);
+      expect(
+        find.descendant(of: pillFinder, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+
+      final render = tester.renderObject<RenderBox>(skiaFinder);
+      expect(render.size.height, closeTo(38.0, 0.01));
+      expect(render.size.width, greaterThan(80.0));
+
+      final diag = LiquidGlassSurface.debugInspectBackdrop(render);
+      expect(diag['path'], 'skia');
+      expect(diag['radius'], closeTo(19.0, 0.01));
+      expect(diag['bevel'], closeTo(9.5, 0.01)); // pill: 38 * 0.25
+
+      // 鼠标悬停到胶囊中心与右侧：指针归一化应基于真实 RenderBox.size（约 (0,0) 与 (>0.9, ~0)），
+      // 而非旧 LayoutBuilder 的 Size(0, 42) 早退成死指针。
+      final rect = tester.getRect(pillFinder);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(2, 200));
+      try {
+        await tester.pump();
+        await mouse.moveTo(rect.center);
+        await tester.pump();
+        final centerDiag = LiquidGlassSurface.debugInspectBackdrop(
+          tester.renderObject<RenderBox>(skiaFinder),
+        );
+        final centerPointer = centerDiag['pointerNorm']! as Offset;
+        expect(centerPointer.dx, closeTo(0.0, 0.05));
+        expect(centerPointer.dy, closeTo(0.0, 0.05));
+        expect(centerDiag['interact']! as double, greaterThan(0.3));
+
+        await mouse.moveTo(Offset(rect.right - 2, rect.center.dy));
+        await tester.pump();
+        final rightDiag = LiquidGlassSurface.debugInspectBackdrop(
+          tester.renderObject<RenderBox>(skiaFinder),
+        );
+        final rightPointer = rightDiag['pointerNorm']! as Offset;
+        expect(rightPointer.dx, greaterThan(0.9));
+        expect(rightPointer.dy, closeTo(0.0, 0.08));
+      } finally {
+        await mouse.removePointer();
+      }
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);

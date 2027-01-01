@@ -17,30 +17,27 @@ enum GlassMaterialTier {
 
   /// 顶栏返回 / 搜索 / 头像 / 提示等轻胶囊（L2 核心折射浮层）。
   pill,
-
-  /// 沉浸播放页等处的纯图标小按钮 / 轻量微光学控件。
-  icon,
 }
 
 /// 统一液态玻璃光学与材质配方令牌（单一真源）：
-/// - 浅色参考锚点：`#FFFFFF @ ~0.60` 透射染色、`#000000 @ 0.08` 外缘界定线；
-/// - 深色参考锚点：`#282828 @ ~0.62` 透射染色、`#FFFFFF @ 0.08` 外缘界定线；
-/// - 按 [GlassMaterialTier] 区分 `bar / panel / pill / icon` 的厚度、柔焦、色散与高光层次，
-///   供 `LiquidGlassSurface`、`LiquidGlassPillButton` 与 `LiquidGlassIconButton` 共享，
-///   消除 Dart 端与 Path 3 / 轻量微光学画笔的硬编码魔数漂移。
+/// - 浅色参考锚点：`#FFFFFF` 透射染色、`#000000 @ 0.08` 外缘界定线；
+/// - 深色参考锚点：`#282828` 窄化暗底染色、`#FFFFFF @ 0.08` 外缘界定线；
+/// - 按 [GlassMaterialTier] 区分 `bar / panel / pill` 的柔焦、厚度、边缘折射与高光层次：
+///   - `pill`：轻磨砂内腔（frost 5.2，tint 浅 0.39 / 深 0.46），scale `resolveBevel` 约 9–9.5；
+///   - `bar`：中高可读磨砂内腔（frost 7.2，tint 浅 0.45 / 深 0.52），bevel 约 10.4–10.8；
+///   - `panel`：高柔焦可读大面板（frost 16.0，tint 浅 0.56 / 深 0.61），bevel 14–16；
+///   供 `LiquidGlassSurface` 与 `LiquidGlassPillButton` 共享，消除 Dart 端与 Path 3 的
+///   硬编码魔数漂移。
 @immutable
 class GlassRecipe {
   const GlassRecipe({
     required this.tier,
     required this.tint,
-    required this.solidFallback,
     required this.rimLight,
-    required this.rimDark,
     required this.edgeBorder,
     required this.innerShade,
     required this.warmTint,
     required this.coolTint,
-    required this.shadowColor,
     required this.bevelRatio,
     required this.bevelMin,
     required this.bevelMax,
@@ -48,7 +45,6 @@ class GlassRecipe {
     required this.bend,
     required this.dispersion,
     required this.fallbackBlurSigma,
-    required this.fallbackBaseAlpha,
     required this.fallbackTopAlpha,
     required this.fallbackMidAlpha,
     required this.fallbackBottomAlpha,
@@ -58,19 +54,13 @@ class GlassRecipe {
 
   final GlassMaterialTier tier;
 
-  /// 玻璃本体半透染色（浅色 `#FFFFFF @ ~0.60`、深色 `#282828 @ ~0.62`，按层级微调）。
+  /// 玻璃本体半透染色（浅色 `#FFFFFF`、深色 `#282828`，按层级递进不透明度）。
   final Color tint;
-
-  /// 高对比 / 纯色模式实体兜底色。
-  final Color solidFallback;
 
   /// 主镜面高光色（左上受光切边），来自 [SlimPalette.glassRimLight]。
   final Color rimLight;
 
-  /// 次级对比界定色（浅色 `#000@0.08` / 深色 `#fff@0.08`），来自 [SlimPalette.glassRimDark]。
-  final Color rimDark;
-
-  /// 极细物理边缘界定线。
+  /// 极细物理边缘界定线（浅色 `#000@0.08` / 深色 `#fff@0.08`）。
   final Color edgeBorder;
 
   /// 内斜面阴影 / 底右暗折线。
@@ -82,28 +72,22 @@ class GlassRecipe {
   /// 冷色边缘色散提示（克制冷青/天光折射）。
   final Color coolTint;
 
-  /// 柔和外投影基色。
-  final Color shadowColor;
-
-  /// 边缘凸透镜折射带宽度占控件高度比例（#62 比例化几何，约 24%~30% × height）。
+  /// 边缘凸透镜折射带宽度比例与区间（按控件真实高度比例化，避免满条彩虹斜面）。
   final double bevelRatio;
   final double bevelMin;
   final double bevelMax;
 
-  /// 柔焦扩散半径（逻辑像素；较旧配方克制以避免糊掉折射与色散）。
+  /// 柔焦扩散半径（逻辑像素；随层级从轻 `pill` 到高可读 `panel` 递增）。
   final double frost;
 
   /// 边缘折射弯折倍率。
   final double bend;
 
-  /// 棱镜色散强度（0.0 ~ 1.0）。
+  /// 棱镜色散强度（0.0 ~ 1.0，克制在清晰边缘切线处）。
   final double dispersion;
 
   /// Path 3 降级高斯模糊 sigma。
   final double fallbackBlurSigma;
-
-  /// Path 3 / 轻量微光学基底层不透明度（对齐参考站 `#fff@~0.60` / `#282828@~0.62`）。
-  final double fallbackBaseAlpha;
 
   /// Path 3 顶部高光 / 腰部 / 底部过渡透明度。
   final double fallbackTopAlpha;
@@ -128,14 +112,11 @@ class GlassRecipe {
     return GlassRecipe(
       tier: tier,
       tint: newTint,
-      solidFallback: solidFallback,
       rimLight: rimLight,
-      rimDark: rimDark,
       edgeBorder: edgeBorder,
       innerShade: innerShade,
       warmTint: warmTint,
       coolTint: coolTint,
-      shadowColor: shadowColor,
       bevelRatio: bevelRatio,
       bevelMin: bevelMin,
       bevelMax: bevelMax,
@@ -143,7 +124,6 @@ class GlassRecipe {
       bend: bend,
       dispersion: dispersion,
       fallbackBlurSigma: fallbackBlurSigma,
-      fallbackBaseAlpha: fallbackBaseAlpha,
       fallbackTopAlpha: fallbackTopAlpha,
       fallbackMidAlpha: fallbackMidAlpha,
       fallbackBottomAlpha: fallbackBottomAlpha,
@@ -158,14 +138,11 @@ class GlassRecipe {
     return GlassRecipe(
       tier: tier,
       tint: Color.lerp(tint, targetColor, strength.clamp(0.0, 1.0))!,
-      solidFallback: Color.lerp(solidFallback, accent, strength * 0.4)!,
       rimLight: rimLight,
-      rimDark: rimDark,
       edgeBorder: Color.lerp(edgeBorder, accent.withValues(alpha: 0.22), strength)!,
       innerShade: innerShade,
       warmTint: warmTint,
       coolTint: coolTint,
-      shadowColor: shadowColor,
       bevelRatio: bevelRatio,
       bevelMin: bevelMin,
       bevelMax: bevelMax,
@@ -173,7 +150,6 @@ class GlassRecipe {
       bend: bend,
       dispersion: dispersion,
       fallbackBlurSigma: fallbackBlurSigma,
-      fallbackBaseAlpha: fallbackBaseAlpha,
       fallbackTopAlpha: fallbackTopAlpha,
       fallbackMidAlpha: fallbackMidAlpha,
       fallbackBottomAlpha: fallbackBottomAlpha,
@@ -187,10 +163,8 @@ class GlassRecipe {
     return _build(
       isDark: palette.isDark,
       tier: tier,
-      solidFallback: palette.glassSolid,
       rimLight: palette.glassRimLight,
       edgeBorder: palette.glassRimDark,
-      shadowColor: palette.shadowColor,
     );
   }
 
@@ -199,28 +173,20 @@ class GlassRecipe {
     return _build(
       isDark: isDark,
       tier: tier,
-      solidFallback: isDark
-          ? const Color(0xFF2B2B2E)
-          : const Color(0xFFFAFAFC),
       rimLight: isDark
           ? const Color(0x8AFFFFFF)
           : const Color(0xF5FFFFFF),
       edgeBorder: isDark
           ? const Color(0x14FFFFFF)
           : const Color(0x14000000),
-      shadowColor: isDark
-          ? const Color(0x59000000)
-          : const Color(0x1F000000),
     );
   }
 
   static GlassRecipe _build({
     required bool isDark,
     required GlassMaterialTier tier,
-    required Color solidFallback,
     required Color rimLight,
     required Color edgeBorder,
-    required Color shadowColor,
   }) {
     final double baseAlpha;
     final double bevelRatio;
@@ -238,77 +204,61 @@ class GlassRecipe {
 
     switch (tier) {
       case GlassMaterialTier.bar:
-        baseAlpha = isDark ? 0.62 : 0.60;
-        bevelRatio = 0.28;
-        bevelMin = 12.0;
-        bevelMax = 22.0;
-        frost = 3.6;
-        bend = 1.16;
-        dispersion = 0.34;
-        fallbackBlurSigma = 12.0;
+        baseAlpha = isDark ? 0.52 : 0.45;
+        bevelRatio = 0.18;
+        bevelMin = 10.0;
+        bevelMax = 12.0;
+        frost = 7.2;
+        bend = 0.86;
+        dispersion = 0.20;
+        fallbackBlurSigma = 18.0;
         gradientAlphas = isDark
-            ? const <double>[0.16, 0.02, 0.08]
-            : const <double>[0.24, 0.03, 0.08];
+            ? const <double>[0.14, 0.02, 0.08]
+            : const <double>[0.20, 0.02, 0.07];
         darkRimKeyAlpha = 0.56;
         lightRimKeyAlpha = 0.74;
         darkRimFillAlpha = 0.28;
         lightRimFillAlpha = 0.40;
       case GlassMaterialTier.panel:
-        baseAlpha = isDark ? 0.66 : 0.64;
-        bevelRatio = 0.27;
-        bevelMin = 12.0;
-        bevelMax = 20.0;
-        frost = 7.0;
-        bend = 0.94;
-        dispersion = 0.24;
-        fallbackBlurSigma = 16.0;
+        baseAlpha = isDark ? 0.61 : 0.56;
+        bevelRatio = 0.15;
+        bevelMin = 14.0;
+        bevelMax = 16.0;
+        frost = 16.0;
+        bend = 0.80;
+        dispersion = 0.16;
+        fallbackBlurSigma = 28.0;
         gradientAlphas = isDark
-            ? const <double>[0.14, 0.02, 0.09]
-            : const <double>[0.18, 0.02, 0.07];
+            ? const <double>[0.12, 0.02, 0.08]
+            : const <double>[0.16, 0.02, 0.06];
         darkRimKeyAlpha = 0.54;
         lightRimKeyAlpha = 0.72;
         darkRimFillAlpha = 0.26;
         lightRimFillAlpha = 0.38;
       case GlassMaterialTier.pill:
-        baseAlpha = isDark ? 0.58 : 0.56;
-        bevelRatio = 0.28;
-        bevelMin = 8.0;
-        bevelMax = 14.0;
-        frost = 3.2;
-        bend = 1.0;
-        dispersion = 0.28;
-        fallbackBlurSigma = 10.0;
+        baseAlpha = isDark ? 0.46 : 0.39;
+        bevelRatio = 0.25;
+        bevelMin = 9.0;
+        bevelMax = 10.0;
+        frost = 5.2;
+        bend = 0.86;
+        dispersion = 0.20;
+        fallbackBlurSigma = 14.0;
         gradientAlphas = isDark
-            ? const <double>[0.18, 0.03, 0.08]
-            : const <double>[0.26, 0.03, 0.07];
+            ? const <double>[0.16, 0.03, 0.08]
+            : const <double>[0.22, 0.03, 0.07];
         darkRimKeyAlpha = 0.52;
         lightRimKeyAlpha = 0.72;
         darkRimFillAlpha = 0.24;
         lightRimFillAlpha = 0.36;
-      case GlassMaterialTier.icon:
-        baseAlpha = isDark ? 0.52 : 0.46;
-        bevelRatio = 0.26;
-        bevelMin = 6.0;
-        bevelMax = 12.0;
-        frost = 2.0;
-        bend = 1.12;
-        dispersion = 0.32;
-        fallbackBlurSigma = 8.0;
-        gradientAlphas = isDark
-            ? const <double>[0.20, 0.03, 0.10]
-            : const <double>[0.30, 0.04, 0.08];
-        darkRimKeyAlpha = 0.50;
-        lightRimKeyAlpha = 0.70;
-        darkRimFillAlpha = 0.22;
-        lightRimFillAlpha = 0.34;
     }
 
     final Color tint;
     if (isDark) {
-      // 深色参考锚点 #282828 @ ~0.62（按层级在 0.52..0.66 之间微调）。
+      // 深色参考锚点 #282828（按层级在 0.46..0.61 之间递进）。
       tint = Color.fromRGBO(40, 40, 40, baseAlpha);
     } else {
-      // 浅色参考锚点 #FFFFFF @ ~0.60（按层级在 0.46..0.64 之间微调）。
+      // 浅色参考锚点 #FFFFFF（按层级在 0.39..0.56 之间递进）。
       tint = Color.fromRGBO(255, 255, 255, baseAlpha);
     }
 
@@ -325,14 +275,11 @@ class GlassRecipe {
     return GlassRecipe(
       tier: tier,
       tint: tint,
-      solidFallback: solidFallback,
       rimLight: rimLight,
-      rimDark: edgeBorder,
       edgeBorder: edgeBorder,
       innerShade: innerShade,
       warmTint: warmTint,
       coolTint: coolTint,
-      shadowColor: shadowColor,
       bevelRatio: bevelRatio,
       bevelMin: bevelMin,
       bevelMax: bevelMax,
@@ -340,7 +287,6 @@ class GlassRecipe {
       bend: bend,
       dispersion: dispersion,
       fallbackBlurSigma: fallbackBlurSigma,
-      fallbackBaseAlpha: baseAlpha,
       fallbackTopAlpha: gradientAlphas[0],
       fallbackMidAlpha: gradientAlphas[1],
       fallbackBottomAlpha: gradientAlphas[2],
@@ -348,6 +294,54 @@ class GlassRecipe {
       rimFillAlpha: isDark ? darkRimFillAlpha : lightRimFillAlpha,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is GlassRecipe &&
+        other.tier == tier &&
+        other.tint == tint &&
+        other.rimLight == rimLight &&
+        other.edgeBorder == edgeBorder &&
+        other.innerShade == innerShade &&
+        other.warmTint == warmTint &&
+        other.coolTint == coolTint &&
+        other.bevelRatio == bevelRatio &&
+        other.bevelMin == bevelMin &&
+        other.bevelMax == bevelMax &&
+        other.frost == frost &&
+        other.bend == bend &&
+        other.dispersion == dispersion &&
+        other.fallbackBlurSigma == fallbackBlurSigma &&
+        other.fallbackTopAlpha == fallbackTopAlpha &&
+        other.fallbackMidAlpha == fallbackMidAlpha &&
+        other.fallbackBottomAlpha == fallbackBottomAlpha &&
+        other.rimKeyAlpha == rimKeyAlpha &&
+        other.rimFillAlpha == rimFillAlpha;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(<Object>[
+    tier,
+    tint,
+    rimLight,
+    edgeBorder,
+    innerShade,
+    warmTint,
+    coolTint,
+    bevelRatio,
+    bevelMin,
+    bevelMax,
+    frost,
+    bend,
+    dispersion,
+    fallbackBlurSigma,
+    fallbackTopAlpha,
+    fallbackMidAlpha,
+    fallbackBottomAlpha,
+    rimKeyAlpha,
+    rimFillAlpha,
+  ]);
 }
 
 /// SlimMusic v2 MD3 × Liquid Glass 语义色板扩展。
@@ -399,8 +393,8 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
 
   bool get isDark => ThemeData.estimateBrightnessForColor(canvas) == Brightness.dark;
 
-  /// 解析指定层级的统一液态玻璃配方令牌（统一收口 `glassTint/glassRimLight/glassRimDark`
-  /// 与浅/深色参考色 `#fff@~0.60` / `#282828@~0.62` + 边 `#000@0.08` / `#fff@0.08`）。
+  /// 解析指定层级的统一液态玻璃配方令牌（统一收口 `glassRimLight/glassRimDark`
+  /// 与按层级分层的高可读染色及 `#000@0.08` / `#fff@0.08` 边缘界定线）。
   GlassRecipe glassRecipeFor(GlassMaterialTier tier) =>
       GlassRecipe.forPalette(this, tier);
 
@@ -707,6 +701,10 @@ ThemeData buildSlimTheme({
     ),
   ).apply(fontFamily: fontFamily, fontFamilyFallback: fontFamilyFallback);
 
+  // 组件主题统一继承解析后的平台字体族（Windows Segoe UI / macOS .AppleSystemUIFont / Android Roboto），
+  // 避免显式传 null 覆盖 Material 按钮与提示的默认字体栈（导致离屏测试 Ahem 方块或绕过平台字体）。
+  final resolvedFontFamily = fontFamily ?? textTheme.labelLarge?.fontFamily;
+
   return ThemeData(
     useMaterial3: true,
     platform: resolvedPlatform,
@@ -716,7 +714,7 @@ ThemeData buildSlimTheme({
     canvasColor: palette.canvas,
     cardColor: palette.surface,
     dividerColor: palette.borderSubtle,
-    fontFamily: fontFamily,
+    fontFamily: resolvedFontFamily,
     fontFamilyFallback: fontFamilyFallback,
     textTheme: textTheme,
     splashFactory: InkSparkle.splashFactory,
@@ -736,7 +734,7 @@ ThemeData buildSlimTheme({
         color: const Color(0xFFF5F5F7),
         fontSize: 12,
         fontWeight: FontWeight.w500,
-        fontFamily: fontFamily,
+        fontFamily: resolvedFontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
     ),
@@ -750,7 +748,7 @@ ThemeData buildSlimTheme({
         textStyle: TextStyle(
           fontSize: 13.5,
           fontWeight: buttonWeight,
-          fontFamily: fontFamily,
+          fontFamily: resolvedFontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
       ),
@@ -764,7 +762,7 @@ ThemeData buildSlimTheme({
         textStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w500,
-          fontFamily: fontFamily,
+          fontFamily: resolvedFontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
       ),
@@ -777,7 +775,7 @@ ThemeData buildSlimTheme({
         textStyle: TextStyle(
           fontSize: 13,
           fontWeight: buttonWeight,
-          fontFamily: fontFamily,
+          fontFamily: resolvedFontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
       ),
@@ -792,7 +790,7 @@ ThemeData buildSlimTheme({
         textStyle: TextStyle(
           fontSize: 13,
           fontWeight: buttonWeight,
-          fontFamily: fontFamily,
+          fontFamily: resolvedFontFamily,
           fontFamilyFallback: fontFamilyFallback,
         ),
       ),
@@ -806,7 +804,7 @@ ThemeData buildSlimTheme({
         fontSize: 12.5,
         fontWeight: FontWeight.w500,
         color: palette.textPrimary,
-        fontFamily: fontFamily,
+        fontFamily: resolvedFontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
     ),
@@ -817,7 +815,7 @@ ThemeData buildSlimTheme({
       hintStyle: TextStyle(
         color: palette.textTertiary,
         fontSize: 13.5,
-        fontFamily: fontFamily,
+        fontFamily: resolvedFontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -864,7 +862,7 @@ ThemeData buildSlimTheme({
         color: palette.textPrimary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
-        fontFamily: fontFamily,
+        fontFamily: resolvedFontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
     ),
@@ -875,7 +873,7 @@ ThemeData buildSlimTheme({
         color: palette.textPrimary,
         fontSize: 13,
         fontWeight: FontWeight.w500,
-        fontFamily: fontFamily,
+        fontFamily: resolvedFontFamily,
         fontFamilyFallback: fontFamilyFallback,
       ),
       shape: RoundedRectangleBorder(

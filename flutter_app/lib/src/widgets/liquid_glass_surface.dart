@@ -392,7 +392,9 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   void _captureNow({required bool force}) {
     final b = boundary;
     if (b == null || !b.hasSize) {
-      _handleCaptureFailure('backdrop RenderRepaintBoundary not attached or sized');
+      _handleTransientBoundaryMiss(
+        'backdrop RenderRepaintBoundary not attached or sized',
+      );
       return;
     }
     final size = b.size;
@@ -408,10 +410,12 @@ class LiquidGlassBackdropController extends ChangeNotifier {
     _backdropPainted = false;
     if (!shouldCapture) return;
 
+    // 动画起始首帧（如 FadeTransition opacity=0 跳过绘制）阶段，子 RepaintBoundary
+    // 尚未生成 OffsetLayer，属于瞬态未绘制而非真实异常：静默有界重试，不提前告警。
     // ignore: invalid_use_of_protected_member
     final layer = b.layer;
     if (layer is! OffsetLayer) {
-      _handleCaptureFailure(
+      _handleTransientBoundaryMiss(
         'backdrop layer is ${layer?.runtimeType}, expected OffsetLayer',
       );
       return;
@@ -424,7 +428,10 @@ class LiquidGlassBackdropController extends ChangeNotifier {
         pixelRatio: ratio,
       );
     } catch (error) {
-      _handleCaptureFailure('toImageSync failed: $error');
+      _handleCaptureFailure(
+        'toImageSync failed: $error',
+        immediateWarning: true,
+      );
       return;
     }
 
@@ -446,20 +453,41 @@ class LiquidGlassBackdropController extends ChangeNotifier {
     }
   }
 
-  void _handleCaptureFailure(String reason) {
+  /// 边界或图层尚未绘制完成（动画首帧 `layer == null` 或暂未挂载）：
+  /// 静默按有界重试等待，仅当重试耗尽仍无法捕获时才上报一次 warning。
+  void _handleTransientBoundaryMiss(String reason) {
     _consecutiveFailures++;
-    if (!_warningReported) {
-      _warningReported = true;
-      _debugWarningCount++;
-      final message =
-          'LiquidGlassBackdropController warning: $reason';
-      debugPrint(message);
-      onCaptureWarning?.call(message);
+    if (_consecutiveFailures <= maxCaptureRetries) {
+      _debugRetryAttempts++;
+      _scheduleFrameCapture(force: true);
+      return;
+    }
+    _reportWarningOnce(reason);
+  }
+
+  void _handleCaptureFailure(
+    String reason, {
+    bool immediateWarning = false,
+  }) {
+    _consecutiveFailures++;
+    if (immediateWarning) {
+      _reportWarningOnce(reason);
     }
     if (_consecutiveFailures <= maxCaptureRetries) {
       _debugRetryAttempts++;
       _scheduleFrameCapture(force: true);
+      return;
     }
+    _reportWarningOnce(reason);
+  }
+
+  void _reportWarningOnce(String reason) {
+    if (_warningReported) return;
+    _warningReported = true;
+    _debugWarningCount++;
+    final message = 'LiquidGlassBackdropController warning: $reason';
+    debugPrint(message);
+    onCaptureWarning?.call(message);
   }
 
   @override
@@ -875,8 +903,8 @@ class LiquidGlassSurface extends StatefulWidget {
     ];
   }
 
-  /// Path 3 与轻量控件的基底半透色：来自统一 [GlassRecipe] 令牌
-  /// （浅色 `#FFFFFF @ ~0.60`、深色 `#282828 @ ~0.62`，按层级微调；绝非纯白不透明死块）。
+  /// Path 3 基底层半透染色：来自统一 [GlassRecipe] 令牌
+  /// （浅色 `#FFFFFF` / 深色 `#282828`，按 pill/bar/panel 递进不透明度；绝非纯白不透明死块）。
   @visibleForTesting
   static Color fallbackBaseTint(
     SlimPalette palette,
@@ -998,6 +1026,51 @@ class LiquidGlassSurface extends StatefulWidget {
     ) - MatrixUtils.transformPoint(boundaryGlobalTransform, Offset.zero);
   }
 
+  /// 按控件真实布局尺寸解析圆角半径（避免宽松约束下用 constraints 推导导致半径归零）。
+  @visibleForTesting
+  static double resolvedCornerRadius(Size size, BorderRadius radius) {
+    if (size.width <= 0 || size.height <= 0) return 0.0;
+    final maxR = math.min(size.width, size.height) * 0.5;
+    return radius.topLeft.x.clamp(0.0, maxR).toDouble();
+  }
+
+  /// 按指针事件局部坐标与真实布局尺寸归一化到 `[-1, 1]` 区间（宽/高无效时返回 null）。
+  @visibleForTesting
+  static Offset? normalizePointer(Offset localPosition, Size size) {
+    if (size.width <= 1 || size.height <= 1) return null;
+    final nx = ((localPosition.dx / size.width) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final ny = ((localPosition.dy / size.height) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    return Offset(nx.toDouble(), ny.toDouble());
+  }
+
+  /// 读取同步背景 RenderObject 在最近一次 `paint()` 中解析的真实几何与指针状态（供诊断与回归测试）。
+  @visibleForTesting
+  static Map<String, Object?> debugInspectBackdrop(RenderObject renderObject) {
+    if (renderObject is _RenderSyncedSkiaBackdrop) {
+      return <String, Object?>{
+        'path': 'skia',
+        'size': renderObject.size,
+        'radius': renderObject._lastPaintedRadius,
+        'bevel': renderObject._lastPaintedBevel,
+        'offsetInBackdrop': renderObject._lastPaintOffsetInBackdrop,
+        'pointerNorm': renderObject._pointerNorm,
+        'interact': renderObject._interact,
+      };
+    }
+    if (renderObject is _RenderSyncedShaderBackdrop) {
+      return <String, Object?>{
+        'path': 'impeller',
+        'size': renderObject.size,
+        'radius': renderObject._lastPaintedRadius,
+        'bevel': renderObject._lastPaintedBevel,
+        'globalRect': renderObject._lastPaintedGlobalRect,
+        'pointerNorm': renderObject._pointerNorm,
+        'interact': renderObject._interact,
+      };
+    }
+    return const <String, Object?>{};
+  }
+
   /// 由 [GlassRecipe] 生成镜面高光环边绘制规格（供静态契约与画师共用）。
   static ({
     Color hairline,
@@ -1067,6 +1140,7 @@ class LiquidGlassSurface extends StatefulWidget {
 class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     with WidgetsBindingObserver {
   final GlobalKey _shaderBackdropKey = GlobalKey();
+  final GlobalKey _pointerRegionKey = GlobalKey();
   ui.FragmentShader? _shader;
   LiquidGlassBackdropController? _backdropController;
   Timer? _programRetryTimer;
@@ -1161,25 +1235,29 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     setState(() {});
   }
 
-  double _resolvedCornerRadius(Size size, BorderRadius radius) {
-    final maxR = math.min(size.width, size.height) * 0.5;
-    final topLeft = radius.topLeft.x;
-    return topLeft.clamp(0.0, maxR).toDouble();
-  }
-
   double get _effectiveInteract {
     final local = _pressed ? 0.92 : (_hovered ? 0.42 : 0.0);
     return math.max(widget.interactiveLevel.clamp(0.0, 1.0), local);
   }
 
+  Size _currentPointerTargetSize() {
+    final render = _pointerRegionKey.currentContext?.findRenderObject();
+    if (render is RenderBox && render.hasSize) return render.size;
+    return Size.zero;
+  }
+
   void _updatePointer(Offset localPos, Size size) {
-    if (!widget.trackPointer || size.width <= 1 || size.height <= 1) return;
-    final nx = ((localPos.dx / size.width) * 2.0 - 1.0).clamp(-1.0, 1.0);
-    final ny = ((localPos.dy / size.height) * 2.0 - 1.0).clamp(-1.0, 1.0);
-    if ((nx - _pointerNorm.dx).abs() > 0.02 ||
-        (ny - _pointerNorm.dy).abs() > 0.02) {
-      setState(() => _pointerNorm = Offset(nx, ny));
+    if (!widget.trackPointer) return;
+    final next = LiquidGlassSurface.normalizePointer(localPos, size);
+    if (next == null) return;
+    if ((next.dx - _pointerNorm.dx).abs() > 0.02 ||
+        (next.dy - _pointerNorm.dy).abs() > 0.02) {
+      setState(() => _pointerNorm = next);
     }
+  }
+
+  void _handlePointerPosition(Offset localPosition) {
+    _updatePointer(localPosition, _currentPointerTargetSize());
   }
 
   List<BoxShadow> _buildShadows(SlimPalette palette) {
@@ -1190,14 +1268,15 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     );
   }
 
-  Widget _wrapPointerTracking(Widget child, Size size) {
+  Widget _wrapPointerTracking(Widget child) {
     if (!widget.trackPointer) return child;
     return MouseRegion(
+      key: _pointerRegionKey,
       onEnter: (e) {
         if (!_hovered) setState(() => _hovered = true);
-        _updatePointer(e.localPosition, size);
+        _handlePointerPosition(e.localPosition);
       },
-      onHover: (e) => _updatePointer(e.localPosition, size),
+      onHover: (e) => _handlePointerPosition(e.localPosition),
       onExit: (_) {
         if (_hovered || _pressed) {
           setState(() {
@@ -1210,7 +1289,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         behavior: HitTestBehavior.translucent,
         onPointerDown: (e) {
           if (!_pressed) setState(() => _pressed = true);
-          _updatePointer(e.localPosition, size);
+          _handlePointerPosition(e.localPosition);
         },
         onPointerUp: (_) {
           if (_pressed) setState(() => _pressed = false);
@@ -1262,6 +1341,142 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       );
     }
 
+    final Widget body;
+    // 路径 1：Impeller（macOS / Android）原生 ImageFilter.shader 零拷贝直连 GLSL
+    // 圆角/折射带在 paint() 内基于真实 RenderBox.size 解析，不再用 LayoutBuilder 约束推导。
+    if (backend == EffectiveGlassBackend.shader && _shader != null) {
+      body = _wrapPointerTracking(
+        KeyedSubtree(
+          key: LiquidGlassSurface.impellerBackdropDebugKey,
+          child: _SyncedShaderBackdrop(
+            key: _shaderBackdropKey,
+            shader: _shader!,
+            dark: palette.isDark,
+            surfaceColor: palette.canvas,
+            dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+            borderRadius: widget.borderRadius,
+            recipe: activeRecipe,
+            bevelOverride: widget.bevel,
+            frost: activeRecipe.frost,
+            bend: activeRecipe.bend,
+            dispersion: activeRecipe.dispersion,
+            interact: interact,
+            pointerNorm: _pointerNorm,
+            child: widget.tintOverride != null
+                ? ColoredBox(
+                    color: widget.tintOverride!,
+                    child: content,
+                  )
+                : content,
+          ),
+        ),
+      );
+    } else {
+      // 路径 2：Windows / Linux Skia 真 GPU FragmentShader（采样共享实时背景纹理）
+      // 不再用布局约束的 width/height 判定：即便位于 Row 宽松约束下，paint() 内能拿到真实 size。
+      final backdropImg = _backdropController?.image;
+      final backdropSize = _backdropController?.logicalSize ?? Size.zero;
+      if (_shader != null &&
+          backdropImg != null &&
+          backdropSize.width >= 2 &&
+          backdropSize.height >= 2) {
+        body = _wrapPointerTracking(
+          _SyncedSkiaBackdrop(
+            key: LiquidGlassSurface.skiaBackdropDebugKey,
+            shader: _shader!,
+            controller: _backdropController,
+            backdropImage: backdropImg,
+            backdropLogicalSize: backdropSize,
+            isDark: palette.isDark,
+            surfaceColor: palette.canvas,
+            borderRadius: widget.borderRadius,
+            recipe: activeRecipe,
+            bevelOverride: widget.bevel,
+            frost: activeRecipe.frost,
+            bend: activeRecipe.bend,
+            dispersion: activeRecipe.dispersion,
+            interact: interact,
+            pointerNorm: _pointerNorm,
+            child: widget.tintOverride != null
+                ? ColoredBox(
+                    color: widget.tintOverride!,
+                    child: content,
+                  )
+                : content,
+          ),
+        );
+      } else {
+        // 路径 3：无背景宿主场景 / 降级兜底
+        // 采用 GlassRecipe 高可读染色 + 顶左高光 / 底右内阴影 / 冷暖过渡 + 指针追光
+        final blurSigma =
+            widget.blurSigma > 0 ? activeRecipe.fallbackBlurSigma : 0.0;
+        final baseTint = LiquidGlassSurface.fallbackBaseTint(
+          palette,
+          widget.variant,
+          tintOverride: widget.tintOverride,
+          accentTint: widget.accentTint,
+        );
+        final gradientAlphas = LiquidGlassSurface.fallbackGradientAlphas(
+          palette,
+          interact,
+          variant: widget.variant,
+        );
+        final bottomWarmCoolTint = Color.lerp(
+          activeRecipe.warmTint,
+          activeRecipe.innerShade,
+          palette.isDark ? 0.42 : 0.55,
+        )!;
+
+        body = _wrapPointerTracking(
+          BackdropFilter(
+            filter: ui.ImageFilter.blur(
+              sigmaX: blurSigma,
+              sigmaY: blurSigma,
+              tileMode: TileMode.clamp,
+            ),
+            child: CustomPaint(
+              foregroundPainter: _AppleSpecularRimPainter(
+                borderRadius: widget.borderRadius,
+                isDark: palette.isDark,
+                interactiveLevel: interact,
+                pointerNorm: _pointerNorm,
+                recipe: activeRecipe,
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: baseTint,
+                  borderRadius: widget.borderRadius,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: widget.borderRadius,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        activeRecipe.rimLight.withValues(
+                          alpha: gradientAlphas[0],
+                        ),
+                        Colors.white.withValues(alpha: gradientAlphas[1]),
+                        activeRecipe.coolTint.withValues(
+                          alpha: (gradientAlphas[2] * 0.72).clamp(0.0, 0.35),
+                        ),
+                        bottomWarmCoolTint.withValues(
+                          alpha: gradientAlphas[2],
+                        ),
+                      ],
+                      stops: const [0.0, 0.40, 0.76, 1.0],
+                    ),
+                  ),
+                  child: content,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: widget.borderRadius,
@@ -1269,158 +1484,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       ),
       child: ClipRRect(
         borderRadius: widget.borderRadius,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.hasBoundedWidth ? constraints.maxWidth : 0.0;
-            final height =
-                constraints.hasBoundedHeight ? constraints.maxHeight : 0.0;
-            final size = Size(width, height);
-            final radius = _resolvedCornerRadius(size, widget.borderRadius);
-            final effectiveBevel = activeRecipe.resolveBevel(
-              height,
-              override: widget.bevel,
-            );
-
-            // 路径 1：Impeller（macOS / Android）原生 ImageFilter.shader 零拷贝直连 GLSL
-            // 使用 `_SyncedShaderBackdrop` 在 paint 时用 MatrixUtils.transformRect 同步 uRect，
-            // 消除键盘/布局/缩放引起的一帧滞后与宽高失配。
-            if (backend == EffectiveGlassBackend.shader && _shader != null) {
-              return _wrapPointerTracking(
-                KeyedSubtree(
-                  key: LiquidGlassSurface.impellerBackdropDebugKey,
-                  child: _SyncedShaderBackdrop(
-                    key: _shaderBackdropKey,
-                    shader: _shader!,
-                    dark: palette.isDark,
-                    surfaceColor: palette.canvas,
-                    dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
-                    radius: radius,
-                    bevel: effectiveBevel,
-                    frost: activeRecipe.frost,
-                    bend: activeRecipe.bend,
-                    dispersion: activeRecipe.dispersion,
-                    interact: interact,
-                    pointerNorm: _pointerNorm,
-                    child: widget.tintOverride != null
-                        ? ColoredBox(
-                            color: widget.tintOverride!,
-                            child: content,
-                          )
-                        : content,
-                  ),
-                ),
-                size,
-              );
-            }
-
-            // 路径 2：Windows / Linux Skia 真 GPU FragmentShader（采样共享实时背景纹理）
-            // 使用 `_SyncedSkiaBackdrop` 在 paint 阶段同步解析背景相对偏移与双线性采样。
-            final backdropImg = _backdropController?.image;
-            final backdropSize = _backdropController?.logicalSize ?? Size.zero;
-            if (_shader != null &&
-                backdropImg != null &&
-                width > 0 &&
-                height > 0 &&
-                backdropSize.width >= 2 &&
-                backdropSize.height >= 2) {
-              return _wrapPointerTracking(
-                _SyncedSkiaBackdrop(
-                  key: LiquidGlassSurface.skiaBackdropDebugKey,
-                  shader: _shader!,
-                  controller: _backdropController,
-                  backdropImage: backdropImg,
-                  backdropLogicalSize: backdropSize,
-                  isDark: palette.isDark,
-                  surfaceColor: palette.canvas,
-                  radius: radius,
-                  bevel: effectiveBevel,
-                  frost: activeRecipe.frost,
-                  bend: activeRecipe.bend,
-                  dispersion: activeRecipe.dispersion,
-                  interact: interact,
-                  pointerNorm: _pointerNorm,
-                  child: widget.tintOverride != null
-                      ? ColoredBox(
-                          color: widget.tintOverride!,
-                          child: content,
-                        )
-                      : content,
-                ),
-                size,
-              );
-            }
-
-            // 路径 3：无背景宿主场景 / 降级兜底
-            // 采用 GlassRecipe 清透染色 + 顶左高光 / 底右内阴影 / 冷暖过渡 + 指针追光
-            final blurSigma =
-                widget.blurSigma > 0 ? activeRecipe.fallbackBlurSigma : 0.0;
-            final baseTint = LiquidGlassSurface.fallbackBaseTint(
-              palette,
-              widget.variant,
-              tintOverride: widget.tintOverride,
-              accentTint: widget.accentTint,
-            );
-            final gradientAlphas = LiquidGlassSurface.fallbackGradientAlphas(
-              palette,
-              interact,
-              variant: widget.variant,
-            );
-            final bottomWarmCoolTint = Color.lerp(
-              activeRecipe.warmTint,
-              activeRecipe.innerShade,
-              palette.isDark ? 0.42 : 0.55,
-            )!;
-
-            return _wrapPointerTracking(
-              BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: blurSigma,
-                  sigmaY: blurSigma,
-                  tileMode: TileMode.clamp,
-                ),
-                child: CustomPaint(
-                  foregroundPainter: _AppleSpecularRimPainter(
-                    borderRadius: widget.borderRadius,
-                    isDark: palette.isDark,
-                    interactiveLevel: interact,
-                    pointerNorm: _pointerNorm,
-                    recipe: activeRecipe,
-                  ),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: baseTint,
-                      borderRadius: widget.borderRadius,
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: widget.borderRadius,
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            activeRecipe.rimLight.withValues(
-                              alpha: gradientAlphas[0],
-                            ),
-                            Colors.white.withValues(alpha: gradientAlphas[1]),
-                            activeRecipe.coolTint.withValues(
-                              alpha: (gradientAlphas[2] * 0.72).clamp(0.0, 0.35),
-                            ),
-                            bottomWarmCoolTint.withValues(
-                              alpha: gradientAlphas[2],
-                            ),
-                          ],
-                          stops: const [0.0, 0.40, 0.76, 1.0],
-                        ),
-                      ),
-                      child: content,
-                    ),
-                  ),
-                ),
-              ),
-              size,
-            );
-          },
-        ),
+        child: body,
       ),
     );
   }
@@ -1433,8 +1497,9 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
     required this.dark,
     required this.surfaceColor,
     required this.dpr,
-    required this.radius,
-    required this.bevel,
+    required this.borderRadius,
+    required this.recipe,
+    required this.bevelOverride,
     required this.frost,
     required this.bend,
     required this.dispersion,
@@ -1447,8 +1512,9 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
   final bool dark;
   final Color surfaceColor;
   final double dpr;
-  final double radius;
-  final double bevel;
+  final BorderRadius borderRadius;
+  final GlassRecipe recipe;
+  final double bevelOverride;
   final double frost;
   final double bend;
   final double dispersion;
@@ -1462,8 +1528,9 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
       dark: dark,
       surfaceColor: surfaceColor,
       dpr: dpr,
-      radius: radius,
-      bevel: bevel,
+      borderRadius: borderRadius,
+      recipe: recipe,
+      bevelOverride: bevelOverride,
       frost: frost,
       bend: bend,
       dispersion: dispersion,
@@ -1482,8 +1549,9 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
       ..dark = dark
       ..surfaceColor = surfaceColor
       ..dpr = dpr
-      ..radius = radius
-      ..bevel = bevel
+      ..borderRadius = borderRadius
+      ..recipe = recipe
+      ..bevelOverride = bevelOverride
       ..frost = frost
       ..bend = bend
       ..dispersion = dispersion
@@ -1496,6 +1564,8 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
 ///
 /// 使用 `MatrixUtils.transformRect(getTransformTo(null), Offset.zero & size)`，
 /// 在 `ScaleTransition` / `SlimPressable` 缩放期间同步缩放 `uRect` 宽高，避免 `& size` 失配。
+/// 圆角与折射带在 `paint()` 内基于真实 `RenderBox.size` 解析，避免 `Row` 宽松约束下
+/// `LayoutBuilder` 约束推导为 0 导致 `uRadius` 被夹到 1px、折射带失真。
 /// 采样器使用 [FilterQuality.low]（背景纹理仅 mip0，避免 `medium` 无益的 mipmap 采样开销）。
 class _RenderSyncedShaderBackdrop extends RenderProxyBox {
   _RenderSyncedShaderBackdrop({
@@ -1503,8 +1573,9 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
     required this._dark,
     required this._surfaceColor,
     required this._dpr,
-    required this._radius,
-    required this._bevel,
+    required this._borderRadius,
+    required this._recipe,
+    required this._bevelOverride,
     required this._frost,
     required this._bend,
     required this._dispersion,
@@ -1516,17 +1587,26 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
   bool _dark;
   Color _surfaceColor;
   double _dpr;
-  double _radius;
-  double _bevel;
+  BorderRadius _borderRadius;
+  GlassRecipe _recipe;
+  double _bevelOverride;
   double _frost;
   double _bend;
   double _dispersion;
   double _interact;
   Offset _pointerNorm;
   Rect _lastPaintedGlobalRect = Rect.zero;
+  double _lastPaintedRadius = 0.0;
+  double _lastPaintedBevel = 0.0;
 
   @visibleForTesting
   Rect get debugLastPaintedGlobalRect => _lastPaintedGlobalRect;
+
+  @visibleForTesting
+  double get debugLastPaintedRadius => _lastPaintedRadius;
+
+  @visibleForTesting
+  double get debugLastPaintedBevel => _lastPaintedBevel;
 
   BackdropFilterLayer? get _backdropLayer => layer as BackdropFilterLayer?;
   set _backdropLayer(BackdropFilterLayer? value) => layer = value;
@@ -1555,15 +1635,21 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  set radius(double value) {
-    if (_radius == value) return;
-    _radius = value;
+  set borderRadius(BorderRadius value) {
+    if (_borderRadius == value) return;
+    _borderRadius = value;
     markNeedsPaint();
   }
 
-  set bevel(double value) {
-    if (_bevel == value) return;
-    _bevel = value;
+  set recipe(GlassRecipe value) {
+    if (_recipe == value) return;
+    _recipe = value;
+    markNeedsPaint();
+  }
+
+  set bevelOverride(double value) {
+    if (_bevelOverride == value) return;
+    _bevelOverride = value;
     markNeedsPaint();
   }
 
@@ -1611,6 +1697,14 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
       return;
     }
 
+    final radius = LiquidGlassSurface.resolvedCornerRadius(size, _borderRadius);
+    final effectiveBevel = _recipe.resolveBevel(
+      size.height,
+      override: _bevelOverride,
+    );
+    _lastPaintedRadius = radius;
+    _lastPaintedBevel = effectiveBevel;
+
     Rect globalRect;
     try {
       globalRect = LiquidGlassSurface.computeImpellerGlobalRect(
@@ -1626,9 +1720,9 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
       globalRect: globalRect,
       size: size,
       dpr: _dpr,
-      radius: _radius,
+      radius: radius,
       isDark: _dark,
-      bevel: _bevel,
+      bevel: effectiveBevel,
       frost: _frost,
       bend: _bend,
       dispersion: _dispersion,
@@ -1661,6 +1755,8 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
     super.debugFillProperties(properties);
     properties.add(FlagProperty('dark', value: _dark, ifTrue: 'dark'));
     properties.add(DoubleProperty('dpr', _dpr));
+    properties.add(DoubleProperty('lastPaintedRadius', _lastPaintedRadius));
+    properties.add(DoubleProperty('lastPaintedBevel', _lastPaintedBevel));
     properties.add(
       DiagnosticsProperty<Rect>('lastPaintedGlobalRect', _lastPaintedGlobalRect),
     );
@@ -1676,8 +1772,9 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
     required this.backdropLogicalSize,
     required this.isDark,
     required this.surfaceColor,
-    required this.radius,
-    required this.bevel,
+    required this.borderRadius,
+    required this.recipe,
+    required this.bevelOverride,
     required this.frost,
     required this.bend,
     required this.dispersion,
@@ -1692,8 +1789,9 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
   final Size backdropLogicalSize;
   final bool isDark;
   final Color surfaceColor;
-  final double radius;
-  final double bevel;
+  final BorderRadius borderRadius;
+  final GlassRecipe recipe;
+  final double bevelOverride;
   final double frost;
   final double bend;
   final double dispersion;
@@ -1709,8 +1807,9 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
       backdropLogicalSize: backdropLogicalSize,
       isDark: isDark,
       surfaceColor: surfaceColor,
-      radius: radius,
-      bevel: bevel,
+      borderRadius: borderRadius,
+      recipe: recipe,
+      bevelOverride: bevelOverride,
       frost: frost,
       bend: bend,
       dispersion: dispersion,
@@ -1731,8 +1830,9 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
       ..backdropLogicalSize = backdropLogicalSize
       ..isDark = isDark
       ..surfaceColor = surfaceColor
-      ..radius = radius
-      ..bevel = bevel
+      ..borderRadius = borderRadius
+      ..recipe = recipe
+      ..bevelOverride = bevelOverride
       ..frost = frost
       ..bend = bend
       ..dispersion = dispersion
@@ -1752,8 +1852,9 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
     required this._backdropLogicalSize,
     required this._isDark,
     required this._surfaceColor,
-    required this._radius,
-    required this._bevel,
+    required this._borderRadius,
+    required this._recipe,
+    required this._bevelOverride,
     required this._frost,
     required this._bend,
     required this._dispersion,
@@ -1767,17 +1868,26 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
   Size _backdropLogicalSize;
   bool _isDark;
   Color _surfaceColor;
-  double _radius;
-  double _bevel;
+  BorderRadius _borderRadius;
+  GlassRecipe _recipe;
+  double _bevelOverride;
   double _frost;
   double _bend;
   double _dispersion;
   double _interact;
   Offset _pointerNorm;
   Offset _lastPaintOffsetInBackdrop = Offset.zero;
+  double _lastPaintedRadius = 0.0;
+  double _lastPaintedBevel = 0.0;
 
   @visibleForTesting
   Offset get debugLastPaintOffsetInBackdrop => _lastPaintOffsetInBackdrop;
+
+  @visibleForTesting
+  double get debugLastPaintedRadius => _lastPaintedRadius;
+
+  @visibleForTesting
+  double get debugLastPaintedBevel => _lastPaintedBevel;
 
   set shader(ui.FragmentShader value) {
     if (identical(_shader, value)) return;
@@ -1815,15 +1925,21 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  set radius(double value) {
-    if (_radius == value) return;
-    _radius = value;
+  set borderRadius(BorderRadius value) {
+    if (_borderRadius == value) return;
+    _borderRadius = value;
     markNeedsPaint();
   }
 
-  set bevel(double value) {
-    if (_bevel == value) return;
-    _bevel = value;
+  set recipe(GlassRecipe value) {
+    if (_recipe == value) return;
+    _recipe = value;
+    markNeedsPaint();
+  }
+
+  set bevelOverride(double value) {
+    if (_bevelOverride == value) return;
+    _bevelOverride = value;
     markNeedsPaint();
   }
 
@@ -1883,6 +1999,14 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
       return;
     }
 
+    final radius = LiquidGlassSurface.resolvedCornerRadius(size, _borderRadius);
+    final effectiveBevel = _recipe.resolveBevel(
+      size.height,
+      override: _bevelOverride,
+    );
+    _lastPaintedRadius = radius;
+    _lastPaintedBevel = effectiveBevel;
+
     final relOffset = _resolveOffsetInBackdrop();
     _lastPaintOffsetInBackdrop = relOffset;
 
@@ -1897,9 +2021,9 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
       relOffset.dy, // [7] uBackdropRect.y
       _backdropLogicalSize.width, // [8] uBackdropRect.z
       _backdropLogicalSize.height, // [9] uBackdropRect.w
-      math.max(1.0, _radius), // [10] uRadius
+      math.max(1.0, radius), // [10] uRadius
       _isDark ? 1.0 : 0.0, // [11] uDark
-      _bevel, // [12] uBevel
+      effectiveBevel, // [12] uBevel
       _frost, // [13] uFrost
       _bend, // [14] uBend
       _dispersion, // [15] uDispersion
@@ -1921,9 +2045,7 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
     );
 
     final rect = Offset.zero & size;
-    final maxR = math.min(size.width, size.height) * 0.5;
-    final clampedR = _radius.clamp(0.0, maxR).toDouble();
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(clampedR));
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final paint = Paint()
       ..shader = _shader
       ..isAntiAlias = true;
@@ -1944,6 +2066,8 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(FlagProperty('dark', value: _isDark, ifTrue: 'dark'));
+    properties.add(DoubleProperty('lastPaintedRadius', _lastPaintedRadius));
+    properties.add(DoubleProperty('lastPaintedBevel', _lastPaintedBevel));
     properties.add(
       DiagnosticsProperty<Offset>(
         'lastPaintOffsetInBackdrop',
