@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
@@ -49,11 +50,24 @@ class SlimMusicWorkspace extends StatefulWidget {
 class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     with TickerProviderStateMixin {
   final List<WorkspaceRoute> _stack = [const HomeRoute()];
-  bool _navForward = true;
   bool _queueOpen = false;
   bool _nowPlayingOpen = false;
   Timer? _silentUpdateTimer;
 
+  WorkspaceRoute? _transitionUnderRoute;
+  WorkspaceRoute? _transitionOverRoute;
+  bool _transitioning = false;
+  Animation<Offset> _underPageOffset = _restAnimation;
+  Animation<Offset> _overPageOffset = _restAnimation;
+
+  static const Offset _underPageParallax = Offset(-0.08, 0);
+  static const Offset _overPageEnterOffset = Offset(1.0, 0);
+  static const AlwaysStoppedAnimation<Offset> _restAnimation =
+      AlwaysStoppedAnimation<Offset>(Offset.zero);
+  static const AlwaysStoppedAnimation<double> _stillValueAnimation =
+      AlwaysStoppedAnimation<double>(0.0);
+
+  late final AnimationController _pageTransitionController;
   late final AnimationController _nowPlayingController;
   late final CurvedAnimation _nowPlayingCurve;
   late final AnimationController _queueController;
@@ -69,6 +83,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
       widget.runtime.library,
       widget.runtime.session,
     ]);
+    _pageTransitionController = AnimationController(vsync: this)
+      ..addStatusListener(_onPageTransitionStatusChanged);
     _nowPlayingController = AnimationController(
       vsync: this,
       duration: SlimMotion.overlay,
@@ -102,10 +118,26 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     }
   }
 
+  void _onPageTransitionStatusChanged(AnimationStatus status) {
+    if (!mounted || !_transitioning) return;
+    if (status != AnimationStatus.completed) return;
+    setState(() {
+      _transitioning = false;
+      _transitionUnderRoute = null;
+      _transitionOverRoute = null;
+      _underPageOffset = _restAnimation;
+      _overPageOffset = _restAnimation;
+    });
+  }
+
   @override
   void dispose() {
     _silentUpdateTimer?.cancel();
     _silentUpdateTimer = null;
+    _pageTransitionController.removeStatusListener(
+      _onPageTransitionStatusChanged,
+    );
+    _pageTransitionController.dispose();
     _nowPlayingController.removeStatusListener(_onOverlayStatusChanged);
     _queueController.removeStatusListener(_onOverlayStatusChanged);
     _nowPlayingCurve.dispose();
@@ -172,20 +204,79 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   }
 
   void _push(WorkspaceRoute route) {
+    if (_routeKey(route) == _routeKey(_current)) return;
+    final reduced = SlimMotion.reducedMotion(context);
+    final previous = _current;
     setState(() {
-      if (route is SearchRoute && _current is SearchRoute) return;
-      if (route is SettingsRoute && _current is SettingsRoute) return;
-      _navForward = true;
       _stack.add(route);
+      _startPageTransition(
+        under: previous,
+        over: route,
+        forward: true,
+        reducedMotion: reduced,
+      );
     });
   }
 
   void _pop() {
     if (!_canPop) return;
+    final reduced = SlimMotion.reducedMotion(context);
+    final popped = _stack.last;
     setState(() {
-      _navForward = false;
       _stack.removeLast();
+      _startPageTransition(
+        under: _current,
+        over: popped,
+        forward: false,
+        reducedMotion: reduced,
+      );
     });
+  }
+
+  void _startPageTransition({
+    required WorkspaceRoute under,
+    required WorkspaceRoute over,
+    required bool forward,
+    required bool reducedMotion,
+  }) {
+    if (reducedMotion) {
+      _transitioning = false;
+      _transitionUnderRoute = null;
+      _transitionOverRoute = null;
+      _underPageOffset = _restAnimation;
+      _overPageOffset = _restAnimation;
+      _pageTransitionController.stop();
+      _pageTransitionController.value = 0.0;
+      return;
+    }
+
+    final curved = CurveTween(
+      curve: SlimMotion.sheetCurve,
+    ).animate(_pageTransitionController);
+    _transitioning = true;
+    _transitionUnderRoute = under;
+    _transitionOverRoute = over;
+    _underPageOffset = forward
+        ? Tween<Offset>(
+            begin: Offset.zero,
+            end: _underPageParallax,
+          ).animate(curved)
+        : Tween<Offset>(
+            begin: _underPageParallax,
+            end: Offset.zero,
+          ).animate(curved);
+    _overPageOffset = forward
+        ? Tween<Offset>(
+            begin: _overPageEnterOffset,
+            end: Offset.zero,
+          ).animate(curved)
+        : Tween<Offset>(
+            begin: Offset.zero,
+            end: _overPageEnterOffset,
+          ).animate(curved);
+    _pageTransitionController.duration =
+        forward ? SlimMotion.standard : SlimMotion.exit;
+    unawaited(_pageTransitionController.forward(from: 0.0));
   }
 
   void _handleBackAction() {
@@ -404,47 +495,101 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   };
 
   Widget _buildAnimatedCurrentPage(BuildContext context) {
-    final currentKey = _routeKey(_current);
+    final palette = context.palette;
     final reduced = SlimMotion.reducedMotion(context);
-    final page = KeyedSubtree(key: currentKey, child: _buildCurrentPage());
-    if (reduced) return page;
+    final underRoute = _transitionUnderRoute;
+    final overRoute = _transitionOverRoute;
 
-    return AnimatedSwitcher(
-      duration: SlimMotion.standard,
-      reverseDuration: SlimMotion.exit,
-      switchInCurve: SlimMotion.easeOut,
-      switchOutCurve: SlimMotion.exitCurve,
-      layoutBuilder: (currentChild, previousChildren) {
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ...previousChildren,
-            ?currentChild,
-          ],
-        );
-      },
-      transitionBuilder: (child, animation) {
-        final isEntering = child.key == currentKey;
-        final beginOffset = isEntering
-            ? Offset(_navForward ? 0.035 : -0.025, 0)
-            : Offset(_navForward ? -0.02 : 0.025, 0);
-        return FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: beginOffset,
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
+    if (reduced || !_transitioning || underRoute == null || overRoute == null) {
+      return Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.hardEdge,
+        children: [
+          _buildPageSlot(
+            route: _current,
+            offset: _restAnimation,
+            canvasColor: palette.canvas,
+            castLeadingShadow: false,
           ),
-        );
-      },
-      child: page,
+        ],
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.hardEdge,
+      children: [
+        _buildPageSlot(
+          route: underRoute,
+          offset: _underPageOffset,
+          canvasColor: palette.canvas,
+          castLeadingShadow: false,
+        ),
+        _buildPageSlot(
+          route: overRoute,
+          offset: _overPageOffset,
+          canvasColor: palette.canvas,
+          castLeadingShadow: true,
+        ),
+      ],
     );
   }
 
-  Widget _buildCurrentPage() {
-    final route = _current;
+  Widget _buildPageSlot({
+    required WorkspaceRoute route,
+    required Animation<Offset> offset,
+    required Color canvasColor,
+    required bool castLeadingShadow,
+  }) {
+    return KeyedSubtree(
+      key: _routeKey(route),
+      child: SlideTransition(
+        position: offset,
+        child: AnimatedBuilder(
+          animation: castLeadingShadow
+              ? _pageTransitionController
+              : _stillValueAnimation,
+          child: ColoredBox(
+            color: canvasColor,
+            child: _buildPage(route),
+          ),
+          builder: (context, child) {
+            if (!castLeadingShadow) {
+              return DecoratedBox(
+                decoration: const BoxDecoration(),
+                child: child,
+              );
+            }
+            final progress = _pageTransitionController.value.clamp(0.0, 1.0);
+            final curved = SlimMotion.sheetCurve.transform(progress);
+            final factor = math.sin(math.pi * curved).abs();
+            final shadowColor = context.palette.shadowColor;
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                boxShadow: factor > 0.001
+                    ? [
+                        BoxShadow(
+                          color: shadowColor.withValues(
+                            alpha: (shadowColor.a * factor * 0.85).clamp(
+                              0.0,
+                              1.0,
+                            ),
+                          ),
+                          offset: const Offset(-4, 0),
+                          blurRadius: 18,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: child,
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPage(WorkspaceRoute route) {
     return switch (route) {
       HomeRoute() => HomePage(
         runtime: widget.runtime,
