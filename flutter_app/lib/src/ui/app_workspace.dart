@@ -392,10 +392,13 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
-                // 全屏播放页保持沉浸无玻璃；打开期间将播放页氛围层注册为次级捕获边界，
-                // 供悬浮队列抽屉在 Skia 下捕获真实氛围底而不退化为假磨砂。
+                // 全屏播放页保持沉浸无玻璃；仅在播放页已展开且队列抽屉打开时启用次级捕获边界，
+                // 供悬浮队列抽屉在 Skia 下捕获真实氛围底，避免普通展开播放页评估尚未绘制的边界。
                 secondaryBackdropKey:
-                    _nowPlayingOpen && !_nowPlayingController.isDismissed
+                    _nowPlayingOpen &&
+                        _queueOpen &&
+                        !_nowPlayingController.isDismissed &&
+                        _nowPlayingController.value > 0.05
                     ? _nowPlayingBackdropKey
                     : null,
                 backdrop: Column(

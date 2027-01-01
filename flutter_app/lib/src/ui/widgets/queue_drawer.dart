@@ -103,7 +103,7 @@ class _QueueDrawerState extends State<QueueDrawer> {
                   onTap: widget.onClose,
                   child: ColoredBox(
                     color: Colors.black.withValues(
-                      alpha: context.palette.isDark ? 0.30 : 0.15,
+                      alpha: context.palette.isDark ? 0.36 : 0.20,
                     ),
                   ),
                 ),
@@ -132,14 +132,16 @@ class _QueueDrawerState extends State<QueueDrawer> {
                     ),
                     variant: LiquidGlassVariant.panel,
                     elevated: true,
-                    bevel: 18,
+                    // bevel 由 GlassRecipe(panel) 统一给出，避免硬编码过宽斜面带。
                     useBackdropTexture: widget.useBackdropTexture,
-                    child: RepaintBoundary(
-                      child: FadeTransition(
-                        opacity: _curved,
-                        child: _QueueDrawerBody(
-                          runtime: widget.runtime,
-                          onClose: widget.onClose,
+                    child: _QueueDrawerReadabilityVeil(
+                      child: RepaintBoundary(
+                        child: FadeTransition(
+                          opacity: _curved,
+                          child: _QueueDrawerBody(
+                            runtime: widget.runtime,
+                            onClose: widget.onClose,
+                          ),
                         ),
                       ),
                     ),
@@ -150,6 +152,40 @@ class _QueueDrawerState extends State<QueueDrawer> {
           ],
         );
       },
+    );
+  }
+}
+
+/// 抽屉玻璃内部极轻可读性对比层（位于面板着色器之上、列表内容之下）：
+/// 在保留圆角边缘折射与镜面高光的同时降低底层高对比封面/文字穿透，确保队列行清晰可读。
+class _QueueDrawerReadabilityVeil extends StatelessWidget {
+  const _QueueDrawerReadabilityVeil({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = context.palette.isDark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: isDark
+              ? const <Color>[
+                  Color(0x28000000),
+                  Color(0x1E000000),
+                  Color(0x24000000),
+                ]
+              : const <Color>[
+                  Color(0x2EFFFFFF),
+                  Color(0x22FFFFFF),
+                  Color(0x28FFFFFF),
+                ],
+          stops: const <double>[0.0, 0.48, 1.0],
+        ),
+      ),
+      child: child,
     );
   }
 }

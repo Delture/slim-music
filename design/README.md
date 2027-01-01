@@ -24,8 +24,11 @@
   - 用于输入框、轻量分组浮层及无背景纹理宿主场景的 Path 3 降级；
   - 采用高通透半透基底 + 双向衰减 1.3px 镜面切边高光（Specular Rim）+ 7px 柔和内晕 + 指针追光，不增加额外重背景抓帧。
 - **L2 核心折射液态玻璃（Refractive Liquid Glass）**：
-  - 统一封装为 `LiquidGlassSurface`，仅用于悬浮功能控件（底部悬浮播放条、顶栏返回/搜索/头像/更新胶囊、悬浮队列抽屉与悬浮玻璃图标按钮），绝不用于滚动正文与曲目列表行；**全屏播放页主体为沉浸无玻璃区，不放置任何一级液态玻璃组件**；
-  - 光学特征：高通透基底（降低中心灰雾遮盖），基于胶囊/圆角矩形 SDF 凸透镜曲面法线实现边缘 Snell 折射与曲率带 7-tap 连续光谱色散，配合纤细锐利镜面高光环边（Specular Rim）与指针追光，不做常驻彩虹描边或光标聚光灯；
+  - 统一封装为 `LiquidGlassSurface`，仅用于悬浮功能控件（底部悬浮播放条、顶栏返回/搜索/头像/更新胶囊与悬浮队列抽屉），绝不用于滚动正文、曲目列表行或全屏播放页；**全屏播放页主体为沉浸无玻璃区，不放置任何一级液态玻璃组件**；
+  - 光学特征：清透磨砂内腔 + 边缘圆润切边折射与克制光谱色散，配合锐利镜面高光环边（Specular Rim）与指针追光；按 `GlassRecipe` 分档控制柔焦、染色与折射，避免过透导致底文穿透或过强条纹遮盖文字：
+    - `bar`（底部悬浮播放条）：高柔焦内腔（`frost 6.5–8.0`）、比例收敛边缘折射（`bevel ~10–11`，`bend 0.84–0.90`，`dispersion 0.18–0.22`）、高可读本体染色（浅色约 `#FFFFFF @ 0.42–0.48` / 深色约 `#282828 @ 0.48–0.54`）；
+    - `panel`（悬浮队列抽屉）：强柔焦与高可读染色（`frost 14–18`，`bevel 14–16`，`bend 0.78–0.84`，`dispersion 0.14–0.18`，浅色约 `0.52–0.60` / 深色约 `0.58–0.65`），底层内容糊为柔和色场，确保曲目列表文字清晰；
+    - `pill`（顶栏胶囊）：轻量高透磨砂（`frost 4.5–6.0`，`bevel 9–10`，`bend 0.84–0.90`，`dispersion 0.18–0.22`，浅色约 `0.35–0.42` / 深色约 `0.42–0.48`）；
   - **工作区氛围底（折射源）**：`app_workspace.dart` 在 L0 画布与页面正文之间绘制克制的暖陶土/杏砂环境光晕（主要集中在顶栏区与底栏区，中部保持高纯度中性留白，随当前曲目 ID 做确定性相位微调，严禁蓝紫渐变），确保空列表或纯灰卡片页面上方的玻璃仍能呈现清晰折射、边缘色散与切边高光。
 
 - **三端渲染策略**：
@@ -75,11 +78,11 @@
 ## 5. 底部悬浮播放栏与队列抽屉（对标 Apple Music）
 
 - **全圆角长胶囊形态**：桌面端（高 `60px`，自适应宽 `620–772px` 覆盖常用 `680–780px` 区间）与移动端（高 `58px`，左右外边距 `14px`，动态避让键盘与安全区）统一采用 `BorderRadius.circular(999)` 全圆角长胶囊；
-- **玻璃光学参数**：统一使用 `LiquidGlassSurface(variant: bar, elevated: true, useBackdropTexture: true)`，桌面端 `bevel: 18`（30% 胶囊高度）、水平内边距 `20px`，移动端 `bevel: 17.4`（30% 胶囊高度）；玻璃壳体保留在根层，内部播控内容由 `RepaintBoundary` 隔离并通过 `PlaybackController.positionListenable` 局部刷新时间与进度条，播放进度 tick 不触发外层玻璃着色器或整体胶囊重复绘制；
+- **玻璃光学参数**：统一使用 `LiquidGlassSurface(variant: bar, elevated: true, useBackdropTexture: true)`，桌面端高 `60px` 水平内边距 `20px`、移动端高 `58px`；边缘折射宽度由 `GlassRecipe.resolveBevel` 自动按新配方（约 `10–11px`）收敛，不再硬编码 30% 过宽斜面；内部叠极轻可读性对比渐变（不遮蔽边缘折射）稳定歌名/时间对比度。玻璃壳体保留在根层，内部播控内容由 `RepaintBoundary` 隔离并通过 `PlaybackController.positionListenable` 局部刷新时间与进度条，播放进度 tick 不触发外层玻璃着色器或整体胶囊重复绘制；
 - **去播放键背景圆盘 + 粗实高对比图标**：桌面端与移动端一律不给播放/暂停键加实体底色圆盘，采用大尺寸粗实矢量图标（深色玻璃纯白、浅色玻璃深炭黑），非激活次级开关保持清晰可见对比度；
 - **桌面端三段式**：左为播控组，中为圆角封面 + 歌名/歌手 + 纤细进度条，右为红心 + 队列抽屉 + 音量；展开全屏播放页时仅以 `Transform.translate` 退让，不包裹外层 `Opacity`；
 - **移动端**：内嵌圆角封面 + 歌名/歌手 + 粗实播放/暂停与下一首 + 贴边纤细进度线，点击展开全屏播放页；
-- **悬浮队列抽屉**：采用 `LiquidGlassSurface(variant: panel, elevated: true, bevel: 18, useBackdropTexture: true)` 与 `20px` 圆角；玻璃面板本体仅做 `SlideTransition` 纯位移，淡入移置玻璃内部并由 `RepaintBoundary` 隔离，避免外层 `FadeTransition` + `ScaleTransition` 产生嵌套 SaveLayer；全屏播放页展开期间仍保持 `useBackdropTexture: true`，通过 `LiquidGlassBackdropHost.secondaryBackdropKey` 绑定套在 `NowPlayingPage` 外层的 `RepaintBoundary`（不包含抽屉自身）作为次级真实背景捕获源，保证 Skia 下抽屉玻璃折射播放页氛围底。
+- **悬浮队列抽屉**：采用 `LiquidGlassSurface(variant: panel, elevated: true, useBackdropTexture: true)` 与 `20px` 圆角，边缘折射宽度走 `GlassRecipe` 面板配方（约 `14–16px`）；配合略深的背景遮罩与内部极轻对比渐变（非实心遮挡）提升队列曲目行可读性。玻璃面板本体仅做 `SlideTransition` 纯位移，淡入移置玻璃内部并由 `RepaintBoundary` 隔离，避免外层 `FadeTransition` + `ScaleTransition` 产生嵌套 SaveLayer；全屏播放页展开且队列抽屉打开时保持 `useBackdropTexture: true`，通过 `LiquidGlassBackdropHost.secondaryBackdropKey` 绑定套在 `NowPlayingPage` 外层的 `RepaintBoundary`（不包含抽屉自身）作为次级真实背景捕获源（仅在 `_nowPlayingOpen && _queueOpen` 且播放页已展开时启用，普通打开播放页传 `null` 避免评估未绘制边界），保证 Skia 下抽屉玻璃折射播放页氛围底而不触发空 layer 告警。
 
 ## 6. 沉浸全屏播放页（对标 Apple Music）
 

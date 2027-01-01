@@ -15,7 +15,6 @@ import 'package:slim_music/src/ui/pages/settings_page.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 import 'package:slim_music/src/ui/widgets/floating_player_bar.dart';
 import 'package:slim_music/src/widgets/cover_art.dart';
-import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
 import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -982,8 +981,7 @@ void main() {
       for (final finder in <Finder>[
         find.byType(LiquidGlassSurface),
         find.byType(LiquidGlassPillButton),
-        find.byType(LiquidGlassIconButton),
-        find.byType(LiquidGlassIconGroup),
+        find.byType(BackdropFilter),
       ]) {
         expect(
           scope == null
@@ -995,7 +993,7 @@ void main() {
       }
     }
 
-    testWidgets('桌面端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，次级背景边界包住播放页并排除队列抽屉', (
+    testWidgets('桌面端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，队列打开时次级背景边界包住播放页并排除队列抽屉', (
       tester,
     ) async {
       final track = neteaseTrack(601, title: '晴天', durationMs: 200000);
@@ -1040,26 +1038,13 @@ void main() {
         reason: '全屏播放页展开且队列关闭时工作区不应残留一级液态玻璃组件',
       );
 
-      final hostOpen = tester.widget<LiquidGlassBackdropHost>(
+      final hostNpOnly = tester.widget<LiquidGlassBackdropHost>(
         find.byType(LiquidGlassBackdropHost),
       );
       expect(
-        hostOpen.secondaryBackdropKey,
-        isNotNull,
-        reason: '播放页展开时必须注册次级背景捕获边界供队列抽屉折射真实氛围底',
-      );
-      final backdropBoundary = find.byKey(hostOpen.secondaryBackdropKey!);
-      expect(backdropBoundary, findsOneWidget);
-      expect(tester.widget(backdropBoundary), isA<RepaintBoundary>());
-      expect(
-        find.descendant(of: backdropBoundary, matching: npPage),
-        findsOneWidget,
-        reason: '次级背景捕获边界必须包住 NowPlayingPage 本体',
-      );
-      expect(
-        tester.getSize(backdropBoundary),
-        const Size(1280, 800),
-        reason: '次级背景捕获边界应与全屏视口等大',
+        hostNpOnly.secondaryBackdropKey,
+        isNull,
+        reason: '仅展开播放页且队列未打开时不应启用次级背景捕获，避免评估未绘制边界触发空 layer 告警',
       );
 
       await tester.tap(find.byKey(const Key('np-queue-button')));
@@ -1074,22 +1059,46 @@ void main() {
         ),
       );
       expect(drawerSurface.useBackdropTexture, isTrue);
-      expect(
-        find.descendant(of: backdropBoundary, matching: drawerPanel),
-        findsNothing,
-        reason: '次级背景捕获边界不得包含后置 QueueDrawer，避免抽屉自采样',
-      );
+
       final hostQueueOpen = tester.widget<LiquidGlassBackdropHost>(
         find.byType(LiquidGlassBackdropHost),
       );
       expect(
         hostQueueOpen.secondaryBackdropKey,
-        hostOpen.secondaryBackdropKey,
+        isNotNull,
+        reason: '播放页展开且队列抽屉打开时必须启用次级背景边界供抽屉捕获播放页氛围底',
+      );
+      final backdropBoundary = find.byKey(hostQueueOpen.secondaryBackdropKey!);
+      expect(backdropBoundary, findsOneWidget);
+      expect(tester.widget(backdropBoundary), isA<RepaintBoundary>());
+      expect(
+        find.descendant(of: backdropBoundary, matching: npPage),
+        findsOneWidget,
+        reason: '次级背景捕获边界必须包住 NowPlayingPage 本体',
+      );
+      expect(
+        tester.getSize(backdropBoundary),
+        const Size(1280, 800),
+        reason: '次级背景捕获边界应与全屏视口等大',
+      );
+      expect(
+        find.descendant(of: backdropBoundary, matching: drawerPanel),
+        findsNothing,
+        reason: '次级背景捕获边界不得包含后置 QueueDrawer，避免抽屉自采样',
       );
 
       await tester.tapAt(const Offset(120, 400));
       await tester.pumpAndSettle();
       expect(drawerPanel, findsNothing);
+      expect(
+        tester
+            .widget<LiquidGlassBackdropHost>(
+              find.byType(LiquidGlassBackdropHost),
+            )
+            .secondaryBackdropKey,
+        isNull,
+        reason: '队列抽屉关闭后应立即解除次级背景捕获边界',
+      );
 
       await tester.tap(find.byKey(const Key('np-close-button')));
       await tester.pumpAndSettle();
@@ -1109,7 +1118,7 @@ void main() {
       await _dispose(tester, runtime);
     });
 
-    testWidgets('移动端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，关闭后恢复顶栏与清空次级背景边界', (
+    testWidgets('移动端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，队列打开时注册次级背景边界并关闭后恢复顶栏', (
       tester,
     ) async {
       final track = neteaseTrack(602, title: '半岛铁盒', durationMs: 200000);
@@ -1153,13 +1162,43 @@ void main() {
         reason: '移动端全屏播放页展开且队列关闭时工作区不应残留一级液态玻璃组件',
       );
 
-      final hostOpen = tester.widget<LiquidGlassBackdropHost>(
+      final hostNpOnlyMobile = tester.widget<LiquidGlassBackdropHost>(
         find.byType(LiquidGlassBackdropHost),
       );
-      expect(hostOpen.secondaryBackdropKey, isNotNull);
-      final boundary = find.byKey(hostOpen.secondaryBackdropKey!);
+      expect(
+        hostNpOnlyMobile.secondaryBackdropKey,
+        isNull,
+        reason: '移动端仅展开播放页且队列未打开时不应启用次级背景捕获',
+      );
+
+      await tester.tap(find.byKey(const Key('np-queue-button')));
+      await tester.pumpAndSettle();
+      final hostQueueOpen = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(hostQueueOpen.secondaryBackdropKey, isNotNull);
+      final boundary = find.byKey(hostQueueOpen.secondaryBackdropKey!);
       expect(boundary, findsOneWidget);
       expect(find.descendant(of: boundary, matching: npPage), findsOneWidget);
+      expect(
+        find.descendant(
+          of: boundary,
+          matching: find.byKey(const Key('queue-drawer-panel')),
+        ),
+        findsNothing,
+      );
+
+      await tester.tapAt(const Offset(20, 100));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('queue-drawer-panel')), findsNothing);
+      expect(
+        tester
+            .widget<LiquidGlassBackdropHost>(
+              find.byType(LiquidGlassBackdropHost),
+            )
+            .secondaryBackdropKey,
+        isNull,
+      );
 
       await tester.tap(find.byKey(const Key('np-mobile-drag-handle')));
       await tester.pumpAndSettle();
