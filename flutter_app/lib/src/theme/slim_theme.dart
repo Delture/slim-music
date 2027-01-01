@@ -7,6 +7,349 @@ import '../domain/models.dart';
 /// 强制 Liquid Glass（不支持时仍自动安全降级）/ 纯色降级（高对比无障碍或低功耗）。
 enum GlassRenderMode { auto, liquidGlass, solid }
 
+/// 液态玻璃材质层级（统一作为浅/深色配方与跨端光学参数选择的语义键）。
+enum GlassMaterialTier {
+  /// 底部悬浮播放栏长胶囊（L2 核心折射浮层）。
+  bar,
+
+  /// 播放队列 / 悬浮弹层大面板（L2 核心折射浮层）。
+  panel,
+
+  /// 顶栏返回 / 搜索 / 头像 / 提示等轻胶囊（L2 核心折射浮层）。
+  pill,
+
+  /// 沉浸播放页等处的纯图标小按钮 / 轻量微光学控件。
+  icon,
+}
+
+/// 统一液态玻璃光学与材质配方令牌（单一真源）：
+/// - 浅色参考锚点：`#FFFFFF @ ~0.60` 透射染色、`#000000 @ 0.08` 外缘界定线；
+/// - 深色参考锚点：`#282828 @ ~0.62` 透射染色、`#FFFFFF @ 0.08` 外缘界定线；
+/// - 按 [GlassMaterialTier] 区分 `bar / panel / pill / icon` 的厚度、柔焦、色散与高光层次，
+///   供 `LiquidGlassSurface`、`LiquidGlassPillButton` 与 `LiquidGlassIconButton` 共享，
+///   消除 Dart 端与 Path 3 / 轻量微光学画笔的硬编码魔数漂移。
+@immutable
+class GlassRecipe {
+  const GlassRecipe({
+    required this.tier,
+    required this.tint,
+    required this.solidFallback,
+    required this.rimLight,
+    required this.rimDark,
+    required this.edgeBorder,
+    required this.innerShade,
+    required this.warmTint,
+    required this.coolTint,
+    required this.shadowColor,
+    required this.bevelRatio,
+    required this.bevelMin,
+    required this.bevelMax,
+    required this.frost,
+    required this.bend,
+    required this.dispersion,
+    required this.fallbackBlurSigma,
+    required this.fallbackBaseAlpha,
+    required this.fallbackTopAlpha,
+    required this.fallbackMidAlpha,
+    required this.fallbackBottomAlpha,
+    required this.rimKeyAlpha,
+    required this.rimFillAlpha,
+  });
+
+  final GlassMaterialTier tier;
+
+  /// 玻璃本体半透染色（浅色 `#FFFFFF @ ~0.60`、深色 `#282828 @ ~0.62`，按层级微调）。
+  final Color tint;
+
+  /// 高对比 / 纯色模式实体兜底色。
+  final Color solidFallback;
+
+  /// 主镜面高光色（左上受光切边），来自 [SlimPalette.glassRimLight]。
+  final Color rimLight;
+
+  /// 次级对比界定色（浅色 `#000@0.08` / 深色 `#fff@0.08`），来自 [SlimPalette.glassRimDark]。
+  final Color rimDark;
+
+  /// 极细物理边缘界定线。
+  final Color edgeBorder;
+
+  /// 内斜面阴影 / 底右暗折线。
+  final Color innerShade;
+
+  /// 暖色边缘色散提示（克制暖杏/陶土折射）。
+  final Color warmTint;
+
+  /// 冷色边缘色散提示（克制冷青/天光折射）。
+  final Color coolTint;
+
+  /// 柔和外投影基色。
+  final Color shadowColor;
+
+  /// 边缘凸透镜折射带宽度占控件高度比例（#62 比例化几何，约 24%~30% × height）。
+  final double bevelRatio;
+  final double bevelMin;
+  final double bevelMax;
+
+  /// 柔焦扩散半径（逻辑像素；较旧配方克制以避免糊掉折射与色散）。
+  final double frost;
+
+  /// 边缘折射弯折倍率。
+  final double bend;
+
+  /// 棱镜色散强度（0.0 ~ 1.0）。
+  final double dispersion;
+
+  /// Path 3 降级高斯模糊 sigma。
+  final double fallbackBlurSigma;
+
+  /// Path 3 / 轻量微光学基底层不透明度（对齐参考站 `#fff@~0.60` / `#282828@~0.62`）。
+  final double fallbackBaseAlpha;
+
+  /// Path 3 顶部高光 / 腰部 / 底部过渡透明度。
+  final double fallbackTopAlpha;
+  final double fallbackMidAlpha;
+  final double fallbackBottomAlpha;
+
+  /// 双向衰减镜面高光环边主光 / 回光强度。
+  final double rimKeyAlpha;
+  final double rimFillAlpha;
+
+  /// 按控件真实高度计算比例化折射带宽度；传入正数 [override] 时保留显式覆盖。
+  double resolveBevel(double height, {double override = 0.0}) {
+    if (override > 0) return override;
+    final safeHeight = height.isFinite && height > 0
+        ? height
+        : (bevelMin / bevelRatio);
+    return (safeHeight * bevelRatio).clamp(bevelMin, bevelMax).toDouble();
+  }
+
+  /// 覆盖玻璃本体染色并保持其余光学令牌不变。
+  GlassRecipe copyWithTint(Color newTint) {
+    return GlassRecipe(
+      tier: tier,
+      tint: newTint,
+      solidFallback: solidFallback,
+      rimLight: rimLight,
+      rimDark: rimDark,
+      edgeBorder: edgeBorder,
+      innerShade: innerShade,
+      warmTint: warmTint,
+      coolTint: coolTint,
+      shadowColor: shadowColor,
+      bevelRatio: bevelRatio,
+      bevelMin: bevelMin,
+      bevelMax: bevelMax,
+      frost: frost,
+      bend: bend,
+      dispersion: dispersion,
+      fallbackBlurSigma: fallbackBlurSigma,
+      fallbackBaseAlpha: fallbackBaseAlpha,
+      fallbackTopAlpha: fallbackTopAlpha,
+      fallbackMidAlpha: fallbackMidAlpha,
+      fallbackBottomAlpha: fallbackBottomAlpha,
+      rimKeyAlpha: rimKeyAlpha,
+      rimFillAlpha: rimFillAlpha,
+    );
+  }
+
+  /// 生成混入柔和强调色染色的派生配方（用于更新提示胶囊等强调态轻玻璃，保持通透而非实心盖层）。
+  GlassRecipe withAccentTint(Color accent, {double strength = 0.16}) {
+    final targetColor = accent.withValues(alpha: tint.a);
+    return GlassRecipe(
+      tier: tier,
+      tint: Color.lerp(tint, targetColor, strength.clamp(0.0, 1.0))!,
+      solidFallback: Color.lerp(solidFallback, accent, strength * 0.4)!,
+      rimLight: rimLight,
+      rimDark: rimDark,
+      edgeBorder: Color.lerp(edgeBorder, accent.withValues(alpha: 0.22), strength)!,
+      innerShade: innerShade,
+      warmTint: warmTint,
+      coolTint: coolTint,
+      shadowColor: shadowColor,
+      bevelRatio: bevelRatio,
+      bevelMin: bevelMin,
+      bevelMax: bevelMax,
+      frost: frost,
+      bend: bend,
+      dispersion: dispersion,
+      fallbackBlurSigma: fallbackBlurSigma,
+      fallbackBaseAlpha: fallbackBaseAlpha,
+      fallbackTopAlpha: fallbackTopAlpha,
+      fallbackMidAlpha: fallbackMidAlpha,
+      fallbackBottomAlpha: fallbackBottomAlpha,
+      rimKeyAlpha: rimKeyAlpha,
+      rimFillAlpha: rimFillAlpha,
+    );
+  }
+
+  /// 根据 [SlimPalette] 与目标材质层级解析统一玻璃配方。
+  factory GlassRecipe.forPalette(SlimPalette palette, GlassMaterialTier tier) {
+    return _build(
+      isDark: palette.isDark,
+      tier: tier,
+      solidFallback: palette.glassSolid,
+      rimLight: palette.glassRimLight,
+      edgeBorder: palette.glassRimDark,
+      shadowColor: palette.shadowColor,
+    );
+  }
+
+  /// 按明暗模式解析标准参考配方（无 [SlimPalette] 上下文时的统一单测/兜底入口）。
+  factory GlassRecipe.forBrightness(bool isDark, GlassMaterialTier tier) {
+    return _build(
+      isDark: isDark,
+      tier: tier,
+      solidFallback: isDark
+          ? const Color(0xFF2B2B2E)
+          : const Color(0xFFFAFAFC),
+      rimLight: isDark
+          ? const Color(0x8AFFFFFF)
+          : const Color(0xF5FFFFFF),
+      edgeBorder: isDark
+          ? const Color(0x14FFFFFF)
+          : const Color(0x14000000),
+      shadowColor: isDark
+          ? const Color(0x59000000)
+          : const Color(0x1F000000),
+    );
+  }
+
+  static GlassRecipe _build({
+    required bool isDark,
+    required GlassMaterialTier tier,
+    required Color solidFallback,
+    required Color rimLight,
+    required Color edgeBorder,
+    required Color shadowColor,
+  }) {
+    final double baseAlpha;
+    final double bevelRatio;
+    final double bevelMin;
+    final double bevelMax;
+    final double frost;
+    final double bend;
+    final double dispersion;
+    final double fallbackBlurSigma;
+    final List<double> gradientAlphas;
+    final double darkRimKeyAlpha;
+    final double lightRimKeyAlpha;
+    final double darkRimFillAlpha;
+    final double lightRimFillAlpha;
+
+    switch (tier) {
+      case GlassMaterialTier.bar:
+        baseAlpha = isDark ? 0.62 : 0.60;
+        bevelRatio = 0.28;
+        bevelMin = 12.0;
+        bevelMax = 22.0;
+        frost = 3.6;
+        bend = 1.16;
+        dispersion = 0.34;
+        fallbackBlurSigma = 12.0;
+        gradientAlphas = isDark
+            ? const <double>[0.16, 0.02, 0.08]
+            : const <double>[0.24, 0.03, 0.08];
+        darkRimKeyAlpha = 0.56;
+        lightRimKeyAlpha = 0.74;
+        darkRimFillAlpha = 0.28;
+        lightRimFillAlpha = 0.40;
+      case GlassMaterialTier.panel:
+        baseAlpha = isDark ? 0.66 : 0.64;
+        bevelRatio = 0.27;
+        bevelMin = 12.0;
+        bevelMax = 20.0;
+        frost = 7.0;
+        bend = 0.94;
+        dispersion = 0.24;
+        fallbackBlurSigma = 16.0;
+        gradientAlphas = isDark
+            ? const <double>[0.14, 0.02, 0.09]
+            : const <double>[0.18, 0.02, 0.07];
+        darkRimKeyAlpha = 0.54;
+        lightRimKeyAlpha = 0.72;
+        darkRimFillAlpha = 0.26;
+        lightRimFillAlpha = 0.38;
+      case GlassMaterialTier.pill:
+        baseAlpha = isDark ? 0.58 : 0.56;
+        bevelRatio = 0.28;
+        bevelMin = 8.0;
+        bevelMax = 14.0;
+        frost = 3.2;
+        bend = 1.0;
+        dispersion = 0.28;
+        fallbackBlurSigma = 10.0;
+        gradientAlphas = isDark
+            ? const <double>[0.18, 0.03, 0.08]
+            : const <double>[0.26, 0.03, 0.07];
+        darkRimKeyAlpha = 0.52;
+        lightRimKeyAlpha = 0.72;
+        darkRimFillAlpha = 0.24;
+        lightRimFillAlpha = 0.36;
+      case GlassMaterialTier.icon:
+        baseAlpha = isDark ? 0.52 : 0.46;
+        bevelRatio = 0.26;
+        bevelMin = 6.0;
+        bevelMax = 12.0;
+        frost = 2.0;
+        bend = 1.12;
+        dispersion = 0.32;
+        fallbackBlurSigma = 8.0;
+        gradientAlphas = isDark
+            ? const <double>[0.20, 0.03, 0.10]
+            : const <double>[0.30, 0.04, 0.08];
+        darkRimKeyAlpha = 0.50;
+        lightRimKeyAlpha = 0.70;
+        darkRimFillAlpha = 0.22;
+        lightRimFillAlpha = 0.34;
+    }
+
+    final Color tint;
+    if (isDark) {
+      // 深色参考锚点 #282828 @ ~0.62（按层级在 0.52..0.66 之间微调）。
+      tint = Color.fromRGBO(40, 40, 40, baseAlpha);
+    } else {
+      // 浅色参考锚点 #FFFFFF @ ~0.60（按层级在 0.46..0.64 之间微调）。
+      tint = Color.fromRGBO(255, 255, 255, baseAlpha);
+    }
+
+    final Color innerShade = isDark
+        ? const Color(0x40000000)
+        : const Color(0x1A101218);
+    final Color warmTint = isDark
+        ? const Color(0x30FFB384)
+        : const Color(0x2EFFB384);
+    final Color coolTint = isDark
+        ? const Color(0x3876B8FF)
+        : const Color(0x2E80BAFF);
+
+    return GlassRecipe(
+      tier: tier,
+      tint: tint,
+      solidFallback: solidFallback,
+      rimLight: rimLight,
+      rimDark: edgeBorder,
+      edgeBorder: edgeBorder,
+      innerShade: innerShade,
+      warmTint: warmTint,
+      coolTint: coolTint,
+      shadowColor: shadowColor,
+      bevelRatio: bevelRatio,
+      bevelMin: bevelMin,
+      bevelMax: bevelMax,
+      frost: frost,
+      bend: bend,
+      dispersion: dispersion,
+      fallbackBlurSigma: fallbackBlurSigma,
+      fallbackBaseAlpha: baseAlpha,
+      fallbackTopAlpha: gradientAlphas[0],
+      fallbackMidAlpha: gradientAlphas[1],
+      fallbackBottomAlpha: gradientAlphas[2],
+      rimKeyAlpha: isDark ? darkRimKeyAlpha : lightRimKeyAlpha,
+      rimFillAlpha: isDark ? darkRimFillAlpha : lightRimFillAlpha,
+    );
+  }
+}
+
 /// SlimMusic v2 MD3 × Liquid Glass 语义色板扩展。
 @immutable
 class SlimPalette extends ThemeExtension<SlimPalette> {
@@ -55,6 +398,11 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
   final bool isWindowsPlatform;
 
   bool get isDark => ThemeData.estimateBrightnessForColor(canvas) == Brightness.dark;
+
+  /// 解析指定层级的统一液态玻璃配方令牌（统一收口 `glassTint/glassRimLight/glassRimDark`
+  /// 与浅/深色参考色 `#fff@~0.60` / `#282828@~0.62` + 边 `#000@0.08` / `#fff@0.08`）。
+  GlassRecipe glassRecipeFor(GlassMaterialTier tier) =>
+      GlassRecipe.forPalette(this, tier);
 
   /// Windows 下 `Microsoft YaHei UI` 无 600 Semibold 字重，12–15px 小号标题写 `w600`
   /// 会暴力跳档到过粗发闷的 700 Bold；因此 Windows 小号 UI 标题统一用 `w500` 保持清秀锐利，
@@ -112,11 +460,12 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
         accent: accentOnDark,
         accentSoft: accentOnDark.withValues(alpha: 0.16),
         onAccent: const Color(0xFFFFFFFF),
-        // Apple iOS 26 实测晶透深色玻璃基底（透亮微灰而非死黑遮盖）
+        // Apple iOS 26 / Glisse / onemorethink 晶透深色玻璃基底锚点：
+        // glassTint 保留基础半透层（兼容既有语义），glassRimLight/Dark 为统一高光与边线锚点。
         glassTint: const Color(0x4C34343A),
         glassSolid: const Color(0xFF2B2B2E),
         glassRimLight: const Color(0x8AFFFFFF),
-        glassRimDark: const Color(0x28FFFFFF),
+        glassRimDark: const Color(0x14FFFFFF),
         shadowColor: const Color(0x59000000),
         accentId: accent,
         glassMode: glassMode,
@@ -137,12 +486,13 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       accent: seed,
       accentSoft: seed.withValues(alpha: 0.12),
       onAccent: const Color(0xFFFFFFFF),
-      // Apple iOS 26 实测晶透浅色玻璃基底
+      // Apple iOS 26 / Glisse / onemorethink 晶透浅色玻璃基底锚点：
+      // glassTint 保留基础半透层，glassRimLight 为主高光，glassRimDark 为 #000@0.08 边线锚点。
       glassTint: const Color(0x70FFFFFF),
       // 非纯白冷灰白实体兜底：在浅色 #F5F5F7 画布上保持可辨层次与边界
       glassSolid: const Color(0xFFFAFAFC),
       glassRimLight: const Color(0xF5FFFFFF),
-      glassRimDark: const Color(0x1F000000),
+      glassRimDark: const Color(0x14000000),
       shadowColor: const Color(0x1F000000),
       accentId: accent,
       glassMode: glassMode,

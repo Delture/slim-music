@@ -75,8 +75,10 @@ Future<void> _disposeShell(WidgetTester tester, AppRuntime runtime) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('Liquid Glass 光学与 Impeller 几何契约', () {
-    test('computeImpellerUniforms 按真实全局物理坐标、DPR 与明暗主题打包 uniform', () {
+    test('computeImpellerUniforms 按真实全局物理坐标、DPR 与明暗主题打包 23 项统一 uniform [2..24]', () {
       const surfaceColor = Color(0xFFF5F5F7);
       // 键盘收起状态：390x844 视口下悬浮播放条位于顶部 y=744，高 58。
       final closed = LiquidGlassSurface.computeImpellerUniforms(
@@ -86,25 +88,37 @@ void main() {
         radius: 29,
         isDark: false,
         bevel: 17,
-        frost: 4.6,
-        bend: 1.18,
+        frost: 3.6,
+        bend: 1.16,
         dispersion: 0.34,
         interact: 0,
         pointerNorm: const Offset(-0.65, -0.65),
         surfaceColor: surfaceColor,
       );
-      expect(closed[0], closeTo(14 * 3.0, 0.001)); // uRect.x
-      expect(closed[1], closeTo(744 * 3.0, 0.001)); // uRect.y
-      expect(closed[2], closeTo(362 * 3.0, 0.001)); // uRect.w
-      expect(closed[3], closeTo(58 * 3.0, 0.001)); // uRect.h
-      expect(closed[8], closeTo(29 * 3.0, 0.001)); // uRadius
-      expect(closed[9], 0.0); // uDark = light
-      expect(closed[10], closeTo(17 * 3.0, 0.001)); // uBevel
-      expect(closed[17], closeTo(3.0, 0.001)); // uDpr
-      expect(closed[18], 0.0); // uMode = Impeller
-      expect(closed[19], closeTo(surfaceColor.r, 0.001));
-      expect(closed[20], closeTo(surfaceColor.g, 0.001));
-      expect(closed[21], closeTo(surfaceColor.b, 0.001));
+      expect(closed, hasLength(23));
+      expect(closed[0], closeTo(14 * 3.0, 0.001)); // [2] uRect.x
+      expect(closed[1], closeTo(744 * 3.0, 0.001)); // [3] uRect.y
+      expect(closed[2], closeTo(362 * 3.0, 0.001)); // [4] uRect.w
+      expect(closed[3], closeTo(58 * 3.0, 0.001)); // [5] uRect.h
+      expect(closed[4], 0.0); // [6] uBackdropRect.x
+      expect(closed[5], 0.0); // [7] uBackdropRect.y
+      expect(closed[6], 1.0); // [8] uBackdropRect.z
+      expect(closed[7], 1.0); // [9] uBackdropRect.w
+      expect(closed[8], closeTo(29 * 3.0, 0.001)); // [10] uRadius
+      expect(closed[9], 0.0); // [11] uDark = light
+      expect(closed[10], closeTo(17 * 3.0, 0.001)); // [12] uBevel
+      expect(closed[11], closeTo(3.6, 0.001)); // [13] uFrost
+      expect(closed[12], closeTo(1.16, 0.001)); // [14] uBend
+      expect(closed[13], closeTo(0.34, 0.001)); // [15] uDispersion
+      expect(closed[14], closeTo(0.0, 0.001)); // [16] uInteract
+      expect(closed[15], closeTo(-0.65, 0.001)); // [17] uPointer.x
+      expect(closed[16], closeTo(-0.65, 0.001)); // [18] uPointer.y
+      expect(closed[17], closeTo(3.0, 0.001)); // [19] uDpr
+      expect(closed[18], 0.0); // [20] uMode = Impeller
+      expect(closed[19], closeTo(surfaceColor.r, 0.001)); // [21] uSurfaceRgb.r
+      expect(closed[20], closeTo(surfaceColor.g, 0.001)); // [22] uSurfaceRgb.g
+      expect(closed[21], closeTo(surfaceColor.b, 0.001)); // [23] uSurfaceRgb.b
+      expect(closed[22], 0.0); // [24] uSurfaceRgb.a
 
       // 键盘弹出 300px 后：播放条立即上移至 y=478（无需等待帧末 rect 滞后）。
       final openDark = LiquidGlassSurface.computeImpellerUniforms(
@@ -114,8 +128,8 @@ void main() {
         radius: 29,
         isDark: true,
         bevel: 17,
-        frost: 4.6,
-        bend: 1.18,
+        frost: 3.6,
+        bend: 1.16,
         dispersion: 0.34,
         interact: 0.45,
         pointerNorm: const Offset(0.2, -0.3),
@@ -128,7 +142,7 @@ void main() {
       expect(openDark[16], closeTo(-0.3, 0.001)); // uPointer.y
     });
 
-    test('computeImpellerUniforms 对空 rect 与宽高失步做安全兜底', () {
+    test('computeImpellerUniforms 空 rect 安全兜底，缩放期保留真实 globalRect 并同步缩放圆角/折射带', () {
       final emptyFallback = LiquidGlassSurface.computeImpellerUniforms(
         globalRect: Rect.zero,
         size: const Size(362, 58),
@@ -136,8 +150,8 @@ void main() {
         radius: 29,
         isDark: false,
         bevel: 17,
-        frost: 4.6,
-        bend: 1.18,
+        frost: 3.6,
+        bend: 1.16,
         dispersion: 0.34,
         interact: 0,
         pointerNorm: Offset.zero,
@@ -148,43 +162,130 @@ void main() {
       expect(emptyFallback[2], closeTo(362 * 2.0, 0.001));
       expect(emptyFallback[3], closeTo(58 * 2.0, 0.001));
 
-      // 宽高与当前控件尺寸偏差 >1px 时保留左上锚点并按真实尺寸纠正，避免 SDF 越界全白。
-      final resized = LiquidGlassSurface.computeImpellerUniforms(
-        globalRect: const Rect.fromLTWH(14, 478, 100, 20),
+      final nonFinite = LiquidGlassSurface.computeImpellerUniforms(
+        globalRect: const Rect.fromLTWH(0, 0, double.nan, 58),
         size: const Size(362, 58),
         dpr: 2.0,
         radius: 29,
         isDark: false,
         bevel: 17,
-        frost: 4.6,
-        bend: 1.18,
+        frost: 3.6,
+        bend: 1.16,
         dispersion: 0.34,
         interact: 0,
         pointerNorm: Offset.zero,
         surfaceColor: const Color(0xFFF5F5F7),
       );
-      expect(resized[0], closeTo(14 * 2.0, 0.001));
-      expect(resized[1], closeTo(478 * 2.0, 0.001));
-      expect(resized[2], closeTo(362 * 2.0, 0.001));
-      expect(resized[3], closeTo(58 * 2.0, 0.001));
+      expect(nonFinite[2], closeTo(362 * 2.0, 0.001));
+      expect(nonFinite[3], closeTo(58 * 2.0, 0.001));
+
+      // #71：ScaleTransition / SlimPressable 缩放期保留矩阵变换后的真实宽高，
+      // 不再强行覆盖回未缩放的 size，并同步缩放圆角与折射带物理尺度。
+      final scaleTransform = Matrix4.diagonal3Values(0.96, 0.96, 1.0)
+        ..setTranslationRaw(14.0, 744.0, 0.0);
+      final scaledGlobalRect = LiquidGlassSurface.computeImpellerGlobalRect(
+        scaleTransform,
+        const Size(362, 58),
+      );
+      expect(scaledGlobalRect.left, closeTo(14.0, 0.001));
+      expect(scaledGlobalRect.top, closeTo(744.0, 0.001));
+      expect(scaledGlobalRect.width, closeTo(362 * 0.96, 0.001));
+      expect(scaledGlobalRect.height, closeTo(58 * 0.96, 0.001));
+
+      final scaledUniforms = LiquidGlassSurface.computeImpellerUniforms(
+        globalRect: scaledGlobalRect,
+        size: const Size(362, 58),
+        dpr: 3.0,
+        radius: 29,
+        isDark: false,
+        bevel: 17,
+        frost: 3.6,
+        bend: 1.16,
+        dispersion: 0.34,
+        interact: 0.45,
+        pointerNorm: Offset.zero,
+        surfaceColor: const Color(0xFFF5F5F7),
+      );
+      expect(scaledUniforms[2], closeTo(362 * 0.96 * 3.0, 0.001));
+      expect(scaledUniforms[3], closeTo(58 * 0.96 * 3.0, 0.001));
+      expect(scaledUniforms[8], closeTo(29 * 0.96 * 3.0, 0.001));
+      expect(scaledUniforms[10], closeTo(17 * 0.96 * 3.0, 0.001));
+
+      // 中心缩放矩阵（绕本地中心 (181, 29) 缩放 0.9）：几何中心不变，宽高等比缩放。
+      final centerScale = Matrix4.diagonal3Values(0.9, 0.9, 1.0)
+        ..setTranslationRaw(18.1, 2.9, 0.0);
+      final centerRect = LiquidGlassSurface.computeImpellerGlobalRect(
+        centerScale,
+        const Size(362, 58),
+      );
+      expect(centerRect.width, closeTo(362 * 0.9, 0.001));
+      expect(centerRect.height, closeTo(58 * 0.9, 0.001));
+      expect(centerRect.center.dx, closeTo(181, 0.001));
+      expect(centerRect.center.dy, closeTo(29, 0.001));
+
+      // 退化奇异矩阵时安全回退到局部尺寸，避免 NaN/零矩形落入 SDF 外侧。
+      final fallback = LiquidGlassSurface.computeImpellerGlobalRect(
+        Matrix4.diagonal3Values(0.0, 0.0, 1.0),
+        const Size(100, 40),
+      );
+      expect(fallback, const Rect.fromLTWH(0, 0, 100, 40));
+
+      // Skia Path 2：paint 阶段同步解算相对背景边界偏移。
+      final selfTransform = Matrix4.identity()..setTranslationRaw(120.0, 520.0, 0.0);
+      final boundaryTransform = Matrix4.identity()..setTranslationRaw(0.0, 34.0, 0.0);
+      expect(
+        LiquidGlassSurface.computeBackdropRelativeOffset(
+          selfGlobalTransform: selfTransform,
+          boundaryGlobalTransform: boundaryTransform,
+        ),
+        const Offset(120.0, 486.0),
+      );
     });
 
-    test('liquid_glass.frag 边缘线宽按逻辑像素计算（不随 DPR 放大）且含 GLES Y 翻转', () {
+    test('liquid_glass.frag 边缘线宽按逻辑像素计算且无无条件 GLES Y 翻转（#71）', () {
+      bool hasUnconditionalGlesFlip(String source) {
+        if (!source.contains('uv.y = 1.0 - uv.y;')) return false;
+        return !source.contains(
+          '!defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)',
+        );
+      }
+
+      // 断言逻辑自检：旧无条件翻转判为 true；移除或仅旧版宏守卫判为 false。
+      expect(
+        hasUnconditionalGlesFlip(
+          '#ifdef IMPELLER_TARGET_OPENGLES\nuv.y = 1.0 - uv.y;\n#endif',
+        ),
+        isTrue,
+      );
+      expect(
+        hasUnconditionalGlesFlip(
+          '#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)\nuv.y = 1.0 - uv.y;\n#endif',
+        ),
+        isFalse,
+      );
+      expect(hasUnconditionalGlesFlip('vec2 uv = pos;'), isFalse);
+
       final source = File('shaders/liquid_glass.frag').readAsStringSync();
-      // insideLogical 已除以 px 为逻辑像素，接触暗线 0.95dp / hairline 0.85dp 不得再乘 px。
+      expect(source.contains('uniform vec2 uSize;'), isTrue);
+      expect(source.contains('uniform vec4 uRect;'), isTrue);
+      // insideLogical 已除以 px 为逻辑像素，接触暗线（0.95dp 等）不得再乘 px 随 DPR 放大。
+      expect(source.contains('float insideLogical = inside / px;'), isTrue);
       expect(source.contains('smoothstep(0.0, 0.95, insideLogical)'), isTrue);
-      expect(source.contains('smoothstep(0.0, 0.85, insideLogical)'), isTrue);
       expect(source.contains('0.95 * px, insideLogical'), isFalse);
       expect(source.contains('0.85 * px, insideLogical'), isFalse);
-      // Impeller GLES 纹理采样 Y 翻转与反向 smoothstep 消除契约。
-      expect(source.contains('#ifdef IMPELLER_TARGET_OPENGLES'), isTrue);
-      expect(source.contains('uv.y = 1.0 - uv.y;'), isTrue);
+      // #71：Flutter 3.50.1 Impeller GLES 离屏 FBO 与 Metal/Vulkan 方向一致，
+      // 不得无条件执行 uv.y = 1.0 - uv.y 双重翻转（应移除或仅限旧版宏守护）。
+      expect(
+        hasUnconditionalGlesFlip(source),
+        isFalse,
+        reason: 'Impeller GLES 不得无条件执行 uv.y = 1.0 - uv.y（见 #71）',
+      );
       expect(source.contains('smoothstep(0.15, -1.0'), isFalse);
       expect(source.contains('smoothstep(bevelDepth * 0.85'), isFalse);
       expect(source.contains('smoothstep(0.85, 0.0'), isFalse);
     });
 
-    test('浅色空白画布下兜底磨砂/阴影/镜面边与 glassSolid 不退化成纯白死板', () {
+    test('GlassRecipe 统一配方令牌与 Path 3 兜底/阴影/镜面边不退化成死白或死灰', () {
       final lightPalette = SlimPalette.resolve(
         brightness: Brightness.light,
         accent: AccentId.terracotta,
@@ -200,44 +301,108 @@ void main() {
       expect(lightPalette.glassTint.a, inInclusiveRange(0.35, 0.48));
       expect(darkPalette.glassTint.a, inInclusiveRange(0.22, 0.34));
 
+      // 统一界定线锚点：#000@0.08（浅色）/ #fff@0.08（深色）
+      expect(lightPalette.glassRimDark.toARGB32(), 0x14000000);
+      expect(darkPalette.glassRimDark.toARGB32(), 0x14FFFFFF);
+
       // Light glassSolid 调整为冷灰白 #FAFAFC 而非纯白 #FFFFFF
       expect(lightPalette.glassSolid.toARGB32(), 0xFFFAFAFC);
       expect(lightPalette.glassSolid.toARGB32(), isNot(0xFFFFFFFF));
 
-      // Path 3 浅色兜底基底：冷灰白半透、绝非纯白不透明
+      // GlassRecipe 统一配方参考锚点：浅 #fff@~0.60、深 #282828@~0.62
+      final lightBarRecipe = lightPalette.glassRecipeFor(GlassMaterialTier.bar);
+      expect(lightBarRecipe.tier, GlassMaterialTier.bar);
+      expect(lightBarRecipe.tint.r, closeTo(1.0, 0.005));
+      expect(lightBarRecipe.tint.g, closeTo(1.0, 0.005));
+      expect(lightBarRecipe.tint.b, closeTo(1.0, 0.005));
+      expect(lightBarRecipe.tint.a, closeTo(0.60, 0.01));
+      expect(lightBarRecipe.edgeBorder.toARGB32(), 0x14000000);
+      expect(lightBarRecipe.rimLight, lightPalette.glassRimLight);
+
+      final darkBarRecipe = darkPalette.glassRecipeFor(GlassMaterialTier.bar);
+      expect(darkBarRecipe.tint.r, closeTo(40 / 255, 0.005));
+      expect(darkBarRecipe.tint.g, closeTo(40 / 255, 0.005));
+      expect(darkBarRecipe.tint.b, closeTo(40 / 255, 0.005));
+      expect(darkBarRecipe.tint.a, closeTo(0.62, 0.01));
+      expect(darkBarRecipe.edgeBorder.toARGB32(), 0x14FFFFFF);
+
+      // 四个材质层级（bar/panel/pill/icon）令牌独立分层且可比例化计算 bevel
+      final tiers = GlassMaterialTier.values;
+      expect(
+        tiers
+            .map((t) => lightPalette.glassRecipeFor(t).fallbackBaseAlpha)
+            .toSet(),
+        hasLength(4),
+      );
+      expect(
+        tiers
+            .map((t) => darkPalette.glassRecipeFor(t).fallbackBaseAlpha)
+            .toSet(),
+        hasLength(4),
+      );
+      expect(lightBarRecipe.resolveBevel(58), closeTo(58 * 0.28, 0.001));
+      expect(
+        lightBarRecipe.resolveBevel(200),
+        closeTo(lightBarRecipe.bevelMax, 0.001),
+      );
+      expect(lightBarRecipe.resolveBevel(58, override: 17), closeTo(17, 0.001));
+      expect(
+        lightPalette.glassRecipeFor(GlassMaterialTier.panel).frost,
+        greaterThan(lightBarRecipe.frost),
+      );
+      expect(
+        lightPalette.glassRecipeFor(GlassMaterialTier.icon).frost,
+        lessThan(lightBarRecipe.frost),
+      );
+
+      // Path 3 浅色兜底基底：浅色 #FFFFFF@0.60 / 深色 #282828@0.62
       final lightBarTint = LiquidGlassSurface.fallbackBaseTint(
         lightPalette,
         LiquidGlassVariant.bar,
       );
-      expect(lightBarTint.r, closeTo(246 / 255, 0.01));
-      expect(lightBarTint.g, closeTo(247 / 255, 0.01));
-      expect(lightBarTint.b, closeTo(250 / 255, 0.01));
-      expect(lightBarTint.a, closeTo(0.62, 0.01));
+      expect(lightBarTint.r, closeTo(1.0, 0.01));
+      expect(lightBarTint.g, closeTo(1.0, 0.01));
+      expect(lightBarTint.b, closeTo(1.0, 0.01));
+      expect(lightBarTint.a, closeTo(0.60, 0.01));
       expect(lightBarTint.a, lessThan(0.85));
 
       final darkBarTint = LiquidGlassSurface.fallbackBaseTint(
         darkPalette,
         LiquidGlassVariant.bar,
       );
-      expect(darkBarTint.a, closeTo(0.36, 0.01));
+      expect(darkBarTint.r, closeTo(40 / 255, 0.01));
+      expect(darkBarTint.a, closeTo(0.62, 0.01));
+
+      final accentTint = LiquidGlassSurface.fallbackBaseTint(
+        lightPalette,
+        LiquidGlassVariant.pill,
+        accentTint: true,
+      );
+      expect(
+        accentTint,
+        isNot(lightPalette.glassRecipeFor(GlassMaterialTier.pill).tint),
+      );
+      expect(accentTint.a, closeTo(0.56, 0.01));
 
       // 浅色顶部白高光渐变压克制，避免叠加空白画布泛白
       final lightAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         lightPalette,
         0,
       );
-      expect(lightAlphas[0], closeTo(0.16, 0.001));
-      expect(lightAlphas[1], closeTo(0.02, 0.001));
+      expect(lightAlphas[0], closeTo(0.24, 0.001));
+      expect(lightAlphas[1], closeTo(0.03, 0.001));
       expect(lightAlphas[2], closeTo(0.08, 0.001));
-      expect(lightAlphas[0], lessThan(0.20));
+      expect(lightAlphas[0], lessThan(0.32));
 
       final darkAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         darkPalette,
         0,
       );
-      expect(darkAlphas[0], closeTo(0.08, 0.001));
+      expect(darkAlphas[0], closeTo(0.16, 0.001));
+      expect(darkAlphas[1], closeTo(0.02, 0.001));
+      expect(darkAlphas[2], closeTo(0.08, 0.001));
 
-      // 浅色悬浮影改用冷黑 #191923（主影 0.14 + 贴地影 0.07）
+      // 浅色悬浮影改用冷黑 #191923（主影 0.14 + 贴地影 0.07）；elevated=false 关闭投影
       final lightShadows = LiquidGlassSurface.buildShadowsFor(
         lightPalette,
         LiquidGlassVariant.bar,
@@ -248,6 +413,14 @@ void main() {
       expect(lightShadows.first.offset, const Offset(0, 9));
       expect(lightShadows.last.color.toARGB32(), 0x12191923);
       expect(lightShadows.last.blurRadius, 6);
+      expect(
+        LiquidGlassSurface.buildShadowsFor(
+          lightPalette,
+          LiquidGlassVariant.bar,
+          elevated: false,
+        ),
+        isEmpty,
+      );
 
       final darkShadows = LiquidGlassSurface.buildShadowsFor(
         darkPalette,
@@ -256,23 +429,28 @@ void main() {
       expect(darkShadows, hasLength(2));
       expect(darkShadows.first.color.a, closeTo(0.36, 0.01));
 
-      // 浅色镜面边：补齐暗色接触线 + 内斜面暗影，白高光峰值收敛
+      // 镜面边由 GlassRecipe 驱动：浅色 #000@0.08 边线 + 内斜面暗影；深色 #fff@0.08 边线
       final lightRim = LiquidGlassSurface.rimPainterSpec(
         isDark: false,
         interactiveLevel: 0,
+        palette: lightPalette,
       );
-      expect(lightRim.hairline.toARGB32(), 0x1F18181B);
-      expect(lightRim.innerBevel.toARGB32(), 0x0D000000);
-      expect(lightRim.keyAlpha, closeTo(0.68, 0.01));
-      expect(lightRim.fillAlpha, closeTo(0.38, 0.01));
-      expect(lightRim.keyAlpha, lessThan(0.82));
+      expect(lightRim.hairline.toARGB32(), 0x14000000);
+      expect(lightRim.innerBevel.toARGB32(), 0x1A101218);
+      expect(lightRim.keyAlpha, closeTo(0.74, 0.01));
+      expect(lightRim.fillAlpha, closeTo(0.40, 0.01));
+      expect(lightRim.keyAlpha, lessThan(0.85));
 
       final darkRim = LiquidGlassSurface.rimPainterSpec(
         isDark: true,
         interactiveLevel: 0,
+        palette: darkPalette,
       );
       expect(darkRim.innerBevel.a, 0.0);
-      expect(darkRim.hairline.a, closeTo(0.10, 0.01));
+      expect(darkRim.hairline.toARGB32(), 0x14FFFFFF);
+      expect(darkRim.hairline.a, closeTo(0.08, 0.005));
+      expect(darkRim.keyAlpha, closeTo(0.56, 0.01));
+      expect(darkRim.fillAlpha, closeTo(0.28, 0.01));
     });
   });
 
@@ -347,14 +525,19 @@ void main() {
             .first,
       );
       final tintBox = fallbackPaint.child! as DecoratedBox;
-      final decoration = tintBox.decoration as BoxDecoration;
+      final tintDecoration = tintBox.decoration as BoxDecoration;
       final expectedTint = LiquidGlassSurface.fallbackBaseTint(
         palette,
         LiquidGlassVariant.bar,
       );
-      expect(decoration.color, expectedTint);
-      expect(decoration.color!.a, lessThan(0.85));
-      final gradient = decoration.gradient! as LinearGradient;
+      expect(tintDecoration.color, expectedTint);
+      expect(tintDecoration.color!.a, lessThan(0.85));
+      expect(tintDecoration.gradient, isNull);
+
+      final gradientBox = tintBox.child! as DecoratedBox;
+      final gradientDecoration = gradientBox.decoration as BoxDecoration;
+      final gradient = gradientDecoration.gradient! as LinearGradient;
+      expect(gradient.colors, hasLength(4));
       expect(
         gradient.colors.first.a,
         closeTo(
@@ -363,11 +546,30 @@ void main() {
         ),
       );
       if (appearance == ThemeAppearance.light) {
-        expect(decoration.color!.toARGB32(), isNot(0xFFFFFFFF));
-        expect(gradient.colors.first.a, lessThan(0.20));
+        expect(tintDecoration.color!.toARGB32(), isNot(0xFFFFFFFF));
+        expect(gradient.colors.first.a, lessThan(0.32));
       } else {
-        expect(decoration.color!.r, lessThan(0.30));
+        expect(tintDecoration.color!.r, lessThan(0.30));
       }
+      // #71：LiquidGlassSurface 自身不默认包 Fade/Opacity/Scale，避免引入嵌套 SaveLayer。
+      expect(
+        find.descendant(
+          of: surfaceFinder,
+          matching: find.byType(FadeTransition),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: surfaceFinder, matching: find.byType(Opacity)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: surfaceFinder,
+          matching: find.byType(ScaleTransition),
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }
@@ -600,23 +802,35 @@ void main() {
                 w.child is DecoratedBox,
           ),
         );
+        final skiaPath2Finder = find.descendant(
+          of: surfaceFinder,
+          matching: find.byKey(LiquidGlassSurface.skiaBackdropDebugKey),
+        );
         if (fallbackPaintFinder.evaluate().isNotEmpty) {
           final customPaint = tester.widget<CustomPaint>(
             fallbackPaintFinder.first,
           );
           final tintBox = customPaint.child! as DecoratedBox;
-          final decoration = tintBox.decoration as BoxDecoration;
+          final tintDecoration = tintBox.decoration as BoxDecoration;
           final expectedTint = LiquidGlassSurface.fallbackBaseTint(
             palette,
             LiquidGlassVariant.bar,
           );
-          expect(decoration.color, expectedTint);
-          expect(decoration.color!.a, lessThan(0.85));
+          expect(tintDecoration.color, expectedTint);
+          expect(tintDecoration.color!.a, lessThan(0.85));
+          expect(tintDecoration.gradient, isNull);
+          final gradientBox = tintBox.child! as DecoratedBox;
+          final gradientDecoration = gradientBox.decoration as BoxDecoration;
+          final gradient = gradientDecoration.gradient! as LinearGradient;
+          expect(gradient.colors, hasLength(4));
           if (appearance == ThemeAppearance.light) {
-            expect(decoration.color!.toARGB32() == 0xFFFFFFFF, isFalse);
-            final gradient = decoration.gradient! as LinearGradient;
-            expect(gradient.colors.first.a, lessThan(0.21));
+            expect(tintDecoration.color!.toARGB32() == 0xFFFFFFFF, isFalse);
+            expect(gradient.colors.first.a, lessThan(0.32));
           }
+        }
+        if (skiaPath2Finder.evaluate().isNotEmpty) {
+          // Skia Path 2 挂载时不再叠加 Path 3 BackdropFilter / 磨砂降级层。
+          expect(fallbackPaintFinder, findsNothing);
         }
 
         await _disposeShell(tester, runtime);
@@ -770,5 +984,285 @@ void main() {
     controller.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  group('LiquidGlassProgram 加载重试与 Skia Path 2 捕获契约（#69）', () {
+    test('LiquidGlassProgram 加载失败记录错误并允许后续重试，成功后可安全复用缓存', () async {
+      addTearDown(() async {
+        LiquidGlassProgram.debugResetForTest();
+        await LiquidGlassProgram.ensureLoaded();
+      });
+
+      LiquidGlassProgram.debugResetForTest();
+      expect(LiquidGlassProgram.cached, isNull);
+
+      // 首次加载失败：不永久锁死，记录错误并允许再次尝试。
+      LiquidGlassProgram.debugAssetPathOverride = 'shaders/__missing_glass__.frag';
+      final first = await LiquidGlassProgram.ensureLoaded();
+      expect(first, isNull);
+      expect(LiquidGlassProgram.cached, isNull);
+      expect(LiquidGlassProgram.lastLoadError, isNotNull);
+      expect(LiquidGlassProgram.debugLoadAttempts, 1);
+
+      final second = await LiquidGlassProgram.ensureLoaded();
+      expect(second, isNull);
+      expect(LiquidGlassProgram.debugLoadAttempts, 2);
+      expect(LiquidGlassProgram.lastLoadError, isNotNull);
+
+      // 恢复正确路径后下一次调用即可成功并缓存。
+      LiquidGlassProgram.debugAssetPathOverride = null;
+      final recovered = await LiquidGlassProgram.ensureLoaded();
+      expect(recovered, isNotNull);
+      expect(LiquidGlassProgram.cached, isNotNull);
+      expect(LiquidGlassProgram.lastLoadError, isNull);
+      expect(LiquidGlassProgram.debugLoadAttempts, 3);
+
+      // 已缓存后再次调用直接复用，不再重复解析资产。
+      final reused = await LiquidGlassProgram.ensureLoaded();
+      expect(identical(reused, recovered), isTrue);
+      expect(LiquidGlassProgram.debugLoadAttempts, 3);
+    });
+
+    test('LiquidGlassBackdropController.computeCaptureRatio 按 DPR 自适应并受 2560px 最大边约束', () {
+      const phone = Size(390, 844);
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 1.0),
+        closeTo(0.75, 0.0001),
+      );
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 1.25),
+        closeTo(0.9375, 0.0001),
+      );
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 1.5),
+        closeTo(1.125, 0.0001),
+      );
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 2.0),
+        closeTo(1.5, 0.0001),
+      );
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 3.0),
+        closeTo(2.0, 0.0001),
+      );
+      // 非法 DPR 安全回退为 1.0。
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, 0.0),
+        closeTo(0.75, 0.0001),
+      );
+      expect(
+        LiquidGlassBackdropController.computeCaptureRatio(phone, double.nan),
+        closeTo(0.75, 0.0001),
+      );
+
+      // 4K 逻辑尺寸 + 2.0 DPR：按 2560px 最长边预算自动限制比例。
+      const desktop4k = Size(3840, 2160);
+      final ratio4k =
+          LiquidGlassBackdropController.computeCaptureRatio(desktop4k, 2.0);
+      expect(ratio4k, closeTo(2560 / 3840, 0.0001));
+      expect(3840 * ratio4k, closeTo(2560, 0.01));
+
+      // 2560×1440 逻辑尺寸 + 1.5 DPR：1.125 超出预算，收敛到 1.0。
+      final ratio1440 = LiquidGlassBackdropController.computeCaptureRatio(
+        const Size(2560, 1440),
+        1.5,
+      );
+      expect(ratio1440, closeTo(1.0, 0.0001));
+      expect(2560 * ratio1440, lessThanOrEqualTo(2560.0));
+    });
+
+    testWidgets('LiquidGlassBackdropController 捕获失败时有界重试并仅上报一次 warning，恢复后重置', (
+      tester,
+    ) async {
+      final boundaryKey = GlobalKey();
+      final warnings = <String>[];
+      final controller = LiquidGlassBackdropController(
+        boundaryKey: boundaryKey,
+        maxCaptureRetries: 2,
+        onCaptureWarning: warnings.add,
+      );
+      addTearDown(() {
+        controller.dispose();
+      });
+
+      // 初始无挂载边界：连续失败应上报一次 warning 且重试次数有界。
+      controller.attachConsumer();
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(controller.warningCount, 1);
+      expect(warnings, hasLength(1));
+      expect(controller.failureAttempts, lessThanOrEqualTo(2));
+      expect(controller.hasSnapshot, isFalse);
+
+      // 边界恢复挂载后重试可成功捕获并清零失败/告警状态。
+      await tester.pumpWidget(
+        Center(
+          child: RepaintBoundary(
+            key: boundaryKey,
+            child: const ColoredBox(
+              color: Color(0xFF3A7BD5),
+              child: SizedBox(width: 160, height: 64),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      controller.requestCapture();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+
+      expect(controller.hasSnapshot, isTrue);
+      expect(controller.captureCount, greaterThanOrEqualTo(1));
+      expect(controller.logicalSize, const Size(160, 64));
+
+      // 再次卸载边界触发失败：新的失败段会再次上报一次 warning（而非永久静音）。
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      controller.requestCapture();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(controller.warningCount, 2);
+
+      controller.detachConsumer();
+    });
+
+    testWidgets('LiquidGlassBackdropHost Skia Path 2 捕获背景、响应重绘与 secondaryBackdropKey 切换', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(780, 1688);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // 确保 shader 已加载，走真实 Skia Path 2 (_SyncedSkiaBackdrop)。
+      await tester.runAsync(() => LiquidGlassProgram.ensureLoaded());
+      expect(LiquidGlassProgram.cached, isNotNull);
+
+      final secondaryKey = GlobalKey();
+      final backdropNotifier = ValueNotifier<int>(0);
+      var useSecondary = false;
+      late StateSetter setHostState;
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            devicePixelRatio: 2.0,
+          ),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Theme(
+              data: buildSlimTheme(
+                brightness: Brightness.light,
+                accent: AccentId.terracotta,
+              ),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  setHostState = setState;
+                  return LiquidGlassBackdropHost(
+                    refreshListenable: backdropNotifier,
+                    secondaryBackdropKey: useSecondary ? secondaryKey : null,
+                    backdrop: ValueListenableBuilder<int>(
+                      valueListenable: backdropNotifier,
+                      builder: (_, count, _) => ColoredBox(
+                        color: count.isEven
+                            ? const Color(0xFF3A7BD5)
+                            : const Color(0xFFD56A3A),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                    overlays: [
+                      Positioned(
+                        left: 14,
+                        right: 14,
+                        bottom: 16,
+                        height: 58,
+                        child: LiquidGlassSurface(
+                          variant: LiquidGlassVariant.bar,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                      if (useSecondary)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          width: 200,
+                          height: 120,
+                          child: RepaintBoundary(
+                            key: secondaryKey,
+                            child: const ColoredBox(
+                              color: Color(0xFF22AA66),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 等待初始挂载 + 共享 Ticker 稳定窗口捕获。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final scopeFinder = find.byType(LiquidGlassBackdropScope);
+      expect(scopeFinder, findsOneWidget);
+      final controller =
+          tester.widget<LiquidGlassBackdropScope>(scopeFinder).controller;
+
+      expect(controller.hasSnapshot, isTrue);
+      expect(controller.captureCount, greaterThanOrEqualTo(1));
+      expect(controller.logicalSize, const Size(390, 844));
+      expect(controller.lastCaptureRatio, closeTo(1.5, 0.001));
+      expect(
+        find.byKey(LiquidGlassSurface.skiaBackdropDebugKey),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(LiquidGlassSurface),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+
+      // 背景子树重绘（如异步封面解码/悬停/局部 setState）：通过绘制边界钩子自动同步捕获。
+      final beforePaintHook = controller.captureCount;
+      backdropNotifier.value = 1;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(controller.captureCount, greaterThan(beforePaintHook));
+
+      // 显式 markDirty() 钩子驱动同步捕获。
+      final beforeMarkDirty = controller.captureCount;
+      controller.markDirty();
+      await tester.pump();
+      expect(controller.captureCount, greaterThan(beforeMarkDirty));
+
+      // 注入次级背景边界（模拟 NowPlaying 打开时 QueueDrawer 捕获真实氛围背景）。
+      setHostState(() => useSecondary = true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(controller.logicalSize, const Size(200, 120));
+
+      // 移除次级边界后自动回退主背景边界。
+      setHostState(() => useSecondary = false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(controller.logicalSize, const Size(390, 844));
+
+      backdropNotifier.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
