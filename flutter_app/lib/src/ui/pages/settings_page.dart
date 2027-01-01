@@ -54,11 +54,34 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _qrChecking = false;
   Timer? _qrPollTimer;
   bool _logBusy = false;
+  late Listenable _listenable;
 
   @override
   void initState() {
     super.initState();
-    unawaited(widget.runtime.library.refreshCacheStats());
+    _listenable = _createListenable();
+    // 缓存统计涉及磁盘遍历，推迟到首帧之后避免阻塞设置页首屏。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(widget.runtime.library.refreshCacheStats());
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      _listenable = _createListenable();
+    }
+  }
+
+  Listenable _createListenable() {
+    final updater = widget.runtime.updateService;
+    return Listenable.merge([
+      widget.runtime.session,
+      widget.runtime.library,
+      ?updater,
+    ]);
   }
 
   @override
@@ -312,12 +335,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final topInset = MediaQuery.paddingOf(context).top;
     final updater = widget.runtime.updateService;
-    final listenable = Listenable.merge([
-      widget.runtime.session,
-      widget.runtime.library,
-      ?updater,
-    ]);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -326,7 +345,7 @@ class _SettingsPageState extends State<SettingsPage> {
         final isCompact = width < 520;
 
         return ListenableBuilder(
-          listenable: listenable,
+          listenable: _listenable,
           builder: (context, _) {
             final session = widget.runtime.session.state;
             final settings = session.settings;
@@ -344,7 +363,7 @@ class _SettingsPageState extends State<SettingsPage> {
             return ListView(
               padding: EdgeInsets.fromLTRB(
                 horizontalPad,
-                8,
+                topInset + 8,
                 horizontalPad,
                 116,
               ),

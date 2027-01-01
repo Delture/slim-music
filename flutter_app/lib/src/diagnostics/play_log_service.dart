@@ -46,6 +46,7 @@ class PlayLogService {
     r'\bCookie\s*:\s*[^\r\n]+',
     caseSensitive: false,
   );
+  static final RegExp _lineBreakPattern = RegExp(r'[\r\n]+');
 
   /// 记录一条播放事件：写入内存环形缓冲并排队落盘；错误类事件立即刷盘。
   void log(String event, Map<String, Object?> data) {
@@ -162,8 +163,7 @@ class PlayLogService {
         buffer.write(' [unserializable]');
       }
     }
-    var line = _sanitizeText(buffer.toString())
-        .replaceAll(RegExp(r'[\r\n]+'), ' ');
+    var line = buffer.toString().replaceAll(_lineBreakPattern, ' ');
     if (line.length > _maxLineLength) {
       line = '${line.substring(0, _maxLineLength - 3)}...';
     }

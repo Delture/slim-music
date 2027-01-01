@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -21,6 +22,15 @@ class SlimMusicBootstrapApp extends StatefulWidget {
 }
 
 class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
+  static final ThemeData _bootLightTheme = buildSlimTheme(
+    brightness: Brightness.light,
+    accent: AccentId.terracotta,
+  );
+  static final ThemeData _bootDarkTheme = buildSlimTheme(
+    brightness: Brightness.dark,
+    accent: AccentId.terracotta,
+  );
+
   AppRuntime? _runtime;
   Object? _initError;
   int _bootGen = 0;
@@ -91,14 +101,8 @@ class _SlimMusicBootstrapAppState extends State<SlimMusicBootstrapApp> {
         Locale('en', 'US'),
       ],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildSlimTheme(
-        brightness: Brightness.light,
-        accent: AccentId.terracotta,
-      ),
-      darkTheme: buildSlimTheme(
-        brightness: Brightness.dark,
-        accent: AccentId.terracotta,
-      ),
+      theme: _bootLightTheme,
+      darkTheme: _bootDarkTheme,
       themeMode: ThemeMode.system,
       home: Builder(
         builder: (context) {
@@ -178,11 +182,61 @@ class SlimMusicShellApp extends StatefulWidget {
 class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
   late GlassRenderMode _glassMode;
   Brightness? _lastSyncedSystemBarBrightness;
+  late AccentId _lastAccent;
+  late ThemeAppearance _lastThemeAppearance;
+
+  AccentId? _cachedAccent;
+  GlassRenderMode? _cachedGlassMode;
+  TargetPlatform? _cachedPlatform;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
 
   @override
   void initState() {
     super.initState();
     _glassMode = widget.initialGlassMode;
+    _bindSession();
+  }
+
+  @override
+  void didUpdateWidget(covariant SlimMusicShellApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      oldWidget.runtime.session.removeListener(_onSessionChanged);
+      _bindSession();
+      _cachedAccent = null;
+      _cachedGlassMode = null;
+      _cachedPlatform = null;
+      _lightTheme = null;
+      _darkTheme = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.runtime.session.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
+  void _bindSession() {
+    final settings = widget.runtime.session.settings;
+    _lastAccent = settings.accent;
+    _lastThemeAppearance = settings.themeAppearance;
+    widget.runtime.session.addListener(_onSessionChanged);
+  }
+
+  /// 仅主题外观/强调色变化才需重建 MaterialApp；歌词、红心、资料等高频通知不触发整树重建。
+  void _onSessionChanged() {
+    final settings = widget.runtime.session.settings;
+    if (settings.accent == _lastAccent &&
+        settings.themeAppearance == _lastThemeAppearance) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _lastAccent = settings.accent;
+      _lastThemeAppearance = settings.themeAppearance;
+    });
   }
 
   void _syncAndroidSystemBar(Brightness brightness) {
@@ -199,46 +253,62 @@ class _SlimMusicShellAppState extends State<SlimMusicShellApp> {
     );
   }
 
+  void _ensureThemes(AccentId accent) {
+    final platform = defaultTargetPlatform;
+    if (_lightTheme != null &&
+        _darkTheme != null &&
+        _cachedAccent == accent &&
+        _cachedGlassMode == _glassMode &&
+        _cachedPlatform == platform) {
+      return;
+    }
+    _cachedAccent = accent;
+    _cachedGlassMode = _glassMode;
+    _cachedPlatform = platform;
+    _lightTheme = buildSlimTheme(
+      brightness: Brightness.light,
+      accent: accent,
+      glassMode: _glassMode,
+    );
+    _darkTheme = buildSlimTheme(
+      brightness: Brightness.dark,
+      accent: accent,
+      glassMode: _glassMode,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.runtime.session,
-      builder: (context, _) {
-        final settings = widget.runtime.session.settings;
-        return MaterialApp(
-          title: 'SlimMusic',
-          debugShowCheckedModeBanner: false,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const <Locale>[
-            Locale('zh', 'CN'),
-            Locale('en', 'US'),
-          ],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          theme: buildSlimTheme(
-            brightness: Brightness.light,
-            accent: settings.accent,
+    final settings = widget.runtime.session.settings;
+    _ensureThemes(settings.accent);
+
+    return MaterialApp(
+      title: 'SlimMusic',
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const <Locale>[
+        Locale('zh', 'CN'),
+        Locale('en', 'US'),
+      ],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      themeMode: themeModeFor(settings.themeAppearance),
+      home: Builder(
+        builder: (innerContext) {
+          _syncAndroidSystemBar(Theme.of(innerContext).brightness);
+          return SlimMusicWorkspace(
+            runtime: widget.runtime,
             glassMode: _glassMode,
-          ),
-          darkTheme: buildSlimTheme(
-            brightness: Brightness.dark,
-            accent: settings.accent,
-            glassMode: _glassMode,
-          ),
-          themeMode: themeModeFor(settings.themeAppearance),
-          home: Builder(
-            builder: (innerContext) {
-              _syncAndroidSystemBar(Theme.of(innerContext).brightness);
-              return SlimMusicWorkspace(
-                runtime: widget.runtime,
-                glassMode: _glassMode,
-                desktopChromeOverride: widget.desktopChromeOverride,
-                enableSilentUpdateCheck: widget.enableSilentUpdateCheck,
-                onGlassModeChanged: (mode) => setState(() => _glassMode = mode),
-              );
+            desktopChromeOverride: widget.desktopChromeOverride,
+            enableSilentUpdateCheck: widget.enableSilentUpdateCheck,
+            onGlassModeChanged: (mode) {
+              if (_glassMode == mode) return;
+              setState(() => _glassMode = mode);
             },
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

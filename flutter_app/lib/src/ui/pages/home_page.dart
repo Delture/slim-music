@@ -35,6 +35,31 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  late Listenable _listenable;
+  List<LocalGroup>? _featuredAlbumsSource;
+  List<LocalGroup> _featuredAlbumsCache = const <LocalGroup>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = _createListenable();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      _listenable = _createListenable();
+      _featuredAlbumsSource = null;
+      _featuredAlbumsCache = const <LocalGroup>[];
+    }
+  }
+
+  Listenable _createListenable() => Listenable.merge([
+    widget.runtime.session,
+    widget.runtime.library,
+  ]);
+
   Future<void> _createNeteasePlaylist() async {
     final name = await showTextInputDialog(
       context: context,
@@ -210,35 +235,50 @@ class _HomePageState extends State<HomePage> {
   /// 按最近添加优先、曲目数次之、名称兜底挑选首页横向精选本地专辑（严格 <= 10 项）。
   static List<LocalGroup> _pickFeaturedAlbums(List<LocalGroup> albumGroups) {
     if (albumGroups.length <= 1) return albumGroups;
-    int latestAdded(LocalGroup g) {
-      var latest = 0;
-      for (final t in g.tracks) {
-        final added = t.track.addedMs ?? 0;
-        if (added > latest) latest = added;
-      }
-      return latest;
-    }
+    final scored = <
+      ({LocalGroup group, int latest, int count, String nameKey})
+    >[
+      for (final g in albumGroups)
+        (
+          group: g,
+          latest: _latestAddedMs(g),
+          count: g.tracks.length,
+          nameKey: normalizeSearch(g.name),
+        ),
+    ];
+    scored.sort((a, b) {
+      final byRecent = b.latest.compareTo(a.latest);
+      if (byRecent != 0) return byRecent;
+      final byCount = b.count.compareTo(a.count);
+      if (byCount != 0) return byCount;
+      return a.nameKey.compareTo(b.nameKey);
+    });
+    return [
+      for (final item in scored.take(HomePage.maxLocalPreviewItems))
+        item.group,
+    ];
+  }
 
-    final sorted = albumGroups.toList()
-      ..sort((a, b) {
-        final byRecent = latestAdded(b).compareTo(latestAdded(a));
-        if (byRecent != 0) return byRecent;
-        final byCount = b.tracks.length.compareTo(a.tracks.length);
-        if (byCount != 0) return byCount;
-        return normalizeSearch(a.name).compareTo(normalizeSearch(b.name));
-      });
-    return sorted
-        .take(HomePage.maxLocalPreviewItems)
-        .toList(growable: false);
+  static int _latestAddedMs(LocalGroup g) {
+    var latest = 0;
+    for (final t in g.tracks) {
+      final added = t.track.addedMs ?? 0;
+      if (added > latest) latest = added;
+    }
+    return latest;
+  }
+
+  List<LocalGroup> _featuredAlbums(List<LocalGroup> albumGroups) {
+    if (identical(albumGroups, _featuredAlbumsSource)) {
+      return _featuredAlbumsCache;
+    }
+    _featuredAlbumsSource = albumGroups;
+    _featuredAlbumsCache = _pickFeaturedAlbums(albumGroups);
+    return _featuredAlbumsCache;
   }
 
   @override
   Widget build(BuildContext context) {
-    final listenable = Listenable.merge([
-      widget.runtime.session,
-      widget.runtime.library,
-    ]);
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -248,20 +288,21 @@ class _HomePageState extends State<HomePage> {
         final isNarrow = width < 640;
 
         return ListenableBuilder(
-          listenable: listenable,
+          listenable: _listenable,
           builder: (context, _) {
             final session = widget.runtime.session.state;
             final library = widget.runtime.library;
             final isLoggedIn = session.isLoggedIn;
+            final topInset = MediaQuery.paddingOf(context).top;
 
             return CustomScrollView(
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     horizontalPad,
-                    8,
+                    topInset + 8,
                     horizontalPad,
-                    112,
+                    0,
                   ),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
@@ -289,7 +330,7 @@ class _HomePageState extends State<HomePage> {
                         const SizedBox(height: 28),
                       ],
 
-                      // 2. 网易云歌单封面墙
+                      // 2. 网易云歌单封面墙标题
                       _SectionHeader(
                         title: '网易云歌单',
                         subtitle: isLoggedIn && library.playlists.isNotEmpty
@@ -318,72 +359,96 @@ class _HomePageState extends State<HomePage> {
                             : null,
                       ),
                       const SizedBox(height: 14),
-                      if (!isLoggedIn)
-                        _EmptyInlineCard(
-                          icon: Icons.cloud_outlined,
-                          title: '登录网易云音乐',
-                          subtitle: '扫码登录后自动呈现每日推荐与个人歌单封面墙',
-                          actionLabel: '前往设置登录',
-                          onAction: () =>
-                              widget.onNavigate(const SettingsRoute()),
-                        )
-                      else if (library.playlists.isEmpty &&
-                          library.playlistsLoading)
-                        _CardGridSkeleton(columns: columns)
-                      else if (library.playlists.isEmpty)
-                        _EmptyInlineCard(
-                          icon: Icons.library_music_outlined,
-                          title: library.playlistsError.isNotEmpty
-                              ? '歌单加载失败'
-                              : '暂无网易云歌单',
-                          subtitle: library.playlistsError.isNotEmpty
-                              ? library.playlistsError
-                              : '你可以新建歌单或稍后刷新',
-                          actionLabel: '重新加载',
-                          onAction: () => unawaited(
-                            library.loadMyPlaylists(refresh: true),
-                          ),
-                        )
-                      else
-                        _CoverCardGrid(
-                          columns: columns,
-                          itemCount: library.playlists.length,
-                          itemBuilder: (context, index) {
-                            final pl = library.playlists[index];
-                            return CoverCard(
-                              title: pl.name,
-                              subtitle: '${pl.trackCount} 首',
-                              cover: pl.cover,
-                              badge: pl.isLiked ? '我喜欢' : null,
-                              coverRetryToken: library.playlistsRefreshEpoch,
-                              onTap: () => widget.onNavigate(
-                                NeteasePlaylistDetailRoute(pl),
-                              ),
-                              onPlayTap: () => unawaited(_playPlaylist(pl)),
-                              onSecondaryTapDown: (details) => unawaited(
-                                _showPlaylistContextMenu(
-                                  pl,
-                                  details.globalPosition,
-                                ),
-                              ),
-                              onLongPressStart: (details) => unawaited(
-                                _showPlaylistContextMenu(
-                                  pl,
-                                  details.globalPosition,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-
-                      const SizedBox(height: 32),
-
-                      // 3. 本地音乐（方案 A：分类胶囊入口 + 单行横向精选预览 <= 10 项）
-                      _buildLocalSection(
-                        context: context,
-                        isNarrow: isNarrow,
-                      ),
                     ]),
+                  ),
+                ),
+                if (!isLoggedIn)
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                    sliver: SliverToBoxAdapter(
+                      child: _EmptyInlineCard(
+                        icon: Icons.cloud_outlined,
+                        title: '登录网易云音乐',
+                        subtitle: '扫码登录后自动呈现每日推荐与个人歌单封面墙',
+                        actionLabel: '前往设置登录',
+                        onAction: () =>
+                            widget.onNavigate(const SettingsRoute()),
+                      ),
+                    ),
+                  )
+                else if (library.playlists.isEmpty &&
+                    library.playlistsLoading)
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                    sliver: _CardGridSkeleton(columns: columns),
+                  )
+                else if (library.playlists.isEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                    sliver: SliverToBoxAdapter(
+                      child: _EmptyInlineCard(
+                        icon: Icons.library_music_outlined,
+                        title: library.playlistsError.isNotEmpty
+                            ? '歌单加载失败'
+                            : '暂无网易云歌单',
+                        subtitle: library.playlistsError.isNotEmpty
+                            ? library.playlistsError
+                            : '你可以新建歌单或稍后刷新',
+                        actionLabel: '重新加载',
+                        onAction: () => unawaited(
+                          library.loadMyPlaylists(refresh: true),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                    sliver: _CoverCardSliverGrid(
+                      columns: columns,
+                      itemCount: library.playlists.length,
+                      itemBuilder: (context, index) {
+                        final pl = library.playlists[index];
+                        return CoverCard(
+                          title: pl.name,
+                          subtitle: '${pl.trackCount} 首',
+                          cover: pl.cover,
+                          badge: pl.isLiked ? '我喜欢' : null,
+                          coverRetryToken: library.playlistsRefreshEpoch,
+                          onTap: () => widget.onNavigate(
+                            NeteasePlaylistDetailRoute(pl),
+                          ),
+                          onPlayTap: () => unawaited(_playPlaylist(pl)),
+                          onSecondaryTapDown: (details) => unawaited(
+                            _showPlaylistContextMenu(
+                              pl,
+                              details.globalPosition,
+                            ),
+                          ),
+                          onLongPressStart: (details) => unawaited(
+                            _showPlaylistContextMenu(
+                              pl,
+                              details.globalPosition,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPad,
+                    32,
+                    horizontalPad,
+                    112,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    // 3. 本地音乐（方案 A：分类胶囊入口 + 单行横向精选预览 <= 10 项）
+                    child: _buildLocalSection(
+                      context: context,
+                      isNarrow: isNarrow,
+                    ),
                   ),
                 ),
               ],
@@ -406,25 +471,13 @@ class _HomePageState extends State<HomePage> {
 
     final albumGroups = localTracks.isEmpty
         ? const <LocalGroup>[]
-        : groupLocalTracks(
-            localTracks,
-            LocalGrouping.album,
-            folderOf: library.localFolderOf,
-          );
+        : library.localGroups(LocalGrouping.album);
     final artistGroups = localTracks.isEmpty
         ? const <LocalGroup>[]
-        : groupLocalTracks(
-            localTracks,
-            LocalGrouping.artist,
-            folderOf: library.localFolderOf,
-          );
+        : library.localGroups(LocalGrouping.artist);
     final folderGroups = localTracks.isEmpty
         ? const <LocalGroup>[]
-        : groupLocalTracks(
-            localTracks,
-            LocalGrouping.folder,
-            folderOf: library.localFolderOf,
-          );
+        : library.localGroups(LocalGrouping.folder);
 
     final defaultLibraryTab = localTracks.isEmpty && localPlaylists.isNotEmpty
         ? LocalLibraryTab.localPlaylists
@@ -574,7 +627,7 @@ class _HomePageState extends State<HomePage> {
 
     Widget previewRail;
     if (localTracks.isNotEmpty) {
-      final featured = _pickFeaturedAlbums(albumGroups);
+      final featured = _featuredAlbums(albumGroups);
       final hasMore = albumGroups.length > HomePage.maxLocalPreviewItems;
       final totalItems = featured.length + (hasMore ? 1 : 0);
 
@@ -1164,8 +1217,8 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-class _CoverCardGrid extends StatelessWidget {
-  const _CoverCardGrid({
+class _CoverCardSliverGrid extends StatelessWidget {
+  const _CoverCardSliverGrid({
     required this.columns,
     required this.itemCount,
     required this.itemBuilder,
@@ -1177,9 +1230,8 @@ class _CoverCardGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
+    return SliverGrid.builder(
+      key: const Key('home-playlist-grid'),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         crossAxisSpacing: 16,
@@ -1304,7 +1356,7 @@ class _CardGridSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return _CoverCardGrid(
+    return _CoverCardSliverGrid(
       columns: columns,
       itemCount: columns,
       itemBuilder: (context, _) => Column(

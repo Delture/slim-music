@@ -55,6 +55,8 @@ struct Index {
     entries: HashMap<String, Entry>,
     #[serde(skip)]
     cached_sorted: Option<SharedLocalTracks>,
+    #[serde(skip)]
+    loaded: bool,
 }
 
 /// 零深拷贝共享本地曲目切片：Tauri IPC 直接按 Arc 序列化，避免每次读取复制数万个堆 String。
@@ -114,21 +116,48 @@ impl Library {
         }
     }
 
+    /// 延迟加载索引：构造时不读 `local_index.json`，首次访问曲库/扫描/裁剪时才解析。
+    /// 供 `SlimCore::open_with_options` 启动路径使用，避免阻塞首屏初始化。
+    pub fn new_lazy(data_dir: &Path, cache_dir: &Path) -> Self {
+        Self {
+            index_path: data_dir.join("local_index.json"),
+            cover_dir: cache_dir.join("local_covers"),
+            index: Mutex::new(Index {
+                version: INDEX_VERSION,
+                entries: HashMap::new(),
+                cached_sorted: None,
+                loaded: false,
+            }),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Index> {
         self.index.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn lock_loaded(&self) -> std::sync::MutexGuard<'_, Index> {
+        let mut idx = self.lock();
+        if !idx.loaded {
+            *idx = Self::read_index(&self.index_path);
+            idx.loaded = true;
+        }
+        idx
+    }
+
     fn read_index(path: &Path) -> Index {
-        std::fs::read(path)
+        let mut idx = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
             // 平滑兼容 v1 与 v2，保护用户既有曲库索引免全量重扫
             .filter(|i| i.version == 1 || i.version == INDEX_VERSION)
-            .unwrap_or(Index {
+            .unwrap_or_else(|| Index {
                 version: INDEX_VERSION,
                 entries: HashMap::new(),
                 cached_sorted: None,
-            })
+                loaded: true,
+            });
+        idx.loaded = true;
+        idx
     }
 
     fn save(&self, idx: &Index) {
@@ -167,12 +196,12 @@ impl Library {
 
     /// 只读缓存（启动时秒开）；命中内存缓存时仅克隆 Arc，零重算零深拷贝。
     pub fn cached(&self) -> SharedLocalTracks {
-        Self::tracks_of(&mut self.lock())
+        Self::tracks_of(&mut self.lock_loaded())
     }
 
     /// 移除已不在配置目录内的曲目条目（设置删目录后立即生效）。
     pub fn prune_outside_folders(&self, folders: &[String]) {
-        let mut idx = self.lock();
+        let mut idx = self.lock_loaded();
         let before = idx.entries.len();
         if folders.is_empty() {
             idx.entries.clear();
@@ -188,39 +217,72 @@ impl Library {
 
     /// 增量扫描：仅解析新增/变化的文件，删除已不存在的条目。
     pub fn scan(&self, folders: &[String]) -> SharedLocalTracks {
-        let mut idx = self.lock();
+        let mut idx = self.lock_loaded();
         self.scan_into(&mut idx, folders);
         Self::tracks_of(&mut idx)
     }
 
     fn scan_into(&self, idx: &mut Index, folders: &[String]) {
-        let old = std::mem::take(&mut idx.entries);
+        let prev_sorted = idx.cached_sorted.take();
+        let version_changed = idx.version != INDEX_VERSION;
         idx.version = INDEX_VERSION;
-        idx.cached_sorted = None;
-        let mut seen = HashSet::new();
+        idx.loaded = true;
+        let mut old = std::mem::take(&mut idx.entries);
+        let mut seen = HashSet::with_capacity(old.len());
+        let mut changed = false;
+        let mut has_uncovered = false;
         for path in walk_audio(folders) {
             if !seen.insert(path.clone()) {
                 continue;
             }
             let p = Path::new(&path);
             let (mtime, size) = file_stat(p);
-            let e = match old.get(&path) {
-                Some(e) if e.mtime == mtime && e.size == size => e.clone(),
-                _ => {
-                    let enriched = enrich_one(read_track(p, mtime));
-                    Entry {
-                        mtime,
-                        size,
-                        track: enriched.track,
-                        cover_done: false,
-                        search_key: enriched.search_key,
-                        sort_key: enriched.sort_key,
-                        artist_keys: enriched.artist_keys,
+            match old.remove(&path) {
+                Some(e) if e.mtime == mtime && e.size == size => {
+                    if !e.cover_done {
+                        has_uncovered = true;
                     }
+                    idx.entries.insert(path, e);
                 }
-            };
-            idx.entries.insert(path, e);
+                _ => {
+                    changed = true;
+                    let enriched = enrich_one(read_track(p, mtime));
+                    idx.entries.insert(
+                        path,
+                        Entry {
+                            mtime,
+                            size,
+                            track: enriched.track,
+                            cover_done: false,
+                            search_key: enriched.search_key,
+                            sort_key: enriched.sort_key,
+                            artist_keys: enriched.artist_keys,
+                        },
+                    );
+                }
+            }
         }
+        if !old.is_empty() {
+            changed = true;
+        }
+        if !changed {
+            if !has_uncovered {
+                // 曲库无变化且封面均已处理：复用已排序切片，跳过封面检查与写盘。
+                idx.cached_sorted = prev_sorted;
+                if version_changed {
+                    self.save(idx);
+                }
+                return;
+            }
+            // 有旧索引条目待补封面：仅需补封面，目录本身未变化。
+            idx.cached_sorted = None;
+            let covers_changed = self.fill_covers(idx);
+            if covers_changed || version_changed {
+                self.save(idx);
+            }
+            return;
+        }
+        idx.cached_sorted = None;
         self.fill_covers(idx);
         self.save(idx);
     }
@@ -228,7 +290,7 @@ impl Library {
     /// 根据一批文件系统事件做增量更新，避免整库重扫。
     /// 事件过多（例如一次拷入大量文件）时退回增量全扫（仍按 mtime 跳过未变文件）。
     pub fn apply_paths(&self, folders: &[String], paths: &[PathBuf]) -> ApplyResult {
-        let mut idx = self.lock();
+        let mut idx = self.lock_loaded();
         let mut result = ApplyResult::default();
         if folders.is_empty() {
             if !idx.entries.is_empty() {
@@ -316,42 +378,90 @@ impl Library {
         }
     }
 
-    /// 封面：按专辑键去重；缺失时读一次内嵌图片或同目录 cover.jpg，缩放成两种尺寸。
-    fn fill_covers(&self, idx: &mut Index) {
+    /// 封面：按专辑键去重；同一专辑只探测一次，同目录共享文件夹封面读取。
+    fn fill_covers(&self, idx: &mut Index) -> bool {
         let _ = std::fs::create_dir_all(&self.cover_dir);
-        // 专辑键 -> 结果（Some(path) 有图 / None 无图）
-        let mut done: HashMap<String, Option<String>> = HashMap::new();
+        // 专辑键 -> 本次扫描已确认的封面结果（Some(path) 有图 / None 无图）
+        let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+        // 专辑键 -> 磁盘缓存双文件是否同时存在（每键最多 stat 一次）
+        let mut disk_checked: HashMap<String, bool> = HashMap::new();
+        // 目录 -> 文件夹封面字节（每目录最多 read_dir + read 一次）
+        let mut folder_covers: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
         let mut paths: Vec<String> = idx.entries.keys().cloned().collect();
         paths.sort();
+        let mut any_changed = false;
         for path in paths {
-            let e = idx.entries.get(&path).unwrap();
-            let key = cover_key(&e.track, &path);
-            let big = self.cover_dir.join(format!("{key}.jpg"));
-            let small = self.cover_dir.join(format!("{key}_s.jpg"));
-            let has_both = big.is_file() && small.is_file();
-            if e.cover_done && (e.track.cover.is_none() || has_both) {
-                if let Some(c) = &e.track.cover {
-                    done.entry(key).or_insert_with(|| Some(c.clone()));
+            let key = {
+                let e = idx.entries.get(&path).unwrap();
+                cover_key(&e.track, &path)
+            };
+            if let Some(res) = resolved.get(&key).cloned() {
+                let e = idx.entries.get_mut(&path).unwrap();
+                if !e.cover_done || e.track.cover != res {
+                    e.track.cover = res;
+                    e.cover_done = true;
+                    any_changed = true;
                 }
                 continue;
             }
-            let res = if let Some(r) = done.get(&key) {
-                r.clone()
-            } else if has_both {
-                Some(big.to_string_lossy().to_string())
-            } else {
-                let r = load_cover_bytes(Path::new(&path))
-                    .and_then(|b| write_cover(&b, &self.cover_dir, &key));
-                r.map(|p| p.to_string_lossy().to_string())
+            let (cover_done, existing_cover) = {
+                let e = idx.entries.get(&path).unwrap();
+                (e.cover_done, e.track.cover.clone())
             };
-            // 只记录“有图”，无图的专辑里其他文件仍可能各自带图
-            if res.is_some() {
-                done.insert(key, res.clone());
+            if cover_done {
+                if let Some(c) = existing_cover {
+                    let big = self.cover_dir.join(format!("{key}.jpg"));
+                    let small = self.cover_dir.join(format!("{key}_s.jpg"));
+                    let has_both = *disk_checked
+                        .entry(key.clone())
+                        .or_insert_with(|| big.is_file() && small.is_file());
+                    if has_both {
+                        resolved.insert(key, Some(c));
+                        continue;
+                    }
+                } else {
+                    // 已尝试过且无封面：跳过重试（不额外 stat / Probe::open / read_dir）
+                    continue;
+                }
             }
+            let res = if let Some(hit) = resolved.get(&key) {
+                hit.clone()
+            } else {
+                let big = self.cover_dir.join(format!("{key}.jpg"));
+                let small = self.cover_dir.join(format!("{key}_s.jpg"));
+                let has_both = *disk_checked
+                    .entry(key.clone())
+                    .or_insert_with(|| big.is_file() && small.is_file());
+                let res = if has_both {
+                    Some(big.to_string_lossy().to_string())
+                } else {
+                    let p = Path::new(&path);
+                    let bytes = match probe_embedded_cover(p) {
+                        Some(b) => Some(b),
+                        None => match p.parent() {
+                            Some(dir) => folder_covers
+                                .entry(dir.to_path_buf())
+                                .or_insert_with(|| load_folder_cover_bytes(dir))
+                                .clone(),
+                            None => None,
+                        },
+                    };
+                    bytes
+                        .and_then(|b| write_cover(&b, &self.cover_dir, &key))
+                        .map(|p| p.to_string_lossy().to_string())
+                };
+                resolved.insert(key.clone(), res.clone());
+                res
+            };
             let e = idx.entries.get_mut(&path).unwrap();
+            let changed = !e.cover_done || e.track.cover != res;
             e.track.cover = res;
             e.cover_done = true;
+            if changed {
+                any_changed = true;
+            }
         }
+        any_changed
     }
 }
 
@@ -542,26 +652,32 @@ pub(crate) fn fnv(s: &str) -> u64 {
     h
 }
 
-fn load_cover_bytes(p: &Path) -> Option<Vec<u8>> {
+fn probe_embedded_cover(p: &Path) -> Option<Vec<u8>> {
     let opts = ParseOptions::new().read_properties(false).read_cover_art(true);
-    if let Ok(tagged) = Probe::open(p).and_then(|pr| pr.options(opts).read()) {
-        for tag in tagged.tags() {
-            let pics = tag.pictures();
-            let pick = pics
-                .iter()
-                .find(|x| x.pic_type() == lofty::picture::PictureType::CoverFront)
-                .or_else(|| pics.first());
-            if let Some(pic) = pick {
-                return Some(pic.data().to_vec());
-            }
+    let tagged = Probe::open(p).and_then(|pr| pr.options(opts).read()).ok()?;
+    for tag in tagged.tags() {
+        let pics = tag.pictures();
+        let pick = pics
+            .iter()
+            .find(|x| x.pic_type() == lofty::picture::PictureType::CoverFront)
+            .or_else(|| pics.first());
+        if let Some(pic) = pick {
+            return Some(pic.data().to_vec());
         }
     }
-    let dir = p.parent()?;
+    None
+}
+
+fn load_folder_cover_bytes(dir: &Path) -> Option<Vec<u8>> {
     let rd = std::fs::read_dir(dir).ok()?;
     let mut best: Option<(usize, PathBuf)> = None;
     for e in rd.flatten() {
         let fp = e.path();
-        let ext = fp.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = fp
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp") {
             continue;
         }
@@ -1268,6 +1384,88 @@ mod tests {
         let r = lib.apply_paths(&folders, &[song.clone()]);
         assert!(r.library_changed);
         assert!(lib.cached().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unchanged_scan_skips_rewrite_and_preserves_index_file() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("slim-local-unchanged-{stamp}"));
+        let music = root.join("music");
+        let data = root.join("data");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(music.join("周杰伦 - 晴天.mp3"), b"not real mp3").unwrap();
+        let folders = [music.to_string_lossy().to_string()];
+        let lib = Library::new(&data, &cache);
+        assert_eq!(lib.scan(&folders).len(), 1);
+
+        let index_path = data.join("local_index.json");
+        let first_bytes = std::fs::read(&index_path).unwrap();
+        let first_mtime = std::fs::metadata(&index_path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let again = lib.scan(&folders);
+        assert_eq!(again.len(), 1);
+        assert_eq!(std::fs::read(&index_path).unwrap(), first_bytes);
+        assert_eq!(
+            std::fs::metadata(&index_path).unwrap().modified().unwrap(),
+            first_mtime,
+            "无变化扫描不应重写 local_index.json"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_groups_same_album_cover_and_marks_coverless_done() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("slim-local-cover-{stamp}"));
+        let music = root.join("music");
+        let data = root.join("data");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        for name in ["01 - a.mp3", "02 - b.mp3", "03 - c.mp3"] {
+            std::fs::write(music.join(name), b"not real mp3").unwrap();
+        }
+        // 放一张合法 PNG 作为文件夹封面，验证三首歌共享同专辑封面且全部标记 cover_done
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 80, 40]));
+        img.save(music.join("cover.png")).unwrap();
+
+        let folders = [music.to_string_lossy().to_string()];
+        let lib = Library::new_lazy(&data, &cache);
+        let tracks = lib.scan(&folders);
+        assert_eq!(tracks.len(), 3);
+        let covers: Vec<&str> = tracks
+            .iter()
+            .filter_map(|t| t.track.cover.as_deref())
+            .collect();
+        assert_eq!(covers.len(), 3, "同目录三首歌都应命中文件夹封面");
+        assert!(covers.iter().all(|c| *c == covers[0]), "同专辑应共享同一缓存封面");
+        assert!(Path::new(covers[0]).is_file());
+
+        // 无变化复查：不应因缺封面反复重试或写盘
+        let mtime = std::fs::metadata(data.join("local_index.json"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let again = lib.scan(&folders);
+        assert_eq!(again.len(), 3);
+        assert_eq!(
+            std::fs::metadata(data.join("local_index.json"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            mtime
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

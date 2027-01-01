@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 /// 轻量纯 Dart 二维码 SVG 渲染器：
 /// 直接解析 `slim-core` 中 `qrcode` crate 输出的标准 `<svg>`（`viewBox` + `<path>`/`<rect>`），
 /// 零额外依赖即可矢量绘制清晰锐利的登录二维码。
-class QrSvgView extends StatelessWidget {
+class QrSvgView extends StatefulWidget {
   const QrSvgView({
     super.key,
     required this.svg,
@@ -14,11 +14,32 @@ class QrSvgView extends StatelessWidget {
   final double size;
 
   @override
+  State<QrSvgView> createState() => _QrSvgViewState();
+}
+
+class _QrSvgViewState extends State<QrSvgView> {
+  _ParsedQrSvg? _parsed;
+
+  @override
+  void initState() {
+    super.initState();
+    _parsed = _ParsedQrSvg.parse(widget.svg);
+  }
+
+  @override
+  void didUpdateWidget(covariant QrSvgView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.svg != widget.svg) {
+      _parsed = _ParsedQrSvg.parse(widget.svg);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final parsed = _ParsedQrSvg.parse(svg);
+    final parsed = _parsed;
     return Container(
-      width: size,
-      height: size,
+      width: widget.size,
+      height: widget.size,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -33,7 +54,7 @@ class QrSvgView extends StatelessWidget {
               ),
             )
           : CustomPaint(
-              size: Size.square(size - 20),
+              size: Size.square(widget.size - 20),
               painter: _QrSvgPainter(parsed),
             ),
     );

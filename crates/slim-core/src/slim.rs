@@ -51,7 +51,7 @@ struct LocalService {
 impl LocalService {
     fn new(data_dir: &Path, cache_dir: &Path, folders: Vec<String>) -> Self {
         Self {
-            library: Library::new(data_dir, cache_dir),
+            library: Library::new_lazy(data_dir, cache_dir),
             gate: StdMutex::new(LocalGate { folders }),
         }
     }
@@ -87,17 +87,41 @@ impl LocalService {
 struct CoreInner {
     // 必须保持为首字段：析构时最先停止监听器并 join 工作线程。
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    watcher: Option<FolderWatcher>,
+    watcher: StdMutex<Option<FolderWatcher>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    watch_enabled: bool,
     paths: AppPaths,
     store: Store,
     cache: NetCache,
-    local_pls: LocalPlaylistStore,
+    local_pls: std::sync::OnceLock<LocalPlaylistStore>,
     local: Arc<LocalService>,
     cookie: StdMutex<Option<String>>,
+    profile_cache: StdMutex<Option<(String, Profile)>>,
     settings: StdMutex<Settings>,
     save_settings_lock: StdMutex<()>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     updates: tokio::sync::broadcast::Sender<ApplyResult>,
+}
+
+const DAILY_CACHE_TTL_SECS: u64 = 6 * 3600;
+
+/// 不可逆的账号隔离缓存键（SipHash + FNV）：不暴露原始 cookie，也不落日志。
+fn cookie_hash_hex(cookie: Option<&str>) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut sip = DefaultHasher::new();
+    let fnv_val = match cookie {
+        Some(c) => {
+            1u8.hash(&mut sip);
+            c.hash(&mut sip);
+            local::fnv(c)
+        }
+        None => {
+            0u8.hash(&mut sip);
+            0u64
+        }
+    };
+    format!("{:016x}{:016x}", sip.finish(), fnv_val)
 }
 
 #[derive(Clone)]
@@ -123,8 +147,9 @@ impl SlimCore {
     pub fn open_with_options(paths: AppPaths, options: CoreOptions) -> CoreResult<Self> {
         paths.ensure_base_dirs()?;
         let store = Store::new(paths.data_dir().to_path_buf());
-        let local_pls = LocalPlaylistStore::new(paths.data_dir().to_path_buf());
-        let cache = NetCache::new(paths.cache_base_dir().to_path_buf());
+        // 轻量启动：local_playlists.json / 音频缓存目录索引 / local_index.json / 递归目录监听
+        // 均延后到首次实际使用，避免阻塞 sessionController.init() 与首屏渲染。
+        let cache = NetCache::new_deferred(paths.cache_base_dir().to_path_buf());
         let settings = store.load_settings();
         let cookie = store.load_cookie();
         let local = Arc::new(LocalService::new(
@@ -139,38 +164,21 @@ impl SlimCore {
             tx
         };
 
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let watcher = if options.watch_local_folders {
-            let watch_folders = settings.local_folders.clone();
-            let watch_local = Arc::clone(&local);
-            let watch_updates = updates.clone();
-            match FolderWatcher::start(&watch_folders, move |paths| {
-                let result = watch_local.apply_watched_paths(&paths);
-                send_library_update(&watch_updates, result);
-            }) {
-                Ok(watcher) => Some(watcher),
-                Err(err) => {
-                    // 监听不可用不阻断核心启动，仅记录原因。
-                    eprintln!("本地文件夹监听启动失败: {err}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let _ = options;
 
         let inner = CoreInner {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            watcher,
+            watcher: StdMutex::new(None),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            watch_enabled: options.watch_local_folders,
             paths,
             store,
             cache,
-            local_pls,
+            local_pls: std::sync::OnceLock::new(),
             local,
             cookie: StdMutex::new(cookie),
+            profile_cache: StdMutex::new(None),
             settings: StdMutex::new(settings),
             save_settings_lock: StdMutex::new(()),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -179,6 +187,36 @@ impl SlimCore {
         Ok(Self {
             inner: Arc::new(inner),
         })
+    }
+
+    fn local_playlists_store(&self) -> &LocalPlaylistStore {
+        self.inner.local_pls.get_or_init(|| {
+            LocalPlaylistStore::new(self.inner.paths.data_dir().to_path_buf())
+        })
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn ensure_watcher(&self) {
+        if !self.inner.watch_enabled {
+            return;
+        }
+        let mut guard = self.inner.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return;
+        }
+        let watch_folders = self.settings_snapshot().local_folders;
+        let watch_local = Arc::clone(&self.inner.local);
+        let watch_updates = self.inner.updates.clone();
+        match FolderWatcher::start(&watch_folders, move |paths| {
+            let result = watch_local.apply_watched_paths(&paths);
+            send_library_update(&watch_updates, result);
+        }) {
+            Ok(watcher) => *guard = Some(watcher),
+            Err(err) => {
+                // 监听不可用不阻断核心启动，仅记录原因。
+                eprintln!("本地文件夹监听启动失败: {err}");
+            }
+        }
     }
 
     pub fn paths(&self) -> &AppPaths {
@@ -195,6 +233,7 @@ impl SlimCore {
 
     fn set_cookie(&self, value: Option<String>) {
         *self.inner.cookie.lock().unwrap_or_else(|e| e.into_inner()) = value;
+        *self.inner.profile_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn settings_snapshot(&self) -> Settings {
@@ -227,14 +266,70 @@ impl SlimCore {
         Ok(())
     }
 
+    async fn cached_profile(&self, cookie: &Option<String>) -> CoreResult<Option<Profile>> {
+        let Some(c) = cookie.as_deref() else {
+            return Ok(None);
+        };
+        let key = cookie_hash_hex(Some(c));
+        {
+            let guard = self
+                .inner
+                .profile_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_key, profile)) = guard.as_ref() {
+                if *cached_key == key {
+                    return Ok(Some(profile.clone()));
+                }
+            }
+        }
+        let profile = ncm::profile(cookie).await?;
+        if let Some(ref p) = profile {
+            let mut guard = self
+                .inner
+                .profile_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some((key, p.clone()));
+        }
+        Ok(profile)
+    }
+
     pub async fn profile(&self) -> CoreResult<Option<Profile>> {
         let c = self.cookie();
-        ncm::profile(&c).await
+        self.cached_profile(&c).await
     }
 
     pub async fn daily_recommend(&self) -> CoreResult<Vec<Track>> {
         let c = self.cookie();
-        ncm::daily(&c).await
+        let enabled = self.settings_snapshot().cache_enabled;
+        let key = format!("daily_{}", cookie_hash_hex(c.as_deref()));
+        let cached = if enabled {
+            self.inner
+                .cache
+                .read_json::<Vec<Track>>(&key)
+                .filter(|hit| !hit.data.is_empty())
+        } else {
+            None
+        };
+        if let Some(ref hit) = cached {
+            if hit.age_secs < DAILY_CACHE_TTL_SECS {
+                return Ok(hit.data.clone());
+            }
+        }
+        match ncm::daily(&c).await {
+            Ok(tracks) if !tracks.is_empty() => {
+                if enabled {
+                    let _ = self.inner.cache.write_json(&key, &tracks);
+                }
+                Ok(tracks)
+            }
+            Ok(tracks) => Ok(cached.map(|h| h.data).unwrap_or(tracks)),
+            Err(err) => match cached {
+                Some(hit) => Ok(hit.data),
+                None => Err(err),
+            },
+        }
     }
 
     pub async fn search(&self, keywords: String, offset: u32) -> CoreResult<Vec<Track>> {
@@ -244,7 +339,7 @@ impl SlimCore {
 
     pub async fn liked_ids(&self) -> CoreResult<Vec<i64>> {
         let c = self.cookie();
-        let p = ncm::profile(&c).await?.ok_or("请先登录")?;
+        let p = self.cached_profile(&c).await?.ok_or("请先登录")?;
         ncm::liked_ids(&c, p.user_id).await
     }
 
@@ -278,7 +373,7 @@ impl SlimCore {
             }
         }
         let c = self.cookie();
-        let p = ncm::profile(&c).await?.ok_or("请先登录")?;
+        let p = self.cached_profile(&c).await?.ok_or("请先登录")?;
         match ncm::user_playlists(&c, p.user_id).await {
             Ok(list) => {
                 if enabled {
@@ -320,7 +415,7 @@ impl SlimCore {
         let fetched = if liked {
             let uid = match uid.filter(|u| *u > 0) {
                 Some(u) => u,
-                None => match ncm::profile(&c).await {
+                None => match self.cached_profile(&c).await {
                     Ok(Some(p)) if p.user_id > 0 => p.user_id,
                     _ => 0,
                 },
@@ -503,8 +598,12 @@ impl SlimCore {
         if folders_changed {
             self.inner.local.replace_folders(folders.clone());
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if let Some(watcher) = &self.inner.watcher {
-                watcher.set_folders(&folders);
+            {
+                self.ensure_watcher();
+                let guard = self.inner.watcher.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(watcher) = guard.as_ref() {
+                    watcher.set_folders(&folders);
+                }
             }
         }
         Ok(())
@@ -533,6 +632,8 @@ impl SlimCore {
     // ==================== 本地曲库 ====================
 
     pub fn scan_local(&self) -> SharedLocalTracks {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.ensure_watcher();
         self.inner.local.scan()
     }
 
@@ -547,23 +648,23 @@ impl SlimCore {
     // ==================== 本地歌单 ====================
 
     pub fn local_playlists_list(&self) -> SharedLocalPlaylists {
-        self.inner.local_pls.list()
+        self.local_playlists_store().list()
     }
 
     pub fn local_playlist_create(&self, name: String) -> CoreResult<LocalPlaylist> {
-        self.inner.local_pls.create(name)
+        self.local_playlists_store().create(name)
     }
 
     pub fn local_playlist_rename(&self, id: String, name: String) -> CoreResult<LocalPlaylist> {
-        self.inner.local_pls.rename(&id, name)
+        self.local_playlists_store().rename(&id, name)
     }
 
     pub fn local_playlist_delete(&self, id: String) -> CoreResult<()> {
-        self.inner.local_pls.delete(&id)
+        self.local_playlists_store().delete(&id)
     }
 
     pub fn local_playlist_add_track(&self, id: String, track: Track) -> CoreResult<LocalPlaylist> {
-        self.inner.local_pls.add_track(&id, track)
+        self.local_playlists_store().add_track(&id, track)
     }
 
     pub fn local_playlist_remove_track(
@@ -572,7 +673,8 @@ impl SlimCore {
         track_id: String,
         index: Option<usize>,
     ) -> CoreResult<LocalPlaylist> {
-        self.inner.local_pls.remove_track(&id, &track_id, index)
+        self.local_playlists_store()
+            .remove_track(&id, &track_id, index)
     }
 
     pub fn local_playlist_move_track(
@@ -581,7 +683,7 @@ impl SlimCore {
         from: usize,
         to: usize,
     ) -> CoreResult<LocalPlaylist> {
-        self.inner.local_pls.move_track(&id, from, to)
+        self.local_playlists_store().move_track(&id, from, to)
     }
 
     // ==================== 本地歌词文件 ====================
@@ -608,6 +710,7 @@ impl SlimCore {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn subscribe_library_updates(&self) -> tokio::sync::broadcast::Receiver<ApplyResult> {
+        self.ensure_watcher();
         self.inner.updates.subscribe()
     }
 
@@ -725,5 +828,90 @@ mod tests {
         assert!(received.library_changed);
         assert_eq!(core.local_cached().len(), 1);
         assert_eq!(core.local_cached()[0].track.title, "夜曲");
+    }
+
+    #[tokio::test]
+    async fn open_with_options_defers_heavy_io_and_isolates_caches() {
+        let tmp = TestDir::new("lazy-open");
+        let paths = AppPaths::desktop(tmp.path.join("data"));
+        std::fs::create_dir_all(paths.data_dir()).unwrap();
+        std::fs::write(
+            paths.local_playlists_file(),
+            r#"{"playlists":[{"id":"lazy-1","name":"懒加载歌单","updatedAt":1,"tracks":[]}]}"#,
+        )
+        .unwrap();
+        let audio_dir = paths.net_cache_dir().join("audio");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let part = audio_dir.join("42_hires.flac.1.2.part");
+        std::fs::write(&part, b"fLaC....trailing").unwrap();
+
+        let core = SlimCore::open_with_options(
+            paths,
+            CoreOptions {
+                watch_local_folders: true,
+            },
+        )
+        .expect("延迟初始化打开核心失败");
+
+        // 1) 启动不读本地歌单 / 不扫音频目录 / 不启动监听
+        assert!(core.inner.local_pls.get().is_none(), "本地歌单应在首次访问时再加载");
+        assert!(part.exists(), "音频目录延迟初始化，不应在 open 时扫目录清理 .part");
+        assert!(
+            core.inner.watcher.lock().unwrap().is_none(),
+            "目录监听应延后到首次扫描或订阅时启动"
+        );
+
+        // 按需访问后结果正确
+        let pls = core.local_playlists_list();
+        assert_eq!(pls.len(), 1);
+        assert_eq!(pls[0].name, "懒加载歌单");
+        assert!(core.inner.local_pls.get().is_some());
+        let mut updates = core.subscribe_library_updates();
+        assert!(core.inner.watcher.lock().unwrap().is_some());
+        assert!(matches!(
+            updates.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert!(core.inner.cache.audio_cached_path(42, "hires").is_none());
+        assert!(!part.exists(), "首次音频缓存操作应完成延迟初始化并清理 .part");
+
+        // 2) cookie 哈希不可逆、不含原文；每日推荐缓存按账号隔离且新鲜时离线直接命中
+        let secret = "MUSIC_U=secret_cookie_value_123";
+        let hash_a = cookie_hash_hex(Some(secret));
+        let hash_b = cookie_hash_hex(Some("MUSIC_U=another_user_456"));
+        let hash_anon = cookie_hash_hex(None);
+        assert_ne!(hash_a, hash_b);
+        assert_ne!(hash_a, hash_anon);
+        assert!(!hash_a.contains("MUSIC_U") && !hash_a.contains("secret"));
+
+        core.set_cookie(Some(secret.to_string()));
+        let daily_key = format!("daily_{hash_a}");
+        let cached_tracks = vec![Track {
+            id: "ncm:1".into(),
+            title: "缓存今日推荐".into(),
+            ..Default::default()
+        }];
+        core.inner.cache.write_json(&daily_key, &cached_tracks).unwrap();
+        let got = core.daily_recommend().await.expect("新鲜缓存应离线命中");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].title, "缓存今日推荐");
+        assert!(!daily_key.contains("secret"));
+
+        // 3) 会话内 profile 缓存与 cookie 变更失效
+        let profile = Profile {
+            user_id: 99,
+            nickname: "测试用户".into(),
+            avatar: None,
+        };
+        *core.inner.profile_cache.lock().unwrap() = Some((hash_a.clone(), profile.clone()));
+        let hit = core
+            .cached_profile(&Some(secret.to_string()))
+            .await
+            .expect("命中缓存 profile 不应访问网络")
+            .expect("应返回缓存 profile");
+        assert_eq!(hit.user_id, 99);
+        assert_eq!(hit.nickname, "测试用户");
+        core.set_cookie(None);
+        assert!(core.inner.profile_cache.lock().unwrap().is_none());
     }
 }

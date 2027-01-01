@@ -9,6 +9,7 @@ import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/theme/slim_theme.dart';
 import 'package:slim_music/src/ui/pages/home_page.dart';
+import 'package:slim_music/src/ui/widgets/cover_card.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
@@ -555,6 +556,92 @@ void main() {
       await tester.pumpAndSettle();
       expect(runtime.session.settings.audioCacheMaxMb, 5120);
 
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+  });
+
+  group('首屏与滚动性能回归', () {
+    testWidgets('首页歌单墙使用惰性 SliverGrid，不构建屏外卡片且无 shrinkWrap GridView', (
+      tester,
+    ) async {
+      _setViewport(tester, const Size(800, 600));
+      final core = _Phase4CoreApi()
+        ..mockProfile = const Profile(userId: 1, nickname: '听歌人');
+      final libraryCore = FakeLibraryCoreApi()
+        ..myPlaylists = [
+          for (var i = 1; i <= 60; i++)
+            Playlist(
+              id: i,
+              name: '歌单 ${i.toString().padLeft(2, '0')}',
+              trackCount: i,
+              isLiked: false,
+              owned: true,
+              subscribed: false,
+              creatorId: 1,
+            ),
+        ];
+
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: libraryCore,
+      );
+
+      final scroll = find.byType(CustomScrollView);
+      expect(scroll, findsOneWidget);
+      expect(find.byKey(const Key('home-playlist-grid')), findsOneWidget);
+      expect(find.byType(GridView), findsNothing);
+
+      final builtCount = tester.widgetList(find.byType(CoverCard)).length;
+      expect(builtCount, greaterThan(0));
+      expect(builtCount, lessThan(60));
+
+      await tester.drag(scroll.first, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(tester.widgetList(find.byType(CoverCard)).length, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('首页首屏滚动内容叠加 MediaQuery.padding.top 以避让悬浮顶栏', (
+      tester,
+    ) async {
+      _setViewport(tester, const Size(800, 700));
+      final core = _Phase4CoreApi();
+      final libraryCore = FakeLibraryCoreApi();
+      final runtime = await AppRuntime.create(
+        core: core,
+        libraryCore: libraryCore,
+        audioBackend: FakeAudioBackend(),
+        awaitRestore: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSlimTheme(
+            brightness: Brightness.dark,
+            accent: AccentId.terracotta,
+          ),
+          darkTheme: buildSlimTheme(
+            brightness: Brightness.dark,
+            accent: AccentId.terracotta,
+          ),
+          themeMode: ThemeMode.dark,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(padding: const EdgeInsets.only(top: 52)),
+            child: child!,
+          ),
+          home: HomePage(runtime: runtime, onNavigate: (_) {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final headerTop = tester.getTopLeft(find.text('网易云歌单')).dy;
+      expect(headerTop, greaterThanOrEqualTo(60.0));
+      expect(headerTop, lessThan(80.0));
       expect(tester.takeException(), isNull);
       await _dispose(tester, runtime);
     });

@@ -114,12 +114,14 @@ struct AudioEntry {
 struct AudioIndex {
     dir_mtime: Option<SystemTime>,
     by_id: HashMap<i64, Vec<AudioEntry>>,
+    total_bytes: u64,
 }
 
 struct LruState {
     map: HashMap<String, u64>,
     dirty: bool,
     last_flush_ms: u64,
+    loaded: bool,
 }
 
 #[derive(Clone)]
@@ -132,6 +134,8 @@ pub struct NetCache {
     audio_index: Arc<StdMutex<AudioIndex>>,
     /// 文件名 → 最近访问毫秒（不依赖文件系统 atime，Windows / noatime 也可靠），延迟批量刷盘。
     lru: Arc<StdMutex<LruState>>,
+    /// 按需初始化（清理 .part / 读 .lru.json / 建索引）的一次性栅栏。
+    init_once: Arc<OnceLock<()>>,
 }
 
 impl NetCache {
@@ -140,26 +144,58 @@ impl NetCache {
     /// 桌面端传入应用数据目录；移动端传入系统缓存目录（`AppPaths::cache_base_dir()`）。
     /// 不要传入 `AppPaths::net_cache_dir()`，避免产生 `cache/cache` 双重前缀。
     pub fn new(cache_base_dir: PathBuf) -> Self {
+        let cache = Self::create(cache_base_dir, true);
+        cache.ensure_initialized();
+        cache
+    }
+
+    /// 轻量构造：仅创建 `meta/` 与 `audio/` 目录，不扫描音频目录、不读 `.lru.json`、不清 `.part`。
+    /// 首次音频缓存访问或额度裁剪时再按需初始化，避免阻塞核心启动。
+    pub(crate) fn new_deferred(cache_base_dir: PathBuf) -> Self {
+        Self::create(cache_base_dir, false)
+    }
+
+    fn create(cache_base_dir: PathBuf, eager_lru: bool) -> Self {
         let root = cache_base_dir.join("cache");
         let _ = fs::create_dir_all(root.join("meta"));
         let _ = fs::create_dir_all(root.join("audio"));
-        let cache = Self {
-            root: root.clone(),
+        let lru_map = if eager_lru {
+            load_lru_file(&root.join("audio").join(".lru.json"))
+        } else {
+            HashMap::new()
+        };
+        Self {
+            root,
             slots: Arc::new(StdMutex::new(HashMap::new())),
             commit_lock: Arc::new(StdMutex::new(0)),
             audio_index: Arc::new(StdMutex::new(AudioIndex {
                 dir_mtime: None,
                 by_id: HashMap::new(),
+                total_bytes: 0,
             })),
             lru: Arc::new(StdMutex::new(LruState {
-                map: load_lru_file(&root.join("audio").join(".lru.json")),
+                map: lru_map,
                 dirty: false,
                 last_flush_ms: now_millis(),
+                loaded: eager_lru,
             })),
-        };
-        cache.purge_partial_downloads();
-        cache.rebuild_audio_index();
-        cache
+            init_once: Arc::new(OnceLock::new()),
+        }
+    }
+
+    fn ensure_initialized(&self) {
+        self.init_once.get_or_init(|| {
+            let _commit = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+            {
+                let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
+                if !lru.loaded {
+                    lru.map = load_lru_file(&self.audio_dir().join(".lru.json"));
+                    lru.loaded = true;
+                }
+            }
+            self.purge_partial_downloads();
+            self.rebuild_audio_index();
+        });
     }
 
     fn dir_mtime(&self) -> Option<SystemTime> {
@@ -170,20 +206,29 @@ impl NetCache {
         let dir = self.audio_dir();
         let mtime = self.dir_mtime();
         let mut by_id: HashMap<i64, Vec<AudioEntry>> = HashMap::new();
+        let mut total_bytes = 0u64;
         if let Ok(rd) = fs::read_dir(&dir) {
             for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if name.ends_with(".part") || name == ".lru.json" {
+                let path = e.path();
+                if !is_cached_audio(&path) {
                     continue;
                 }
+                let name = e.file_name().to_string_lossy().to_string();
+                let Ok(meta) = e.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let size = meta.len();
+                total_bytes = total_bytes.saturating_add(size);
                 let Some((id, rank)) = parse_any_audio_filename(&name) else {
                     continue;
                 };
-                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
                 by_id.entry(id).or_default().push(AudioEntry {
                     rank,
                     name,
-                    path: e.path(),
+                    path,
                     size,
                     validated: false,
                 });
@@ -195,16 +240,24 @@ impl NetCache {
         let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
         idx.dir_mtime = mtime;
         idx.by_id = by_id;
+        idx.total_bytes = total_bytes;
     }
 
     fn index_upsert(&self, id: i64, rank: usize, name: String, path: PathBuf, size: u64, validated: bool) {
         let mtime = self.dir_mtime();
         let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
-        let list = idx.by_id.entry(id).or_default();
+        let AudioIndex {
+            by_id,
+            total_bytes,
+            ..
+        } = &mut *idx;
+        let list = by_id.entry(id).or_default();
         if let Some(existing) = list.iter_mut().find(|e| e.name == name) {
+            *total_bytes = total_bytes.saturating_sub(existing.size).saturating_add(size);
             existing.size = size;
             existing.validated = validated;
         } else {
+            *total_bytes = total_bytes.saturating_add(size);
             list.push(AudioEntry {
                 rank,
                 name,
@@ -223,12 +276,23 @@ impl NetCache {
         }
         let mtime = self.dir_mtime();
         let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
-        for n in names {
-            if let Some((id, _)) = parse_any_audio_filename(n) {
-                if let Some(list) = idx.by_id.get_mut(&id) {
-                    list.retain(|e| e.name != *n);
-                    if list.is_empty() {
-                        idx.by_id.remove(&id);
+        {
+            let AudioIndex {
+                by_id,
+                total_bytes,
+                ..
+            } = &mut *idx;
+            for n in names {
+                if let Some((id, _)) = parse_any_audio_filename(n) {
+                    if let Some(list) = by_id.get_mut(&id) {
+                        if let Some(pos) = list.iter().position(|e| e.name == *n) {
+                            *total_bytes = total_bytes.saturating_sub(list[pos].size);
+                            list.remove(pos);
+                            let empty = list.is_empty();
+                            if empty {
+                                by_id.remove(&id);
+                            }
+                        }
                     }
                 }
             }
@@ -304,6 +368,7 @@ impl NetCache {
     /// 忽略未下完的 `*.part`；若某候选文件损坏则立即删除并继续尝试下一个合法高音质候选。
     pub fn audio_cached_path(&self, id: i64, quality: &str) -> Option<PathBuf> {
         let min_rank = quality_rank(quality)?;
+        self.ensure_initialized();
         let cur_mtime = self.dir_mtime();
         let need_rebuild = {
             let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,6 +451,7 @@ impl NetCache {
 
     /// 删除该曲目全部音质（刷新播放源时用，避免更高音质的损坏文件被反复命中）。
     pub fn invalidate_song_audio(&self, id: i64) {
+        self.ensure_initialized();
         let _commit = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.bump_gen_for_id(id);
         self.remove_matching(id, None);
@@ -551,7 +617,8 @@ impl NetCache {
             if let Some(rank) = quality_rank(quality) {
                 self.index_upsert(id, rank, dest_name.clone(), dest.clone(), written, true);
             }
-            self.touch_lru(&dest, true);
+            // 正常提交只标脏并按 5s 节流批量落盘，避免每次下载重写整份 .lru.json。
+            self.touch_lru(&dest, false);
         }
         self.enforce_audio_limit_except(max_bytes, Some(&dest_name));
         Ok(dest)
@@ -561,9 +628,37 @@ impl NetCache {
         self.enforce_audio_limit_except(max_bytes, None);
     }
 
+    fn refresh_index_if_dir_changed(&self) {
+        let cur_mtime = self.dir_mtime();
+        let changed = {
+            let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            idx.dir_mtime != cur_mtime
+        };
+        if changed {
+            self.rebuild_audio_index();
+        }
+    }
+
     fn enforce_audio_limit_except(&self, max_bytes: u64, keep_name: Option<&str>) {
         if max_bytes == 0 {
             return;
+        }
+        self.ensure_initialized();
+        self.refresh_index_if_dir_changed();
+        // 快速路径：增量维护的目录总字节数未超限，O(1) 返回，跳过全目录 read_dir + metadata。
+        {
+            let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            if idx.total_bytes <= max_bytes {
+                return;
+            }
+        }
+        let _commit = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.refresh_index_if_dir_changed();
+        {
+            let idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            if idx.total_bytes <= max_bytes {
+                return;
+            }
         }
         let dir = self.audio_dir();
         let lru = self.lru.lock().unwrap_or_else(|e| e.into_inner()).map.clone();
@@ -595,6 +690,10 @@ impl NetCache {
         }
         let mut total: u64 = files.iter().map(|(_, _, n, _)| *n).sum();
         if total <= max_bytes {
+            let mtime = self.dir_mtime();
+            let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+            idx.dir_mtime = mtime;
+            idx.total_bytes = total;
             return;
         }
         files.sort_by_key(|(_, _, _, t)| *t); // oldest first
@@ -614,6 +713,10 @@ impl NetCache {
         drop(lru);
         self.index_remove_names(&removed);
         self.lru_remove_names(&removed);
+        let mtime = self.dir_mtime();
+        let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.dir_mtime = mtime;
+        idx.total_bytes = total;
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -647,12 +750,14 @@ impl NetCache {
         {
             let mut idx = self.audio_index.lock().unwrap_or_else(|e| e.into_inner());
             idx.by_id.clear();
+            idx.total_bytes = 0;
             idx.dir_mtime = self.dir_mtime();
         }
         {
             let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
             lru.map.clear();
             lru.dirty = false;
+            lru.loaded = true;
             lru.last_flush_ms = now_millis();
         }
         Ok(())
@@ -1148,5 +1253,50 @@ mod tests {
             .await
             .unwrap();
         assert!(p.to_string_lossy().contains("20_hires."));
+    }
+
+    #[test]
+    fn deferred_new_purges_part_and_builds_index_lazily() {
+        let t = tempfile_dir::Tmp::new();
+        let audio_dir = t.path.join("cache").join("audio");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let f = audio_dir.join("7_exhigh.mp3");
+        fs::write(&f, fake_mp3(16 * 1024)).unwrap();
+        let part = audio_dir.join("7_exhigh.mp3.123.456.part");
+        fs::write(&part, fake_mp3(16 * 1024)).unwrap();
+
+        let c = NetCache::new_deferred(t.path.clone());
+        assert!(part.exists(), "延迟初始化构造时不应扫描/清理音频目录");
+        assert_eq!(c.audio_cached_path(7, "exhigh"), Some(f));
+        assert!(!part.exists(), "首次音频访问时应清理残留 .part");
+    }
+
+    #[tokio::test]
+    async fn download_under_limit_skips_lru_flush_and_updates_total_bytes() {
+        let (c, _t) = tmp_cache();
+        {
+            let mut lru = c.lru.lock().unwrap();
+            lru.last_flush_ms = now_millis();
+        }
+        let url = serve_bytes("200 OK", "audio/mpeg", fake_mp3(16 * 1024), "");
+        let p = c
+            .download_audio(15, "exhigh", &url, 100 * 1024 * 1024)
+            .await
+            .expect("download ok");
+        assert!(p.is_file());
+        assert!(
+            !c.audio_dir().join(".lru.json").exists(),
+            "额度充足时下载不应强制重写 .lru.json"
+        );
+        let size = fs::metadata(&p).unwrap().len();
+        {
+            let idx = c.audio_index.lock().unwrap();
+            assert_eq!(idx.total_bytes, size);
+        }
+        // 收紧额度后仍能按 LRU 淘汰并同步总字节数
+        c.enforce_audio_limit(size.saturating_sub(1));
+        assert!(!p.exists());
+        let idx = c.audio_index.lock().unwrap();
+        assert_eq!(idx.total_bytes, 0);
     }
 }

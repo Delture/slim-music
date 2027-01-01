@@ -33,27 +33,53 @@ class CollectionDetailPage extends StatefulWidget {
 }
 
 class _CollectionDetailPageState extends State<CollectionDetailPage> {
+  late Listenable _listenable;
   final TextEditingController _filterController = TextEditingController();
   String _filterQuery = '';
   LocalSort _localSort = LocalSort.smart;
   List<LocalTrack>? _localPlaylistEnriched;
   String? _enrichedSignature;
+  LocalDetailRoute? _cachedLocalRoute;
+  List<LocalTrack>? _cachedLocalTracksSource;
+  Object? _cachedLocalGroupsSource;
+  String? _cachedLocalFilter;
+  LocalSort? _cachedLocalSort;
+  ({
+    String title,
+    String subtitle,
+    String badge,
+    String? cover,
+    List<Track> tracks,
+  })?
+  _cachedLocalResult;
 
   @override
   void initState() {
     super.initState();
+    _listenable = _createListenable();
     _ensureLoaded();
   }
+
+  Listenable _createListenable() => Listenable.merge([
+    widget.runtime.library,
+    widget.runtime.playback,
+    widget.runtime.session,
+  ]);
 
   @override
   void didUpdateWidget(covariant CollectionDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      _listenable = _createListenable();
+    }
     if (oldWidget.route != widget.route) {
       _filterController.clear();
       _filterQuery = '';
       _localSort = LocalSort.smart;
       _localPlaylistEnriched = null;
       _enrichedSignature = null;
+      _cachedLocalRoute = null;
+      _cachedLocalResult = null;
       _ensureLoaded();
     }
   }
@@ -181,12 +207,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final listenable = Listenable.merge([
-      widget.runtime.library,
-      widget.runtime.playback,
-      widget.runtime.session,
-    ]);
-
+    final topInset = MediaQuery.paddingOf(context).top;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -194,7 +215,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
         final compact = width < 640;
 
         return ListenableBuilder(
-          listenable: listenable,
+          listenable: _listenable,
           builder: (context, _) {
             final resolved = _resolveCollection();
             final playback = widget.runtime.playback.state;
@@ -206,7 +227,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     horizontalPad,
-                    8,
+                    topInset + 8,
                     horizontalPad,
                     16,
                   ),
@@ -429,6 +450,34 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
         );
 
       case LocalDetailRoute(:final kind, :final groupKey, :final initialTitle):
+        final groups = kind == LocalDetailKind.all
+            ? null
+            : library.localGroups(route.grouping!);
+        final badge = switch (kind) {
+          LocalDetailKind.album => '本地专辑',
+          LocalDetailKind.artist => '本地艺人',
+          LocalDetailKind.folder => '文件夹',
+          LocalDetailKind.all => '本地',
+        };
+        if (identical(_cachedLocalRoute, route) &&
+            identical(_cachedLocalTracksSource, library.localTracks) &&
+            identical(_cachedLocalGroupsSource, groups) &&
+            _cachedLocalFilter == _filterQuery &&
+            _cachedLocalSort == _localSort &&
+            _cachedLocalResult != null) {
+          final cached = _cachedLocalResult!;
+          return _ResolvedCollection(
+            title: cached.title,
+            subtitle: cached.subtitle,
+            badge: cached.badge,
+            cover: cached.cover,
+            tracks: cached.tracks,
+            loading: library.localScanning,
+            error: library.localError,
+            showAlbum: kind != LocalDetailKind.album,
+            onRefresh: () => unawaited(library.scanLocal()),
+          );
+        }
         List<LocalTrack> base;
         String title = initialTitle ?? '本地音乐';
         String subtitle = '本地曲库';
@@ -444,13 +493,8 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
             }
           }
         } else {
-          final groups = groupLocalTracks(
-            library.localTracks,
-            route.grouping!,
-            folderOf: library.localFolderOf,
-          );
           LocalGroup? hit;
-          for (final g in groups) {
+          for (final g in groups!) {
             if (g.key == groupKey) {
               hit = g;
               break;
@@ -472,17 +516,25 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
           _localSort,
           inAlbumDetail: kind == LocalDetailKind.album,
         );
+        final tracks = sorted.map((e) => e.track).toList(growable: false);
+        _cachedLocalRoute = route;
+        _cachedLocalTracksSource = library.localTracks;
+        _cachedLocalGroupsSource = groups;
+        _cachedLocalFilter = _filterQuery;
+        _cachedLocalSort = _localSort;
+        _cachedLocalResult = (
+          title: title,
+          subtitle: subtitle,
+          badge: badge,
+          cover: cover,
+          tracks: tracks,
+        );
         return _ResolvedCollection(
           title: title,
           subtitle: subtitle,
-          badge: switch (kind) {
-            LocalDetailKind.album => '本地专辑',
-            LocalDetailKind.artist => '本地艺人',
-            LocalDetailKind.folder => '文件夹',
-            LocalDetailKind.all => '本地',
-          },
+          badge: badge,
           cover: cover,
-          tracks: sorted.map((e) => e.track).toList(growable: false),
+          tracks: tracks,
           loading: library.localScanning,
           error: library.localError,
           showAlbum: kind != LocalDetailKind.album,

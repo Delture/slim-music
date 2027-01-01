@@ -1,9 +1,20 @@
 //! 网易云接口封装：基于 crates.io 的 ncm-api-rs（WTFPL），只保留本应用需要的几个接口。
 use crate::model::{LyricLine, LyricPayload, Playlist, Profile, Source, Track};
-use ncm_api_rs::{create_client, ApiResponse, Query};
+use ncm_api_rs::{create_client, ApiClient, ApiResponse, Query};
 use serde_json::Value;
+use std::sync::OnceLock;
 
 type R<T> = Result<T, String>;
+
+/// 大歌单/详情/分块详情并发上限，避免 4 核机器瞬时打满连接与 CPU。
+const MAX_CONCURRENT_REQUESTS: usize = 4;
+
+/// 进程级共享 ApiClient：复用底层 reqwest::Client 连接池，避免每次网易云请求重建 TLS/连接池。
+/// cookie 由单次请求的 `Query` 携带，不绑定在共享 client 上，保持各请求/账号 cookie 隔离。
+fn api_client() -> &'static ApiClient {
+    static CLIENT: OnceLock<ApiClient> = OnceLock::new();
+    CLIENT.get_or_init(|| create_client(None))
+}
 
 fn ok(res: Result<ApiResponse, ncm_api_rs::NcmError>) -> R<ApiResponse> {
     let res = res.map_err(|e| e.to_string())?;
@@ -169,7 +180,7 @@ fn normalize_qr_svg(raw: &str, size: u32) -> String {
 }
 
 pub async fn qr_key() -> R<QrKey> {
-    let c = create_client(None);
+    let c = api_client();
     let res = ok(c.login_qr_key(&Query::new()).await)?;
     let key = res.body.pointer("/unikey").or(res.body.pointer("/data/unikey")).and_then(Value::as_str).ok_or("未取得二维码 key")?.to_string();
     let url = format!("https://music.163.com/login?codekey={key}");
@@ -187,7 +198,7 @@ pub async fn qr_key() -> R<QrKey> {
 
 /// 返回 (状态码, 登录成功时的 cookie)。800 过期 / 801 等待扫码 / 802 待确认 / 803 成功
 pub async fn qr_check(key: &str) -> R<(i64, Option<String>)> {
-    let c = create_client(None);
+    let c = api_client();
     let res = c.login_qr_check(&Query::new().param("key", key)).await.map_err(|e| e.to_string())?;
     let code = res.body.get("code").and_then(Value::as_i64).unwrap_or(res.status);
     if code == 803 {
@@ -201,7 +212,7 @@ pub async fn profile(cookie: &Option<String>) -> R<Option<Profile>> {
     if cookie.is_none() {
         return Ok(None);
     }
-    let res = ok(create_client(None).user_account(&q(cookie)).await)?;
+    let res = ok(api_client().user_account(&q(cookie)).await)?;
     let p = res.body.get("profile").filter(|p| !p.is_null());
     Ok(p.map(|p| Profile {
         user_id: p.get("userId").and_then(Value::as_i64).unwrap_or(0),
@@ -211,19 +222,19 @@ pub async fn profile(cookie: &Option<String>) -> R<Option<Profile>> {
 }
 
 pub async fn daily(cookie: &Option<String>) -> R<Vec<Track>> {
-    let res = ok(create_client(None).recommend_songs(&q(cookie)).await)?;
+    let res = ok(api_client().recommend_songs(&q(cookie)).await)?;
     Ok(tracks_at(&res.body["data"]["dailySongs"]))
 }
 
 pub async fn search(cookie: &Option<String>, keywords: &str, offset: u32) -> R<Vec<Track>> {
     let query = q(cookie).param("keywords", keywords).param("type", "1").param("limit", "50").param("offset", &offset.to_string());
-    let res = ok(create_client(None).cloudsearch(&query).await)?;
+    let res = ok(api_client().cloudsearch(&query).await)?;
     Ok(tracks_at(&res.body["result"]["songs"]))
 }
 
 pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist>> {
     let query = q(cookie).param("uid", &uid.to_string()).param("limit", "1000");
-    let res = ok(create_client(None).user_playlist(&query).await)?;
+    let res = ok(api_client().user_playlist(&query).await)?;
     let list = res.body["playlist"].as_array().cloned().unwrap_or_default();
     let mut playlists: Vec<Playlist> = list
         .iter()
@@ -254,18 +265,22 @@ pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist
         .map(|(idx, pl)| (idx, pl.id))
         .collect();
     if !missing_indices.is_empty() {
-        let mut futs = Vec::with_capacity(missing_indices.len());
-        for (idx, id) in missing_indices {
-            let cookie_clone = cookie.clone();
-            futs.push(async move {
-                let query = q(&cookie_clone).param("id", &id.to_string()).param("s", "0");
-                let cover = ok(create_client(None).playlist_detail(&query).await)
-                    .ok()
-                    .and_then(|detail| playlist_cover(&detail.body["playlist"]));
-                (idx, cover)
-            });
-        }
-        for (idx, cover) in futures_util::future::join_all(futs).await {
+        use futures_util::{stream, StreamExt};
+        let results: Vec<(usize, Option<String>)> = stream::iter(missing_indices)
+            .map(|(idx, id)| {
+                let cookie = cookie.clone();
+                async move {
+                    let query = q(&cookie).param("id", &id.to_string()).param("s", "0");
+                    let cover = ok(api_client().playlist_detail(&query).await)
+                        .ok()
+                        .and_then(|detail| playlist_cover(&detail.body["playlist"]));
+                    (idx, cover)
+                }
+            })
+            .buffer_unordered(MAX_CONCURRENT_REQUESTS)
+            .collect()
+            .await;
+        for (idx, cover) in results {
             if let Some(url) = cover {
                 playlists[idx].cover = Some(url);
             }
@@ -281,7 +296,7 @@ pub async fn playlist_tracks(cookie: &Option<String>, id: i64) -> R<Vec<Track>> 
     let mut offset = 0;
     loop {
         let query = q(cookie).param("id", &id.to_string()).param("limit", "500").param("offset", &offset.to_string()).param("s", "0");
-        let res = ok(create_client(None).playlist_track_all(&query).await)?;
+        let res = ok(api_client().playlist_track_all(&query).await)?;
         let page = tracks_at(&res.body["songs"]);
         let n = page.len();
         all.extend(page);
@@ -315,7 +330,7 @@ fn url_from_data0(body: &Value) -> Option<String> {
 /// Invalid parameter）时，依次回退 download/v1（v1_302）与旧版 song/url。
 /// 错误信息只含 id/level/端点结果，不含 cookie。
 pub async fn song_url(cookie: &Option<String>, id: i64, level: &str) -> R<Option<String>> {
-    let client = create_client(None);
+    let client = api_client();
     let mut stages: Vec<String> = Vec::new();
 
     // 1) player/url/v1（按 level，可到 hires）
@@ -484,30 +499,59 @@ pub(crate) fn merge_liked_order(
 /// likelist 的 id 不按收藏时间排序，只用来补齐 CDN 未更新的新收藏（置顶）并剔除已取消的；
 /// 当 playlist/detail 偶发失败时也用 likelist 兜底，避免整页空白。
 pub async fn liked_tracks(cookie: &Option<String>, uid: i64, playlist_id: i64) -> R<Vec<Track>> {
-    let query = q(cookie).param("id", &playlist_id.to_string()).param("s", "0");
-    let (entries, detail_track_count, detail_err) =
-        match ok(create_client(None).playlist_detail(&query).await) {
+    let detail_fut = async {
+        let query = q(cookie).param("id", &playlist_id.to_string()).param("s", "0");
+        match ok(api_client().playlist_detail(&query).await) {
             Ok(res) => {
                 let pl = &res.body["playlist"];
                 let tc = json_i64(&pl["trackCount"]).unwrap_or(0);
                 (liked_track_entries(pl), tc, None)
             }
             Err(e) => (Vec::new(), 0, Some(e)),
-        };
-    let likes_res = if uid > 0 {
-        Some(liked_ids(cookie, uid).await)
-    } else {
-        None
+        }
     };
+    let (detail, likes_res) = if uid > 0 {
+        let (detail, likes) = tokio::join!(detail_fut, liked_ids(cookie, uid));
+        (detail, Some(likes))
+    } else {
+        (detail_fut.await, None)
+    };
+    let (entries, detail_track_count, detail_err) = detail;
     let order = merge_liked_order(entries, detail_track_count, detail_err, uid, likes_res)?;
+    use futures_util::{stream, StreamExt};
+    let chunk_results: Vec<Result<(usize, Vec<Track>), String>> =
+        stream::iter(order.chunks(500).enumerate())
+            .map(|(chunk_idx, chunk)| {
+                let cookie = cookie.clone();
+                async move {
+                    let joined = chunk
+                        .iter()
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let query = q(&cookie).param("ids", &joined);
+                    let res = ok(api_client().song_detail(&query).await)?;
+                    let mut page = tracks_at(&res.body["songs"]);
+                    let pos: std::collections::HashMap<i64, usize> = chunk
+                        .iter()
+                        .enumerate()
+                        .map(|(i, id)| (*id, i))
+                        .collect();
+                    page.sort_by_key(|t| {
+                        t.ncm_id
+                            .and_then(|id| pos.get(&id).copied())
+                            .unwrap_or(usize::MAX)
+                    });
+                    Ok::<(usize, Vec<Track>), String>((chunk_idx, page))
+                }
+            })
+            .buffer_unordered(MAX_CONCURRENT_REQUESTS)
+            .collect()
+            .await;
+    let mut chunk_results = chunk_results.into_iter().collect::<Result<Vec<_>, String>>()?;
+    chunk_results.sort_by_key(|(idx, _)| *idx);
     let mut all = Vec::with_capacity(order.len());
-    for chunk in order.chunks(500) {
-        let joined = chunk.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-        let query = q(cookie).param("ids", &joined);
-        let res = ok(create_client(None).song_detail(&query).await)?;
-        let mut page = tracks_at(&res.body["songs"]);
-        let pos: std::collections::HashMap<i64, usize> = chunk.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        page.sort_by_key(|t| t.ncm_id.and_then(|id| pos.get(&id).copied()).unwrap_or(usize::MAX));
+    for (_, page) in chunk_results {
         all.extend(page);
     }
     if !order.is_empty() && all.is_empty() {
@@ -520,7 +564,7 @@ pub async fn liked_tracks(cookie: &Option<String>, uid: i64, playlist_id: i64) -
 pub async fn liked_ids(cookie: &Option<String>, uid: i64) -> R<Vec<i64>> {
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let query = q(cookie).param("uid", &uid.to_string()).param("timestamp", &ts.to_string());
-    let res = ok(create_client(None).likelist(&query).await)?;
+    let res = ok(api_client().likelist(&query).await)?;
     Ok(res.body["ids"]
         .as_array()
         .map(|a| a.iter().filter_map(json_i64).collect())
@@ -532,7 +576,7 @@ pub async fn like_track(cookie: &Option<String>, id: i64, like: bool) -> R<()> {
     let query = q(cookie)
         .param("id", &id.to_string())
         .param("like", if like { "true" } else { "false" });
-    ok(create_client(None).like(&query).await)?;
+    ok(api_client().like(&query).await)?;
     Ok(())
 }
 
@@ -541,7 +585,7 @@ pub async fn playlist_subscribe(cookie: &Option<String>, id: i64, subscribe: boo
     let query = q(cookie)
         .param("id", &id.to_string())
         .param("t", if subscribe { "1" } else { "2" });
-    ok(create_client(None).playlist_subscribe(&query).await)?;
+    ok(api_client().playlist_subscribe(&query).await)?;
     Ok(())
 }
 
@@ -552,7 +596,7 @@ pub async fn playlist_create(cookie: &Option<String>, name: &str) -> R<i64> {
         return Err("请输入歌单名称".into());
     }
     let query = q(cookie).param("name", name);
-    let res = ok(create_client(None).playlist_create(&query).await)?;
+    let res = ok(api_client().playlist_create(&query).await)?;
     res.body
         .pointer("/playlist/id")
         .or_else(|| res.body.get("id"))
@@ -563,7 +607,7 @@ pub async fn playlist_create(cookie: &Option<String>, name: &str) -> R<i64> {
 /// 删除自己创建的歌单（不要用于「我喜欢的音乐」）
 pub async fn playlist_delete(cookie: &Option<String>, id: i64) -> R<()> {
     let query = q(cookie).param("id", &id.to_string());
-    ok(create_client(None).playlist_delete(&query).await)?;
+    ok(api_client().playlist_delete(&query).await)?;
     Ok(())
 }
 
@@ -733,7 +777,7 @@ pub fn merge_translations(mut lines: Vec<LyricLine>, tlyric: &str) -> Vec<LyricL
 
 pub async fn lyric(cookie: &Option<String>, id: i64) -> R<LyricPayload> {
     let query = q(cookie).param("id", &id.to_string());
-    let res = ok(create_client(None).lyric(&query).await)?;
+    let res = ok(api_client().lyric(&query).await)?;
     let raw = res.body
         .pointer("/lrc/lyric")
         .and_then(Value::as_str)
@@ -758,6 +802,13 @@ pub async fn lyric(cookie: &Option<String>, id: i64) -> R<LyricPayload> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn api_client_is_shared_across_calls() {
+        let a = super::api_client() as *const _;
+        let b = super::api_client() as *const _;
+        assert!(std::ptr::eq(a, b), "所有网易云请求应复用同一个 ApiClient/连接池");
+    }
+
     #[test]
     fn ncm_https_url_upgrades_http() {
         assert_eq!(

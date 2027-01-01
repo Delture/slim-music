@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../../bootstrap.dart';
 import '../../domain/models.dart';
+import '../../library/library_controller.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/track_tile.dart';
 
@@ -24,21 +25,57 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   late final TextEditingController _controller;
+  late Listenable _listenable;
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
   String _query = '';
+  String? _cachedLocalQuery;
+  List<LocalTrack>? _cachedLocalTracksSource;
+  List<Track> _cachedLocalHits = const <Track>[];
 
   @override
   void initState() {
     super.initState();
     _query = widget.initialQuery;
     _controller = TextEditingController(text: _query);
+    _listenable = _createListenable();
     if (_query.trim().isNotEmpty) {
       unawaited(widget.runtime.library.searchNetease(_query));
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      _listenable = _createListenable();
+      _cachedLocalQuery = null;
+      _cachedLocalTracksSource = null;
+      _cachedLocalHits = const <Track>[];
+    }
+  }
+
+  Listenable _createListenable() => Listenable.merge([
+    widget.runtime.library,
+    widget.runtime.playback,
+    widget.runtime.session,
+  ]);
+
+  List<Track> _localHitsFor(LibraryController library, String trimmed) {
+    if (identical(_cachedLocalTracksSource, library.localTracks) &&
+        _cachedLocalQuery == trimmed) {
+      return _cachedLocalHits;
+    }
+    _cachedLocalTracksSource = library.localTracks;
+    _cachedLocalQuery = trimmed;
+    _cachedLocalHits = library
+        .searchLocal(trimmed)
+        .map((e) => e.track)
+        .toList(growable: false);
+    return _cachedLocalHits;
   }
 
   @override
@@ -112,19 +149,14 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final listenable = Listenable.merge([
-      widget.runtime.library,
-      widget.runtime.playback,
-      widget.runtime.session,
-    ]);
-
+    final topInset = MediaQuery.paddingOf(context).top;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final horizontalPad = width >= 960 ? 36.0 : (width >= 640 ? 24.0 : 16.0);
 
         return ListenableBuilder(
-          listenable: listenable,
+          listenable: _listenable,
           builder: (context, _) {
             final library = widget.runtime.library;
             final playback = widget.runtime.playback.state;
@@ -135,10 +167,7 @@ class _SearchPageState extends State<SearchPage> {
             final trimmed = _query.trim();
             final localHits = trimmed.isEmpty
                 ? const <Track>[]
-                : library
-                    .searchLocal(trimmed)
-                    .map((e) => e.track)
-                    .toList(growable: false);
+                : _localHitsFor(library, trimmed);
             final neteaseHits = library.searchNeteaseTracks;
 
             return CustomScrollView(
@@ -146,7 +175,7 @@ class _SearchPageState extends State<SearchPage> {
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     horizontalPad,
-                    8,
+                    topInset + 8,
                     horizontalPad,
                     18,
                   ),

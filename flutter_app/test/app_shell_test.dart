@@ -45,6 +45,18 @@ class _FailingSettingsCoreApi extends _ShellCoreApi {
       throw StateError('loadSettings failed');
 }
 
+class _GatedSettingsCoreApi extends _ShellCoreApi {
+  _GatedSettingsCoreApi(this.gate);
+
+  final Completer<void> gate;
+
+  @override
+  Future<Settings> loadSettings() async {
+    await gate.future;
+    return super.loadSettings();
+  }
+}
+
 void main() {
   test('AppRuntime 装配后同步初始音量、双向偏好无回环且切歌自动加载歌词', () async {
     final core = _ShellCoreApi()
@@ -575,5 +587,83 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
     await liveRuntime?.dispose();
+  });
+
+  testWidgets('非主题会话通知不重建 MaterialApp，主题按强调色缓存复用', (tester) async {
+    final core = _ShellCoreApi()
+      ..mockProfile = const Profile(userId: 7, nickname: '主题用户')
+      ..settings = const Settings(
+        themeAppearance: ThemeAppearance.dark,
+        accent: AccentId.terracotta,
+      );
+    final backend = FakeAudioBackend();
+    final libraryCore = FakeLibraryCoreApi();
+    addTearDown(core.close);
+    final runtime = await AppRuntime.create(
+      core: core,
+      libraryCore: libraryCore,
+      audioBackend: backend,
+      awaitRestore: true,
+    );
+
+    await tester.pumpWidget(
+      SlimMusicShellApp(runtime: runtime, enableSilentUpdateCheck: false),
+    );
+    await tester.pumpAndSettle();
+
+    final before = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    runtime.session.updatePlaybackPrefs(shuffle: true);
+    await tester.pump();
+    final afterNonTheme = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(identical(before, afterNonTheme), isTrue);
+    expect(identical(before.theme, afterNonTheme.theme), isTrue);
+    expect(identical(before.darkTheme, afterNonTheme.darkTheme), isTrue);
+
+    final lightFuture = runtime.session.updateAppearance(
+      themeAppearance: ThemeAppearance.light,
+    );
+    await tester.pump();
+    await lightFuture;
+    final afterMode = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(identical(before.theme, afterMode.theme), isTrue);
+    expect(identical(before.darkTheme, afterMode.darkTheme), isTrue);
+    expect(afterMode.themeMode, ThemeMode.light);
+
+    final accentFuture = runtime.session.updateAppearance(
+      accent: AccentId.red,
+    );
+    await tester.pump();
+    await accentFuture;
+    final afterAccent = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(identical(before.theme, afterAccent.theme), isFalse);
+    expect(identical(before.darkTheme, afterAccent.darkTheme), isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(runtime.dispose());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  test('AppRuntime.create 并行启动本地曲库读取与设置加载', () async {
+    final settingsGate = Completer<void>();
+    final core = _GatedSettingsCoreApi(settingsGate)
+      ..settings = const Settings(localFolders: ['/music'], volume: 0.5);
+    final libraryCore = FakeLibraryCoreApi();
+    final backend = FakeAudioBackend();
+    addTearDown(core.close);
+
+    final createFuture = AppRuntime.create(
+      core: core,
+      libraryCore: libraryCore,
+      audioBackend: backend,
+      awaitRestore: true,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(libraryCore.loadLocalCachedCalls, 1);
+    expect(libraryCore.loadLocalPlaylistsCalls, 1);
+
+    settingsGate.complete();
+    final runtime = await createFuture;
+    addTearDown(runtime.dispose);
+    expect(runtime.session.settings.volume, closeTo(0.5, 1e-9));
   });
 }

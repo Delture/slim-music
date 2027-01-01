@@ -61,10 +61,25 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   };
 
   late LocalLibraryTab _tab = widget.initialTab;
+  late Listenable _listenable;
   final TextEditingController _filterController = TextEditingController();
   String _query = '';
   LocalSort _trackSort = LocalSort.smart;
   _GroupSort _groupSort = _GroupSort.name;
+  List<LocalTrack>? _allTracksSource;
+  String? _allTracksQuery;
+  LocalSort? _allTracksSort;
+  List<LocalTrack> _allTracksCache = const <LocalTrack>[];
+  List<LocalGroup>? _groupsSource;
+  String? _groupsQuery;
+  _GroupSort? _groupsSort;
+  List<LocalGroup> _groupsCache = const <LocalGroup>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = _createListenable();
+  }
 
   @override
   void didUpdateWidget(covariant LocalLibraryPage oldWidget) {
@@ -72,6 +87,27 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (oldWidget.initialTab != widget.initialTab) {
       _tab = widget.initialTab;
     }
+    if (oldWidget.runtime != widget.runtime) {
+      _listenable = _createListenable();
+      _resetCaches();
+    }
+  }
+
+  Listenable _createListenable() => Listenable.merge([
+    widget.runtime.library,
+    widget.runtime.playback,
+    widget.runtime.session,
+  ]);
+
+  void _resetCaches() {
+    _allTracksSource = null;
+    _allTracksQuery = null;
+    _allTracksSort = null;
+    _allTracksCache = const <LocalTrack>[];
+    _groupsSource = null;
+    _groupsQuery = null;
+    _groupsSort = null;
+    _groupsCache = const <LocalGroup>[];
   }
 
   @override
@@ -233,47 +269,86 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     }
   }
 
-  List<LocalGroup> _sortGroups(List<LocalGroup> groups) {
-    if (_groupSort == _GroupSort.name) return groups;
-    final list = groups.toList();
-    int latestAdded(LocalGroup g) {
-      var maxAdded = 0;
-      for (final t in g.tracks) {
-        final added = t.track.addedMs ?? 0;
-        if (added > maxAdded) maxAdded = added;
-      }
-      return maxAdded;
+  List<LocalTrack> _resolveAllTracks(List<LocalTrack> localTracks) {
+    if (identical(localTracks, _allTracksSource) &&
+        _allTracksQuery == _query &&
+        _allTracksSort == _trackSort) {
+      return _allTracksCache;
     }
+    _allTracksSource = localTracks;
+    _allTracksQuery = _query;
+    _allTracksSort = _trackSort;
+    _allTracksCache = localTracks.isEmpty
+        ? const <LocalTrack>[]
+        : sortLocalTracks(filterLocalTracks(localTracks, _query), _trackSort);
+    return _allTracksCache;
+  }
 
+  List<LocalGroup> _resolveGroups(List<LocalGroup> allGroups) {
+    if (identical(allGroups, _groupsSource) &&
+        _groupsQuery == _query &&
+        _groupsSort == _groupSort) {
+      return _groupsCache;
+    }
+    _groupsSource = allGroups;
+    _groupsQuery = _query;
+    _groupsSort = _groupSort;
+    final filtered = _query.trim().isEmpty
+        ? allGroups
+        : filterByQuery(allGroups, _query, (g) => '${g.name} ${g.sub}');
+    _groupsCache = _sortGroups(filtered);
+    return _groupsCache;
+  }
+
+  List<LocalGroup> _sortGroups(List<LocalGroup> groups) {
+    if (_groupSort == _GroupSort.name || groups.length <= 1) {
+      return groups;
+    }
+    final byRecent = _groupSort == _GroupSort.recent;
+    final scored = <
+      ({LocalGroup group, String nameKey, int count, int latest})
+    >[
+      for (final g in groups)
+        (
+          group: g,
+          nameKey: normalizeSearch(g.name),
+          count: g.tracks.length,
+          latest: byRecent ? _latestAddedMs(g) : 0,
+        ),
+    ];
     switch (_groupSort) {
       case _GroupSort.name:
-        return list;
+        break;
       case _GroupSort.trackCount:
-        list.sort((a, b) {
-          final byCount = b.tracks.length.compareTo(a.tracks.length);
+        scored.sort((a, b) {
+          final byCount = b.count.compareTo(a.count);
           if (byCount != 0) return byCount;
-          return normalizeSearch(a.name).compareTo(normalizeSearch(b.name));
+          return a.nameKey.compareTo(b.nameKey);
         });
       case _GroupSort.recent:
-        list.sort((a, b) {
-          final byRecent = latestAdded(b).compareTo(latestAdded(a));
-          if (byRecent != 0) return byRecent;
-          final byCount = b.tracks.length.compareTo(a.tracks.length);
+        scored.sort((a, b) {
+          final byLatest = b.latest.compareTo(a.latest);
+          if (byLatest != 0) return byLatest;
+          final byCount = b.count.compareTo(a.count);
           if (byCount != 0) return byCount;
-          return normalizeSearch(a.name).compareTo(normalizeSearch(b.name));
+          return a.nameKey.compareTo(b.nameKey);
         });
     }
-    return list;
+    return [for (final item in scored) item.group];
+  }
+
+  static int _latestAddedMs(LocalGroup g) {
+    var maxAdded = 0;
+    for (final t in g.tracks) {
+      final added = t.track.addedMs ?? 0;
+      if (added > maxAdded) maxAdded = added;
+    }
+    return maxAdded;
   }
 
   @override
   Widget build(BuildContext context) {
-    final listenable = Listenable.merge([
-      widget.runtime.library,
-      widget.runtime.playback,
-      widget.runtime.session,
-    ]);
-
+    final topInset = MediaQuery.paddingOf(context).top;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -283,7 +358,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         final compact = width < 560;
 
         return ListenableBuilder(
-          listenable: listenable,
+          listenable: _listenable,
           builder: (context, _) {
             final library = widget.runtime.library;
             final session = widget.runtime.session.state;
@@ -292,10 +367,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
             final localTracks = library.localTracks;
             final filteredTracks = _tab == LocalLibraryTab.all
-                ? sortLocalTracks(
-                    filterLocalTracks(localTracks, _query),
-                    _trackSort,
-                  )
+                ? _resolveAllTracks(localTracks)
                 : const <LocalTrack>[];
             final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
@@ -305,7 +377,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     horizontalPad,
-                    6,
+                    topInset + 6,
                     horizontalPad,
                     16,
                   ),
@@ -684,15 +756,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       LocalLibraryTab.all || LocalLibraryTab.localPlaylists =>
         LocalDetailKind.album,
     };
-    final allGroups = groupLocalTracks(
-      localTracks,
-      grouping,
-      folderOf: library.localFolderOf,
-    );
-    final filteredGroups = _query.trim().isEmpty
-        ? allGroups
-        : filterByQuery(allGroups, _query, (g) => '${g.name} ${g.sub}');
-    final groups = _sortGroups(filteredGroups);
+    final allGroups = library.localGroups(grouping);
+    final groups = _resolveGroups(allGroups);
 
     if (groups.isEmpty) {
       return SliverPadding(

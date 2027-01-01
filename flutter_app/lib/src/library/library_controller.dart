@@ -96,6 +96,9 @@ class LibraryController extends ChangeNotifier {
   bool _androidUpgradeRequestPermission = false;
   Completer<void>? _androidUpgradeCompleter;
   final _SerialQueue _localPlaylistQueue = _SerialQueue();
+  final Map<LocalGrouping, List<LocalGroup>> _localGroupsCache =
+      <LocalGrouping, List<LocalGroup>>{};
+  final _ConcurrencyGate _playlistFetchGate = _ConcurrencyGate(4);
 
   // 网易云账号代际与请求序号。
   int _accountEpoch = 0;
@@ -157,6 +160,20 @@ class LibraryController extends ChangeNotifier {
     return localDirOf(track.track.path ?? '');
   }
 
+  /// 按维度缓存的本地分组，曲库或目录映射变更时整体失效。
+  List<LocalGroup> localGroups(LocalGrouping grouping) {
+    if (_localTracks.isEmpty) return const <LocalGroup>[];
+    final cached = _localGroupsCache[grouping];
+    if (cached != null) return cached;
+    final groups = groupLocalTracks(
+      _localTracks,
+      grouping,
+      folderOf: localFolderOf,
+    );
+    _localGroupsCache[grouping] = groups;
+    return groups;
+  }
+
   List<Track> get dailyTracks => _dailyTracks;
   bool get dailyLoading => _dailyLoading;
   String get dailyError => _dailyError;
@@ -203,6 +220,7 @@ class LibraryController extends ChangeNotifier {
         if (_disposed) return;
         if (gen == _localGen) {
           _localTracks = List<LocalTrack>.unmodifiable(tracks);
+          _localGroupsCache.clear();
         }
       } catch (error) {
         if (_disposed) return;
@@ -286,6 +304,7 @@ class LibraryController extends ChangeNotifier {
             if (_disposed) return;
             if (gen != _localGen || scanToken != _localScanToken) return;
             _localTracks = List<LocalTrack>.unmodifiable(tracks);
+            _localGroupsCache.clear();
             _localError = '';
             _localReady = true;
             if (!quiet) _localScanning = false;
@@ -444,6 +463,7 @@ class LibraryController extends ChangeNotifier {
     _localTracks = List<LocalTrack>.unmodifiable(enriched);
     _localFolders = Map<String, String>.unmodifiable(folders);
     _localAlbumIds = Map<String, int>.unmodifiable(albumIds);
+    _localGroupsCache.clear();
     _localNeedsPermission = false;
     _localError = '';
     _localReady = true;
@@ -514,6 +534,7 @@ class LibraryController extends ChangeNotifier {
     if (!changed) return;
     if (_disposed || gen != _localGen || scanToken != _localScanToken) return;
     _localTracks = List<LocalTrack>.unmodifiable(updated);
+    _localGroupsCache.clear();
     _notify();
   }
 
@@ -574,6 +595,7 @@ class LibraryController extends ChangeNotifier {
         if (reloadSeq != _localReloadSeq) return;
         if (scanWasActive || _localScanning || _scanInflight != null) return;
         _localTracks = List<LocalTrack>.unmodifiable(tracks);
+        _localGroupsCache.clear();
         _localError = '';
         _localReady = true;
         _notify();
@@ -597,6 +619,7 @@ class LibraryController extends ChangeNotifier {
       final tracks = await _core.loadLocalCached();
       if (_disposed || gen != _localGen) return;
       _localTracks = List<LocalTrack>.unmodifiable(tracks);
+      _localGroupsCache.clear();
       _localError = '';
       _localReady = true;
       _notify();
@@ -855,7 +878,7 @@ class LibraryController extends ChangeNotifier {
           _playlistsRefreshEpoch++;
         }
         _notify();
-        if (!refresh && (hit.fromCache || _anyNonEmptyPlaylistMissingCover(_playlists))) {
+        if (!refresh && hit.fromCache) {
           unawaited(_startPlaylistsLoad(refresh: true, background: true));
         }
       } catch (error) {
@@ -981,11 +1004,13 @@ class LibraryController extends ChangeNotifier {
       final uid = playlist.creatorId > 0
           ? playlist.creatorId
           : _readProfile()?.userId;
-      final hit = await _core.loadPlaylistTracks(
-        id,
-        refresh: refresh,
-        liked: playlist.isLiked,
-        uid: uid,
+      final hit = await _playlistFetchGate.run(
+        () => _core.loadPlaylistTracks(
+          id,
+          refresh: refresh,
+          liked: playlist.isLiked,
+          uid: uid,
+        ),
       );
       if (!_isCurrentTrackRequest(epoch, id, seq)) return;
       final unexpectedEmpty = hit.data.isEmpty && playlist.trackCount > 0;
@@ -1029,15 +1054,6 @@ class LibraryController extends ChangeNotifier {
       );
       _notify();
     }
-  }
-
-  bool _anyNonEmptyPlaylistMissingCover(List<Playlist> playlists) {
-    for (final pl in playlists) {
-      if (pl.trackCount <= 0) continue;
-      final cover = pl.cover?.trim();
-      if (cover == null || cover.isEmpty) return true;
-    }
-    return false;
   }
 
   /// 歌单列表刷新后，若个别非空歌单接口未带封面而本地已加载其曲目，则用首曲有效封面兜底。
@@ -1153,7 +1169,9 @@ class LibraryController extends ChangeNotifier {
     List<Track> tracks,
   ) async {
     try {
-      final enriched = await _core.enrichTracks(tracks);
+      final enriched = await _playlistFetchGate.run(
+        () => _core.enrichTracks(tracks),
+      );
       if (!_isCurrentTrackRequest(epoch, id, seq)) return;
       final normalized = List<LocalTrack>.unmodifiable(enriched);
       if (!_matchesTrackIds(normalized, tracks)) return;
@@ -1382,6 +1400,53 @@ class LibraryController extends ChangeNotifier {
     if (error is CoreException) return error.message;
     final text = error.toString();
     return text.isEmpty ? '未知错误' : text;
+  }
+}
+
+/// 有界并发门：最多同时放行 [maxConcurrent] 个任务，其余按 FIFO 排队。
+class _ConcurrencyGate {
+  _ConcurrencyGate(this.maxConcurrent);
+
+  final int maxConcurrent;
+  int _active = 0;
+  final List<void Function()> _waiters = <void Function()>[];
+
+  Future<T> run<T>(Future<T> Function() action) {
+    if (_active < maxConcurrent) {
+      _active++;
+      return _runWithSlot(action);
+    }
+    final completer = Completer<T>();
+    _waiters.add(() {
+      _runWithSlot(action).then(
+        (value) {
+          if (!completer.isCompleted) completer.complete(value);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      );
+    });
+    return completer.future;
+  }
+
+  Future<T> _runWithSlot<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } finally {
+      _release();
+    }
+  }
+
+  void _release() {
+    if (_waiters.isNotEmpty) {
+      final next = _waiters.removeAt(0);
+      next();
+    } else {
+      _active--;
+    }
   }
 }
 

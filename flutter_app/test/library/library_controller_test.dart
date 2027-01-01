@@ -6,6 +6,7 @@ import 'package:slim_music/src/core/core_api.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/library/android_local_source.dart';
 import 'package:slim_music/src/library/library_controller.dart';
+import 'package:slim_music/src/library/library_query.dart';
 
 import 'support/fake_library_core_api.dart';
 
@@ -2139,6 +2140,121 @@ void main() {
       await pump();
       expect(h.controller.localTracks.single.track.title, '异常仍保留曲库');
       expect(h.controller.localError, '');
+    });
+  });
+
+  group('启动与加载性能回归', () {
+    test('localGroups 按维度缓存并在曲库更新后失效', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final trackA = localEntry(localTrack('A'));
+      final trackB = localEntry(localTrack('B'));
+      h.fake.localCachedTracks = [trackA, trackB];
+      await h.controller.init();
+
+      final albums1 = h.controller.localGroups(LocalGrouping.album);
+      final albums2 = h.controller.localGroups(LocalGrouping.album);
+      expect(identical(albums1, albums2), isTrue);
+      final artists1 = h.controller.localGroups(LocalGrouping.artist);
+      final artists2 = h.controller.localGroups(LocalGrouping.artist);
+      expect(identical(artists1, artists2), isTrue);
+      expect(
+        identical(h.controller.localGroups(LocalGrouping.album), albums1),
+        isTrue,
+      );
+
+      h.fake.scannedTracks = [trackA];
+      await h.controller.scanLocal();
+      final albumsAfter = h.controller.localGroups(LocalGrouping.album);
+      expect(identical(albumsAfter, albums1), isFalse);
+      expect(albumsAfter.single.tracks, [trackA]);
+      expect(
+        identical(h.controller.localGroups(LocalGrouping.album), albumsAfter),
+        isTrue,
+      );
+    });
+
+    test('歌单曲目并发请求有界（最多 4 并发）且全部最终完成', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final gates = <int, Completer<CacheHit<List<Track>>>>{
+        for (var i = 1; i <= 6; i++) i: Completer<CacheHit<List<Track>>>(),
+      };
+      var active = 0;
+      var maxActive = 0;
+      h.fake.onLoadPlaylistTracks = (id, refresh, liked, uid) {
+        active++;
+        if (active > maxActive) maxActive = active;
+        return gates[id]!.future.whenComplete(() => active--);
+      };
+
+      final playlists = [
+        for (var i = 1; i <= 6; i++) playlist(i, trackCount: 1),
+      ];
+      final futures = [
+        for (final p in playlists) h.controller.loadPlaylistTracks(p),
+      ];
+      await pump();
+      expect(maxActive, 4);
+      expect(h.fake.loadPlaylistTracksCalls.length, 4);
+
+      gates[1]!.complete(
+        CacheHit(data: [ncmTrack(1)], fromCache: false, ageSecs: 0),
+      );
+      await pump();
+      expect(h.fake.loadPlaylistTracksCalls.length, 5);
+      expect(maxActive, 4);
+
+      for (var i = 2; i <= 6; i++) {
+        if (!gates[i]!.isCompleted) {
+          gates[i]!.complete(
+            CacheHit(data: [ncmTrack(i)], fromCache: false, ageSecs: 0),
+          );
+        }
+      }
+      await Future.wait(futures);
+      await pump();
+      expect(maxActive, 4);
+      for (var i = 1; i <= 6; i++) {
+        expect(
+          h.controller.playlistTracksState(i).tracks.single.id,
+          'ncm:$i',
+        );
+      }
+    });
+
+    test('新拉取歌单列表缺封面不触发二次刷新，缓存命中原有后台刷新仍保留', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final noCover = Playlist(
+        id: 88,
+        name: '我喜欢的音乐',
+        trackCount: 5,
+        isLiked: true,
+        owned: true,
+        subscribed: false,
+        creatorId: 1,
+      );
+      h.fake.onLoadMyPlaylists = (refresh) async =>
+          CacheHit(data: [noCover], fromCache: false, ageSecs: 0);
+
+      await h.controller.loadMyPlaylists();
+      await pump();
+      expect(h.fake.loadMyPlaylistsCalls, [false]);
+      expect(h.controller.playlists.single.cover, isNull);
+
+      final h2 = _Harness();
+      addTearDown(h2.dispose);
+      h2.fake.onLoadMyPlaylists = (refresh) async => CacheHit(
+        data: [noCover],
+        fromCache: !refresh,
+        ageSecs: refresh ? 0 : 30,
+      );
+      await h2.controller.loadMyPlaylists();
+      await pump();
+      await pump();
+      expect(h2.fake.loadMyPlaylistsCalls, [false, true]);
+      expect(h2.controller.playlists.single.id, 88);
     });
   });
 }

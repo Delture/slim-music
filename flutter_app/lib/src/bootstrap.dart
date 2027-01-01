@@ -288,18 +288,6 @@ class AppRuntime {
       playbackListener = onPlaybackChanged;
       playbackController.addListener(onPlaybackChanged);
 
-      // 同步门槛仅加载本地设置并应用初始音量/随机/循环，网络与曲库初始化留在后台。
-      await sessionController.init();
-      sessionInitialized = true;
-      await playbackController.setVolume(
-        sessionController.settings.volume,
-        persist: false,
-      );
-      playbackController.applyPlaybackPrefs(
-        shuffle: sessionController.settings.shuffle,
-        repeat: sessionController.settings.repeat,
-      );
-
       final libraryController = LibraryController(
         core: libraryCore,
         libraryUpdates: core.libraryUpdates,
@@ -310,6 +298,21 @@ class AppRuntime {
         androidLocalSource: androidLocalSource,
       );
       library = libraryController;
+      // 本地曲库缓存/歌单与 session 设置读取互不依赖，提前并行加载以缩短首帧等待。
+      final libraryInitFuture = _runBackground(libraryController.init);
+      unawaited(libraryInitFuture);
+
+      // 同步门槛仅加载本地设置并应用初始音量/随机/循环，网络初始化留在后台。
+      await sessionController.init();
+      sessionInitialized = true;
+      await playbackController.setVolume(
+        sessionController.settings.volume,
+        persist: false,
+      );
+      playbackController.applyPlaybackPrefs(
+        shuffle: sessionController.settings.shuffle,
+        repeat: sessionController.settings.repeat,
+      );
 
       if (systemMediaBridge != null) {
         systemMediaSync = SystemMediaSync(
@@ -334,9 +337,7 @@ class AppRuntime {
         updateService: updateService,
       );
 
-      // 返回后非阻塞执行：曲库初始化、播放会话恢复、桌面扫描与账号资料/歌单/推荐。
-      final libraryInitFuture = _runBackground(libraryController.init);
-      unawaited(libraryInitFuture);
+      // 返回后非阻塞执行：播放会话恢复、桌面扫描与账号资料/歌单/推荐。
       unawaited(
         _runBackground(() async {
           await libraryInitFuture;
