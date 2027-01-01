@@ -8,6 +8,7 @@ import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
+import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -192,14 +193,14 @@ Future<void> _dragHorizontal(
 }
 
 void main() {
-  group('Issue #8 桌面端全屏播放页排版与音量层级', () {
+  group('桌面端全屏播放页左列排版与默认收起音量控件', () {
     for (final viewport in const <Size>[
       Size(1120, 720),
       Size(1280, 800),
       Size(1600, 900),
     ]) {
       testWidgets(
-        '${viewport.width.toInt()}x${viewport.height.toInt()} 宽窗下主进度全宽突出、音量条窄细降权且左列层级清晰',
+        '${viewport.width.toInt()}x${viewport.height.toInt()} 宽窗下左列轴线居中平衡、主进度全宽突出且音量默认收起',
         (tester) async {
           _setViewport(tester, viewport);
           final runtime = await _mountAndOpenNowPlaying(
@@ -211,67 +212,88 @@ void main() {
           final leftRect = tester.getRect(leftCol);
           expect(leftRect.width, closeTo(424.0, 1.0));
 
+          // 封面居中且受尺寸约束保护。
           final coverRect = tester.getRect(
             find.byKey(const Key('np-desktop-cover')),
           );
           expect(coverRect.width, lessThanOrEqualTo(336.5));
           expect(coverRect.left, greaterThanOrEqualTo(leftRect.left));
           expect(coverRect.right, lessThanOrEqualTo(leftRect.right));
+          expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
           expect(coverRect.top, greaterThanOrEqualTo(34.0));
 
-          final seekTrack = find.byKey(const Key('np-seek-bar-track'));
-          final seekRect = tester.getRect(seekTrack);
+          // 曲目信息与喜欢按钮位于左列内。
+          final npPage = find.byKey(const Key('now-playing-page'));
+          expect(
+            find.descendant(of: npPage, matching: find.text('七里香')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: npPage, matching: find.byTooltip('喜欢')),
+            findsOneWidget,
+          );
+
+          // 全宽主进度条保持主视觉权重。
+          final seekRect = tester.getRect(
+            find.byKey(const Key('np-seek-bar-track')),
+          );
           expect(seekRect.width, closeTo(leftRect.width, 1.0));
           expect(seekRect.height, closeTo(4.5, 0.2));
+          expect(seekRect.center.dx, closeTo(leftRect.center.dx, 1.0));
 
-          final volumeSlider = find.byKey(
-            const Key('np-desktop-volume-slider'),
+          // 主播控行视觉居中且左右对称，与封面宽度节奏协调。
+          final controlsRect = tester.getRect(
+            find.byKey(const Key('np-desktop-controls-row')),
           );
-          final volumeSliderRect = tester.getRect(volumeSlider);
-          expect(volumeSliderRect.width, inInclusiveRange(72.0, 110.0));
-          expect(volumeSliderRect.width, closeTo(96.0, 0.1));
-          expect(volumeSliderRect.width, lessThan(seekRect.width * 0.35));
-
-          final volumeTrack = find.byKey(const Key('np-desktop-volume-track'));
-          final volumeTrackRect = tester.getRect(volumeTrack);
-          expect(volumeTrackRect.height, closeTo(3.0, 0.2));
-          expect(volumeTrackRect.height, lessThan(seekRect.height));
-
-          final mainTrackColor = _trackColor(
-            tester,
-            const Key('np-seek-bar-track'),
-          );
-          final mainFillColor = tester
-              .widget<ColoredBox>(find.byKey(const Key('np-seek-bar-fill')))
-              .color;
-          final volumeTrackColor = _trackColor(
-            tester,
-            const Key('np-desktop-volume-track'),
-          );
-          final volumeFillColor = tester
-              .widget<ColoredBox>(
-                find.byKey(const Key('np-desktop-volume-fill')),
-              )
-              .color;
-          expect(volumeTrackColor.a, closeTo(0.12, 0.01));
-          expect(mainTrackColor.a, closeTo(0.20, 0.01));
-          expect(volumeTrackColor.a, lessThan(mainTrackColor.a));
-          expect(volumeFillColor.a, closeTo(0.46, 0.01));
-          expect(mainFillColor.a, closeTo(0.86, 0.01));
-          expect(volumeFillColor.a, lessThan(mainFillColor.a));
+          expect(controlsRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+          expect(controlsRect.width, lessThanOrEqualTo(leftRect.width));
+          expect(controlsRect.width, inInclusiveRange(292.0, 356.0));
 
           final playRect = tester.getRect(
             find.byKey(const Key('now-playing-play-pause')),
           );
+          expect(playRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+          final prevRect = tester.getRect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(AppleSkipPrevIcon),
+            ),
+          );
+          final nextRect = tester.getRect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(AppleSkipNextIcon),
+            ),
+          );
+          expect(
+            playRect.center.dx - prevRect.center.dx,
+            closeTo(nextRect.center.dx - playRect.center.dx, 1.0),
+          );
+
+          // 次级工具行默认紧凑居中（无拉伸空洞），仅显示喇叭按钮与队列按钮，不常驻音量条。
           final utilityRow = find.byKey(const Key('np-desktop-utility-row'));
           final utilityRect = tester.getRect(utilityRow);
+          expect(utilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+          expect(utilityRect.width, lessThan(140.0));
+          expect(utilityRect.width, greaterThan(60.0));
+          expect(
+            find.byKey(const Key('np-desktop-volume-button')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('np-desktop-volume-slider')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const Key('np-desktop-mute-button')),
+            findsNothing,
+          );
 
-          // 封面 → 曲目/主进度 → 播控 → 次级工具行纵向次序明确、无重叠且不越出视口。
+          // 封面 → 主进度 → 播控 → 次级工具行纵向次序明确、无重叠且不越出视口。
           expect(coverRect.bottom, lessThan(seekRect.top));
           expect(seekRect.bottom, lessThan(playRect.top));
           expect(playRect.bottom, lessThan(utilityRect.top));
           expect(utilityRect.bottom, lessThanOrEqualTo(viewport.height));
-          expect(utilityRect.contains(volumeSliderRect.center), isTrue);
           expect(
             utilityRect.contains(
               tester.getCenter(find.byKey(const Key('np-queue-button'))),
@@ -285,16 +307,27 @@ void main() {
       );
     }
 
-    testWidgets('音量悬停/拖拽、静音、主进度拖拽与队列入口交互完整可用', (tester) async {
+    testWidgets('展开音量后可悬停/拖拽/静音，主进度拖拽与队列入口交互完整可用', (tester) async {
       _setViewport(tester, const Size(1280, 800));
       final runtime = await _mountAndOpenNowPlaying(
         tester,
         chromeStyle: DesktopChromeStyle.macos,
       );
 
+      // 先点击喇叭图标展开音量滑块。
+      await tester.tap(find.byKey(const Key('np-desktop-volume-button')));
+      await tester.pumpAndSettle();
+
       final volumeSlider = find.byKey(const Key('np-desktop-volume-slider'));
       final volumeTrack = find.byKey(const Key('np-desktop-volume-track'));
+      final seekTrack = find.byKey(const Key('np-seek-bar-track'));
+      expect(volumeSlider, findsOneWidget);
       final sliderRect = tester.getRect(volumeSlider);
+      expect(sliderRect.width, closeTo(104.0, 0.1));
+      expect(
+        sliderRect.width,
+        lessThan(tester.getRect(seekTrack).width * 0.35),
+      );
 
       // 悬停音量条：轨道微增粗提亮，但不超过主进度条静息高度与亮度，不争夺视觉重心。
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -308,10 +341,7 @@ void main() {
       expect(tester.getSize(volumeTrack).height, closeTo(4.5, 0.2));
       expect(
         tester.getSize(volumeTrack).height,
-        lessThanOrEqualTo(
-          tester.getSize(find.byKey(const Key('np-seek-bar-track'))).height +
-              0.1,
-        ),
+        lessThanOrEqualTo(tester.getSize(seekTrack).height + 0.1),
       );
       expect(
         tester
@@ -330,6 +360,27 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));
       expect(tester.getSize(volumeTrack).height, closeTo(3.0, 0.2));
+
+      final mainTrackColor = _trackColor(
+        tester,
+        const Key('np-seek-bar-track'),
+      );
+      final mainFillColor = tester
+          .widget<ColoredBox>(find.byKey(const Key('np-seek-bar-fill')))
+          .color;
+      final volumeTrackColor = _trackColor(
+        tester,
+        const Key('np-desktop-volume-track'),
+      );
+      final volumeFillColor = tester
+          .widget<ColoredBox>(find.byKey(const Key('np-desktop-volume-fill')))
+          .color;
+      expect(volumeTrackColor.a, closeTo(0.12, 0.01));
+      expect(mainTrackColor.a, closeTo(0.20, 0.01));
+      expect(volumeTrackColor.a, lessThan(mainTrackColor.a));
+      expect(volumeFillColor.a, closeTo(0.46, 0.01));
+      expect(mainFillColor.a, closeTo(0.86, 0.01));
+      expect(volumeFillColor.a, lessThan(mainFillColor.a));
 
       // 点击音量条约 25% 位置。
       await tester.tapAt(
@@ -360,6 +411,11 @@ void main() {
       expect(runtime.playback.state.volume, closeTo(volumeBeforeMute, 0.01));
       expect(find.byTooltip('静音'), findsOneWidget);
 
+      // 再次点击喇叭按钮收起音量条。
+      await tester.tap(find.byKey(const Key('np-desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('np-desktop-volume-slider')), findsNothing);
+
       // 主进度条拖拽 seek 到约 50%。
       final seekBar = find.byKey(const Key('np-seek-bar'));
       final seekRect = tester.getRect(seekBar);
@@ -372,14 +428,27 @@ void main() {
       final expectedMs = runtime.playback.state.duration.inMilliseconds * 0.5;
       expect(
         runtime.playback.state.position.inMilliseconds,
-        closeTo(expectedMs, 35000), // 50% ± 若干触控阈值误差
+        closeTo(expectedMs, 35000),
       );
       expect(
         runtime.playback.state.position,
         greaterThan(const Duration(seconds: 70)),
       );
 
-      // 队列入口仍位于桌面工具行且可正常开合队列抽屉。
+      // 喜欢按钮保持可用。
+      final likeButton = find.descendant(
+        of: find.byKey(const Key('now-playing-page')),
+        matching: find.byTooltip('喜欢'),
+      );
+      await tester.tap(likeButton);
+      await tester.pump();
+      expect(runtime.session.state.isLiked(801), isTrue);
+      expect(find.byTooltip('取消喜欢'), findsOneWidget);
+      await tester.tap(find.byTooltip('取消喜欢'));
+      await tester.pump();
+      expect(runtime.session.state.isLiked(801), isFalse);
+
+      // 队列入口位于底部次级工具行且可正常开合队列抽屉。
       await tester.tap(find.byKey(const Key('np-queue-button')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('queue-drawer-panel')), findsOneWidget);
@@ -389,7 +458,7 @@ void main() {
     });
 
     testWidgets('820px 窄桌面与低矮窗口边界无溢出且封面/左列受约束保护', (tester) async {
-      // 窄宽低矮桌面窗口：确保左列缩窄与纵向高度保护，不发生溢出。
+      // 窄宽低矮桌面窗口：确保左列缩窄与纵向高度保护，展开音量也不溢出。
       _setViewport(tester, const Size(820, 620));
       var runtime = await _mountAndOpenNowPlaying(
         tester,
@@ -405,15 +474,26 @@ void main() {
       expect(leftRect.width, lessThan(424.0));
       expect(leftRect.width, greaterThan(300.0));
       expect(coverRect.width, lessThanOrEqualTo(leftRect.width - 20.0));
-      expect(coverRect.left, greaterThanOrEqualTo(leftRect.left));
-      expect(coverRect.right, lessThanOrEqualTo(leftRect.right));
+      expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
       expect(
         tester.getRect(find.byKey(const Key('np-seek-bar-track'))).width,
         closeTo(leftRect.width, 1.0),
       );
       expect(
+        tester.getRect(find.byKey(const Key('np-desktop-utility-row'))).center.dx,
+        closeTo(leftRect.center.dx, 1.0),
+      );
+
+      await tester.tap(find.byKey(const Key('np-desktop-volume-button')));
+      await tester.pumpAndSettle();
+      final expandedUtilityRect = tester.getRect(
+        find.byKey(const Key('np-desktop-utility-row')),
+      );
+      expect(expandedUtilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+      expect(expandedUtilityRect.width, lessThan(leftRect.width));
+      expect(
         tester.getRect(find.byKey(const Key('np-desktop-volume-slider'))).width,
-        closeTo(96.0, 0.1),
+        closeTo(104.0, 0.1),
       );
       expect(tester.takeException(), isNull);
       await _disposeRuntime(tester, runtime);
@@ -459,6 +539,7 @@ void main() {
       );
 
       expect(find.byKey(const Key('np-desktop-volume-slider')), findsNothing);
+      expect(find.byKey(const Key('np-desktop-volume-button')), findsNothing);
       expect(find.byKey(const Key('np-mobile-drag-handle')), findsOneWidget);
       expect(find.byKey(const Key('np-mobile-lyrics-toggle')), findsOneWidget);
       expect(find.byKey(const Key('np-queue-button')), findsOneWidget);
