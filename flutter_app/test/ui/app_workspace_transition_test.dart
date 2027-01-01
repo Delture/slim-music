@@ -627,7 +627,7 @@ void main() {
     await _dispose(tester, runtime);
   });
 
-  group('液态玻璃顶栏叠层、氛围底与无 SaveLayer 回归', () {
+  group('液态玻璃顶栏叠层与无 SaveLayer 回归', () {
     List<Widget> ancestorsOf(
       WidgetTester tester,
       Finder finder, {
@@ -694,14 +694,11 @@ void main() {
         reason: '桌面端页面应通过 MediaQuery.padding.top 获知悬浮顶栏高度 58px',
       );
 
-      // 环境氛围底位于页面槽位不透明画布之上、页面正文之下。
-      final ambientFinder = find.byKey(const Key('workspace-ambient-backdrop'));
-      expect(ambientFinder, findsOneWidget);
-      final ambientWidget = tester.widget<CustomPaint>(ambientFinder);
-      expect(ambientWidget.painter, isNotNull);
+      // 工作区保持纯中性灰画布，不叠加彩色环境氛围底或装饰光晕。
       expect(
-        find.descendant(of: ambientFinder, matching: find.byType(HomePage)),
-        findsOneWidget,
+        find.byKey(const Key('workspace-ambient-backdrop')),
+        findsNothing,
+        reason: '页面整体背景必须保持纯中性灰，不得添加彩色氛围底',
       );
 
       // 顶栏胶囊使用真实 LiquidGlassSurface(variant: pill, elevated: true)，

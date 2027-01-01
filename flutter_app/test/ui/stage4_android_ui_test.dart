@@ -305,7 +305,7 @@ void main() {
       MediaQuery.paddingOf(tester.element(find.byType(HomePage))).top,
       closeTo(36.0 + 66.0, 0.5),
     );
-    expect(find.byKey(const Key('workspace-ambient-backdrop')), findsOneWidget);
+    expect(find.byKey(const Key('workspace-ambient-backdrop')), findsNothing);
 
     final searchPillSurface = tester.widget<LiquidGlassSurface>(
       find.descendant(

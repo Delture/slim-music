@@ -345,7 +345,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     final topBarTotalHeight = _TopBar.totalHeight(
       hasDesktopTitleBar: hasDesktopTitleBar,
     );
-    final topBarZoneHeight = safeTopInset + topBarTotalHeight;
 
     return PopScope(
       canPop: !hasInAppBack && androidBridge == null,
@@ -423,10 +422,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                                 ),
                               ),
                             ),
-                            child: _buildAnimatedCurrentPage(
-                              pageContext,
-                              topBarZoneHeight: topBarZoneHeight,
-                            ),
+                            child: _buildAnimatedCurrentPage(pageContext),
                           );
                         },
                       ),
@@ -565,10 +561,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     ),
   };
 
-  Widget _buildAnimatedCurrentPage(
-    BuildContext context, {
-    required double topBarZoneHeight,
-  }) {
+  Widget _buildAnimatedCurrentPage(BuildContext context) {
     final palette = context.palette;
     final reduced = SlimMotion.reducedMotion(context);
     final underRoute = _transitionUnderRoute;
@@ -584,7 +577,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
             offset: _restAnimation,
             palette: palette,
             canvasColor: palette.canvas,
-            topBarZoneHeight: topBarZoneHeight,
             castLeadingShadow: false,
           ),
         ],
@@ -600,7 +592,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
           offset: _underPageOffset,
           palette: palette,
           canvasColor: palette.canvas,
-          topBarZoneHeight: topBarZoneHeight,
           castLeadingShadow: false,
         ),
         _buildPageSlot(
@@ -608,7 +599,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
           offset: _overPageOffset,
           palette: palette,
           canvasColor: palette.canvas,
-          topBarZoneHeight: topBarZoneHeight,
           castLeadingShadow: true,
         ),
       ],
@@ -620,7 +610,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     required Animation<Offset> offset,
     required SlimPalette palette,
     required Color canvasColor,
-    required double topBarZoneHeight,
     required bool castLeadingShadow,
   }) {
     return KeyedSubtree(
@@ -633,12 +622,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
               : _stillValueAnimation,
           child: ColoredBox(
             color: canvasColor,
-            child: _PageAmbientBackdrop(
-              runtime: widget.runtime,
-              palette: palette,
-              topZoneHeight: topBarZoneHeight,
-              child: _buildPage(route),
-            ),
+            child: _buildPage(route),
           ),
           builder: (context, child) {
             if (!castLeadingShadow) {
@@ -1090,320 +1074,5 @@ class _UpdatePromptPillState extends State<_UpdatePromptPill> {
         ),
       ),
     );
-  }
-}
-
-/// 页面背景环境层：
-/// 在不遮挡正文画布的前提下绘制克制的暖陶土/中性环境光晕，
-/// 让悬浮在页面上方的顶栏玻璃胶囊、底部播放条与队列抽屉在任何页面都有真实色阶可供折射；
-/// 仅监听当前曲目 ID 变化做确定性相位微调，不因播放进度 tick 重建。
-class _PageAmbientBackdrop extends StatefulWidget {
-  const _PageAmbientBackdrop({
-    required this.runtime,
-    required this.palette,
-    required this.topZoneHeight,
-    required this.child,
-  });
-
-  final AppRuntime runtime;
-  final SlimPalette palette;
-  final double topZoneHeight;
-  final Widget child;
-
-  @override
-  State<_PageAmbientBackdrop> createState() => _PageAmbientBackdropState();
-}
-
-class _PageAmbientBackdropState extends State<_PageAmbientBackdrop> {
-  String? _trackId;
-  int _toneSeed = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _bindPlayback(widget.runtime);
-  }
-
-  @override
-  void didUpdateWidget(covariant _PageAmbientBackdrop oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.runtime, widget.runtime)) {
-      oldWidget.runtime.playback.removeListener(_onPlaybackChanged);
-      _bindPlayback(widget.runtime);
-    }
-  }
-
-  void _bindPlayback(AppRuntime runtime) {
-    _trackId = runtime.playback.state.current?.id;
-    _toneSeed = _seedFromTrackId(_trackId);
-    runtime.playback.addListener(_onPlaybackChanged);
-  }
-
-  void _onPlaybackChanged() {
-    final nextId = widget.runtime.playback.state.current?.id;
-    if (nextId == _trackId) return;
-    _trackId = nextId;
-    final nextSeed = _seedFromTrackId(nextId);
-    if (nextSeed != _toneSeed && mounted) {
-      setState(() => _toneSeed = nextSeed);
-    }
-  }
-
-  static int _seedFromTrackId(String? trackId) {
-    if (trackId == null || trackId.isEmpty) return 0;
-    var hash = 2166136261;
-    for (final unit in trackId.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 16777619) & 0x7fffffff;
-    }
-    return hash;
-  }
-
-  @override
-  void dispose() {
-    widget.runtime.playback.removeListener(_onPlaybackChanged);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
-    final enabled =
-        widget.palette.glassMode != GlassRenderMode.solid && !highContrast;
-    return CustomPaint(
-      key: const Key('workspace-ambient-backdrop'),
-      painter: _WorkspaceAmbientBackdropPainter(
-        palette: widget.palette,
-        toneSeed: _toneSeed,
-        topZoneHeight: widget.topZoneHeight,
-        enabled: enabled,
-      ),
-      child: RepaintBoundary(child: widget.child),
-    );
-  }
-}
-
-/// 工作区克制环境氛围画笔：
-/// - 严格保持纯中性灰底 + 暖陶土橙 `#D97757` 体系（无蓝紫渐变、无高饱和花哨图块）；
-/// - 在顶栏与底栏背后提供柔和渐变色场，中部保持高纯度中性留白；
-/// - 方便玻璃折射带与 7-tap 光谱色散在任意页面（含空列表/纯灰卡片）可见。
-class _WorkspaceAmbientBackdropPainter extends CustomPainter {
-  const _WorkspaceAmbientBackdropPainter({
-    required this.palette,
-    required this.toneSeed,
-    required this.topZoneHeight,
-    required this.enabled,
-  });
-
-  final SlimPalette palette;
-  final int toneSeed;
-  final double topZoneHeight;
-  final bool enabled;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (!enabled || size.width <= 1 || size.height <= 1) return;
-
-    final isDark = palette.isDark;
-    final w = size.width;
-    final h = size.height;
-    final topZone = topZoneHeight.clamp(48.0, math.min(128.0, h * 0.26));
-
-    // 严格限定在暖陶土/杏砂/暖赭中性色域内（零蓝紫），按曲目种子做克制相位微调。
-    final anchorTerracotta = Color.lerp(
-      palette.accent,
-      const Color(0xFFD97757),
-      0.55,
-    )!;
-    final variant = toneSeed & 3;
-    final Color warmPrimary;
-    final Color warmSecondary;
-    final Color warmTertiary;
-    switch (variant) {
-      case 0:
-        warmPrimary = anchorTerracotta;
-        warmSecondary = const Color(0xFFE1A173);
-        warmTertiary = const Color(0xFFC9876B);
-      case 1:
-        warmPrimary =
-            Color.lerp(anchorTerracotta, const Color(0xFFE08E6D), 0.45)!;
-        warmSecondary = const Color(0xFFD9A47E);
-        warmTertiary = const Color(0xFFC47D68);
-      case 2:
-        warmPrimary =
-            Color.lerp(anchorTerracotta, const Color(0xFFD48363), 0.45)!;
-        warmSecondary = const Color(0xFFE3AD84);
-        warmTertiary = const Color(0xFFBC826C);
-      default:
-        warmPrimary =
-            Color.lerp(anchorTerracotta, const Color(0xFFDF8B5E), 0.5)!;
-        warmSecondary = const Color(0xFFDAA683);
-        warmTertiary = const Color(0xFFC88A72);
-    }
-
-    final shiftX = switch (variant) {
-      0 => 0.0,
-      1 => 0.03,
-      2 => -0.025,
-      _ => 0.015,
-    };
-
-    // 1. 极轻斜向环境洗色：保持画面纯净，同时消除空页大面积死平底。
-    final washRect = Offset.zero & size;
-    canvas.drawRect(
-      washRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            warmPrimary.withValues(alpha: isDark ? 0.085 : 0.055),
-            warmSecondary.withValues(alpha: isDark ? 0.025 : 0.018),
-            Colors.transparent,
-            warmTertiary.withValues(alpha: isDark ? 0.03 : 0.02),
-            warmPrimary.withValues(alpha: isDark ? 0.075 : 0.045),
-          ],
-          stops: const [0.0, 0.22, 0.52, 0.80, 1.0],
-        ).createShader(washRect),
-    );
-
-    // 2. 顶栏左侧暖陶土环境光晕（主页标题与返回/更新胶囊折射源）。
-    _drawRadialGlow(
-      canvas,
-      size,
-      center: Offset(w * (0.14 + shiftX), topZone * 0.42),
-      radius: math.max(w * 0.36, 280.0),
-      color: warmPrimary,
-      peakAlpha: isDark ? 0.24 : 0.19,
-      midAlpha: isDark ? 0.10 : 0.075,
-    );
-
-    // 3. 顶栏右侧暖砂环境光晕（搜索胶囊与头像胶囊折射源）。
-    _drawRadialGlow(
-      canvas,
-      size,
-      center: Offset(w * (0.86 - shiftX), topZone * 0.58),
-      radius: math.max(w * 0.32, 260.0),
-      color: warmSecondary,
-      peakAlpha: isDark ? 0.21 : 0.16,
-      midAlpha: isDark ? 0.085 : 0.06,
-    );
-
-    // 4. 顶栏区域柔和水平天光带（为顶栏胶囊提供清晰边缘亮度阶跃）。
-    final topSheenHeight = math.min(topZone * 1.25, h * 0.26);
-    final topSheenRect = Rect.fromLTWH(0, 0, w, topSheenHeight);
-    canvas.drawRect(
-      topSheenRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: isDark ? 0.05 : 0.28),
-            warmPrimary.withValues(alpha: isDark ? 0.02 : 0.015),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.55, 1.0],
-        ).createShader(topSheenRect),
-    );
-
-    // 5. 底栏左侧光晕（覆盖播放条左侧圆弧与播控组下方）。
-    _drawRadialGlow(
-      canvas,
-      size,
-      center: Offset(w * (0.20 + shiftX * 0.6), h - 34),
-      radius: math.max(w * 0.36, 280.0),
-      color: warmSecondary,
-      peakAlpha: isDark ? 0.24 : 0.18,
-      midAlpha: isDark ? 0.10 : 0.07,
-    );
-
-    // 6. 底栏右侧光晕（覆盖桌面端音量/队列区与移动端下一首下方）。
-    _drawRadialGlow(
-      canvas,
-      size,
-      center: Offset(w * (0.82 - shiftX * 0.6), h - 28),
-      radius: math.max(w * 0.34, 260.0),
-      color: warmPrimary,
-      peakAlpha: isDark ? 0.24 : 0.185,
-      midAlpha: isDark ? 0.10 : 0.075,
-    );
-
-    // 7. 底栏背后横贯长胶囊的暖色地平过渡带（消除底部 112px 平底留白）。
-    final bottomBandHeight = math.min(172.0, h * 0.28);
-    final bottomBandRect = Rect.fromLTWH(
-      0,
-      h - bottomBandHeight,
-      w,
-      bottomBandHeight,
-    );
-    canvas.drawRect(
-      bottomBandRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            warmTertiary.withValues(alpha: isDark ? 0.085 : 0.06),
-            warmPrimary.withValues(alpha: isDark ? 0.17 : 0.125),
-            anchorTerracotta.withValues(alpha: isDark ? 0.12 : 0.09),
-          ],
-          stops: const [0.0, 0.42, 0.82, 1.0],
-        ).createShader(bottomBandRect),
-    );
-
-    final bottomCoreRect = Rect.fromCenter(
-      center: Offset(w * 0.5, h - 24),
-      width: math.min(w * 0.74, 840.0),
-      height: math.min(112.0, h * 0.2),
-    );
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            warmPrimary.withValues(alpha: isDark ? 0.16 : 0.11),
-            warmSecondary.withValues(alpha: isDark ? 0.06 : 0.04),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.55, 1.0],
-        ).createShader(bottomCoreRect),
-    );
-  }
-
-  void _drawRadialGlow(
-    Canvas canvas,
-    Size size, {
-    required Offset center,
-    required double radius,
-    required Color color,
-    required double peakAlpha,
-    required double midAlpha,
-  }) {
-    final rect = Rect.fromCircle(center: center, radius: radius);
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            color.withValues(alpha: peakAlpha),
-            color.withValues(alpha: midAlpha),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.48, 1.0],
-        ).createShader(rect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _WorkspaceAmbientBackdropPainter oldDelegate) {
-    return oldDelegate.enabled != enabled ||
-        oldDelegate.toneSeed != toneSeed ||
-        (oldDelegate.topZoneHeight - topZoneHeight).abs() > 0.5 ||
-        oldDelegate.palette.isDark != palette.isDark ||
-        oldDelegate.palette.canvas != palette.canvas ||
-        oldDelegate.palette.accent != palette.accent ||
-        oldDelegate.palette.accentId != palette.accentId;
   }
 }
