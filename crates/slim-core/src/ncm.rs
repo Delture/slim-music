@@ -519,8 +519,14 @@ pub async fn liked_tracks(cookie: &Option<String>, uid: i64, playlist_id: i64) -
     let (entries, detail_track_count, detail_err) = detail;
     let order = merge_liked_order(entries, detail_track_count, detail_err, uid, likes_res)?;
     use futures_util::{stream, StreamExt};
+    // 先转为 owned 分块，避免把 &[i64] 借用切片捕获进 async 闭包触发 FRB wrap_async 高阶生命周期错误。
+    let chunks: Vec<(usize, Vec<i64>)> = order
+        .chunks(500)
+        .enumerate()
+        .map(|(i, c)| (i, c.to_vec()))
+        .collect();
     let chunk_results: Vec<Result<(usize, Vec<Track>), String>> =
-        stream::iter(order.chunks(500).enumerate())
+        stream::iter(chunks)
             .map(|(chunk_idx, chunk)| {
                 let cookie = cookie.clone();
                 async move {
