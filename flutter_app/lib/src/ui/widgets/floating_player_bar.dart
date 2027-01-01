@@ -18,8 +18,9 @@ import 'apple_media_icons.dart';
 ///   无播放键实体圆盘底色，高对比大粗实纯白（深色）/深炭黑（浅色）媒体图标；
 /// - 移动端（< 720px）：高 58px、全圆角长胶囊（`BorderRadius.circular(999)`），
 ///   同心高圆角封面 + 歌名/歌手 + 无底盘大粗实播放/下一首图标 + 贴边纤细进度轨；
-/// - 玻璃壳体留在 `LiquidGlassSurface` 根层并由内部 `RepaintBoundary` 隔离播控高频重建，
-///   播放进度 tick 不再触发外层玻璃折射着色器重绘。
+/// - 玻璃壳体留在 `LiquidGlassSurface` 根层并由内部 `RepaintBoundary` 隔离播控高频重建；
+///   播放进度通过 `PlaybackController.positionListenable` 驱动内部进度/时间区局部刷新，
+///   不再触发外层玻璃折射着色器或整条胶囊重绘。
 class FloatingPlayerBar extends StatelessWidget {
   const FloatingPlayerBar({
     super.key,
@@ -174,7 +175,6 @@ class _DesktopPlayerBarContent extends StatefulWidget {
 }
 
 class _DesktopPlayerBarContentState extends State<_DesktopPlayerBarContent> {
-  double? _draggingProgress;
   double _lastNonZeroVolume = 0.8;
   late Listenable _listenable;
 
@@ -196,15 +196,6 @@ class _DesktopPlayerBarContentState extends State<_DesktopPlayerBarContent> {
         widget.runtime.session,
       ]);
     }
-  }
-
-  void _commitSeek(PlaybackState playback, double ratio) {
-    final totalMs = playback.duration.inMilliseconds;
-    if (totalMs <= 0) return;
-    final target = Duration(
-      milliseconds: (totalMs * ratio.clamp(0.0, 1.0)).round(),
-    );
-    unawaited(widget.runtime.playback.seek(target));
   }
 
   void _toggleMute(PlaybackState playback) {
@@ -250,16 +241,6 @@ class _DesktopPlayerBarContentState extends State<_DesktopPlayerBarContent> {
           alpha: palette.isDark ? 0.66 : 0.62,
         );
         final disabledInk = primaryInk.withValues(alpha: 0.30);
-
-        final durationMs = playback.duration.inMilliseconds;
-        final positionMs = playback.position.inMilliseconds;
-        final rawProgress = durationMs > 0
-            ? (positionMs / durationMs).clamp(0.0, 1.0)
-            : 0.0;
-        final displayProgress = _draggingProgress ?? rawProgress;
-        final displayPos = _draggingProgress != null && durationMs > 0
-            ? Duration(milliseconds: (durationMs * _draggingProgress!).round())
-            : playback.position;
 
         return Material(
           type: MaterialType.transparency,
@@ -347,77 +328,15 @@ class _DesktopPlayerBarContentState extends State<_DesktopPlayerBarContent> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          InkWell(
-                            onTap: track == null
-                                ? null
-                                : widget.onOpenNowPlaying,
-                            borderRadius: BorderRadius.circular(4),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    FloatingPlayerBar._trackHeadline(track),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: track == null
-                                          ? secondaryInk
-                                          : primaryInk,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '${formatTime(displayPos)} / ${formatTime(playback.duration)}',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: secondaryInk,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          if (playback.error.isNotEmpty)
-                            Text(
-                              playback.error,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            )
-                          else
-                            _CompactSeekBar(
-                              value: displayProgress,
-                              enabled: hasQueue && durationMs > 0,
-                              activeColor: primaryInk.withValues(
-                                alpha: palette.isDark ? 0.92 : 0.85,
-                              ),
-                              trackColor: primaryInk.withValues(
-                                alpha: palette.isDark ? 0.20 : 0.16,
-                              ),
-                              onChangeStart: (v) =>
-                                  setState(() => _draggingProgress = v),
-                              onChanged: (v) =>
-                                  setState(() => _draggingProgress = v),
-                              onChangeEnd: (v) {
-                                setState(() => _draggingProgress = null);
-                                _commitSeek(playback, v);
-                              },
-                            ),
-                        ],
+                      child: _DesktopTrackProgress(
+                        runtime: widget.runtime,
+                        track: track,
+                        duration: playback.duration,
+                        error: playback.error,
+                        enabledSeek: hasQueue,
+                        primaryInk: primaryInk,
+                        secondaryInk: secondaryInk,
+                        onOpenNowPlaying: widget.onOpenNowPlaying,
                       ),
                     ),
                   ],
@@ -502,6 +421,142 @@ class _DesktopPlayerBarContentState extends State<_DesktopPlayerBarContent> {
   }
 }
 
+/// 桌面播放条进度与时间区：仅监听 [PlaybackController.positionListenable]，
+/// 播放进度 tick 只刷新时间文本与进度条，不触发外层整体或玻璃壳体重建。
+class _DesktopTrackProgress extends StatefulWidget {
+  const _DesktopTrackProgress({
+    required this.runtime,
+    required this.track,
+    required this.duration,
+    required this.error,
+    required this.enabledSeek,
+    required this.primaryInk,
+    required this.secondaryInk,
+    required this.onOpenNowPlaying,
+  });
+
+  final AppRuntime runtime;
+  final Track? track;
+  final Duration duration;
+  final String error;
+  final bool enabledSeek;
+  final Color primaryInk;
+  final Color secondaryInk;
+  final VoidCallback onOpenNowPlaying;
+
+  @override
+  State<_DesktopTrackProgress> createState() => _DesktopTrackProgressState();
+}
+
+class _DesktopTrackProgressState extends State<_DesktopTrackProgress> {
+  double? _draggingProgress;
+
+  @override
+  void didUpdateWidget(covariant _DesktopTrackProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track?.id != widget.track?.id) {
+      _draggingProgress = null;
+    }
+  }
+
+  void _commitSeek(double ratio) {
+    final totalMs = widget.duration.inMilliseconds;
+    if (totalMs <= 0) return;
+    final target = Duration(
+      milliseconds: (totalMs * ratio.clamp(0.0, 1.0)).round(),
+    );
+    unawaited(widget.runtime.playback.seek(target));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final isDark = palette.isDark;
+    return ValueListenableBuilder<Duration>(
+      valueListenable: widget.runtime.playback.positionListenable,
+      builder: (context, tickPosition, _) {
+        final durationMs = widget.duration.inMilliseconds;
+        final positionMs = tickPosition.inMilliseconds;
+        final rawProgress = durationMs > 0
+            ? (positionMs / durationMs).clamp(0.0, 1.0)
+            : 0.0;
+        final displayProgress = _draggingProgress ?? rawProgress;
+        final displayPos = _draggingProgress != null && durationMs > 0
+            ? Duration(milliseconds: (durationMs * _draggingProgress!).round())
+            : tickPosition;
+
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: widget.track == null ? null : widget.onOpenNowPlaying,
+              borderRadius: BorderRadius.circular(4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      FloatingPlayerBar._trackHeadline(widget.track),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: widget.track == null
+                            ? widget.secondaryInk
+                            : widget.primaryInk,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${formatTime(displayPos)} / ${formatTime(widget.duration)}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: widget.secondaryInk,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 5),
+            if (widget.error.isNotEmpty)
+              Text(
+                widget.error,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              )
+            else
+              _CompactSeekBar(
+                value: displayProgress,
+                enabled: widget.enabledSeek && durationMs > 0,
+                activeColor: widget.primaryInk.withValues(
+                  alpha: isDark ? 0.92 : 0.85,
+                ),
+                trackColor: widget.primaryInk.withValues(
+                  alpha: isDark ? 0.20 : 0.16,
+                ),
+                onChangeStart: (v) =>
+                    setState(() => _draggingProgress = v),
+                onChanged: (v) => setState(() => _draggingProgress = v),
+                onChangeEnd: (v) {
+                  setState(() => _draggingProgress = null);
+                  _commitSeek(v);
+                },
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// 移动端长胶囊内部播控内容（由内层 RepaintBoundary 隔离，避免进度 tick 重绘外层玻璃）。
 class _MobilePlayerBarContent extends StatelessWidget {
   const _MobilePlayerBarContent({
@@ -523,10 +578,6 @@ class _MobilePlayerBarContent extends StatelessWidget {
         final playback = runtime.playback.state;
         final track = playback.current;
         final hasQueue = playback.queue.isNotEmpty;
-        final durationMs = playback.duration.inMilliseconds;
-        final progress = durationMs > 0
-            ? (playback.position.inMilliseconds / durationMs).clamp(0.0, 1.0)
-            : 0.0;
 
         final primaryInk = palette.isDark ? Colors.white : const Color(0xFF141418);
         final secondaryInk = primaryInk.withValues(
@@ -625,29 +676,43 @@ class _MobilePlayerBarContent extends StatelessWidget {
                 ),
               ),
             ),
-            // 底部贴边纤细进度轨：严格避开胶囊左右 29px 半圆弧端区
+            // 底部贴边纤细进度轨：严格避开胶囊左右 29px 半圆弧端区；
+            // 仅监听 positionListenable，进度 tick 不重建整条胶囊内容。
             Positioned(
               left: 30,
               right: 30,
               bottom: 2.5,
-              child: IgnorePointer(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: SizedBox(
-                    height: 2.2,
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      backgroundColor: primaryInk.withValues(
-                        alpha: palette.isDark ? 0.14 : 0.12,
-                      ),
-                      valueColor: AlwaysStoppedAnimation(
-                        primaryInk.withValues(
-                          alpha: palette.isDark ? 0.85 : 0.78,
+              child: ValueListenableBuilder<Duration>(
+                valueListenable: runtime.playback.positionListenable,
+                builder: (context, tickPosition, _) {
+                  final durationMs =
+                      runtime.playback.state.duration.inMilliseconds;
+                  final progress = durationMs > 0
+                      ? (tickPosition.inMilliseconds / durationMs).clamp(
+                          0.0,
+                          1.0,
+                        )
+                      : 0.0;
+                  return IgnorePointer(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: SizedBox(
+                        height: 2.2,
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          backgroundColor: primaryInk.withValues(
+                            alpha: palette.isDark ? 0.14 : 0.12,
+                          ),
+                          valueColor: AlwaysStoppedAnimation(
+                            primaryInk.withValues(
+                              alpha: palette.isDark ? 0.85 : 0.78,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
           ],

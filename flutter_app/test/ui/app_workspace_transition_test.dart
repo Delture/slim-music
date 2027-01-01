@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
+import 'package:slim_music/src/core/core_api.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/theme/slim_theme.dart';
 import 'package:slim_music/src/ui/pages/collection_detail_page.dart';
@@ -13,6 +14,8 @@ import 'package:slim_music/src/ui/pages/search_page.dart';
 import 'package:slim_music/src/ui/pages/settings_page.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 import 'package:slim_music/src/ui/widgets/floating_player_bar.dart';
+import 'package:slim_music/src/widgets/cover_art.dart';
+import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
 import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -61,8 +64,10 @@ Future<AppRuntime> _mount(
   required _TransitionCoreApi core,
   required FakeLibraryCoreApi libraryCore,
   DesktopChromeStyle? chromeOverride,
+  Size viewport = const Size(1280, 800),
+  FakeAudioBackend? audioBackend,
 }) async {
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(() {
     tester.view.resetPhysicalSize();
@@ -74,7 +79,7 @@ Future<AppRuntime> _mount(
   final runtime = await AppRuntime.create(
     core: core,
     libraryCore: libraryCore,
-    audioBackend: FakeAudioBackend(),
+    audioBackend: audioBackend ?? FakeAudioBackend(),
     awaitRestore: true,
   );
   await tester.pumpWidget(
@@ -700,7 +705,16 @@ void main() {
         findsOneWidget,
       );
 
-      // 顶栏胶囊使用真实 LiquidGlassSurface(variant: pill, elevated: true)。
+      // 顶栏胶囊使用真实 LiquidGlassSurface(variant: pill, elevated: true)，
+      // 并与共享 LiquidGlassPillButton 统一配方。
+      expect(
+        tester.widget(find.byKey(const Key('topbar-search-pill'))),
+        isA<LiquidGlassPillButton>(),
+      );
+      expect(
+        tester.widget(find.byKey(const Key('topbar-avatar-button'))),
+        isA<LiquidGlassPillButton>(),
+      );
       final searchSurface = tester.widget<LiquidGlassSurface>(
         find.descendant(
           of: find.byKey(const Key('topbar-search-pill')),
@@ -735,9 +749,13 @@ void main() {
         isNotEmpty,
       );
 
-      // 二级页返回胶囊同样走 LiquidGlassSurface(variant: pill, elevated: true)。
+      // 二级页返回胶囊同样走 LiquidGlassPillButton + LiquidGlassSurface(variant: pill, elevated: true)。
       await tester.tap(find.byKey(const Key('topbar-avatar-button')));
       await tester.pumpAndSettle();
+      expect(
+        tester.widget(find.byKey(const Key('topbar-back-button'))),
+        isA<LiquidGlassPillButton>(),
+      );
       final backSurface = tester.widget<LiquidGlassSurface>(
         find.descendant(
           of: find.byKey(const Key('topbar-back-button')),
@@ -954,6 +972,405 @@ void main() {
       expect(npPanelAncestors.whereType<Opacity>(), isEmpty);
 
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+  });
+
+  group('Wave 2b 沉浸无玻璃播放页、次级背景捕获与进度事件隔离', () {
+    void expectZeroLiquidGlass({Finder? scope, required String reason}) {
+      for (final finder in <Finder>[
+        find.byType(LiquidGlassSurface),
+        find.byType(LiquidGlassPillButton),
+        find.byType(LiquidGlassIconButton),
+        find.byType(LiquidGlassIconGroup),
+      ]) {
+        expect(
+          scope == null
+              ? finder
+              : find.descendant(of: scope, matching: finder),
+          findsNothing,
+          reason: '$reason（命中 ${finder.toString()}）',
+        );
+      }
+    }
+
+    testWidgets('桌面端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，次级背景边界包住播放页并排除队列抽屉', (
+      tester,
+    ) async {
+      final track = neteaseTrack(601, title: '晴天', durationMs: 200000);
+      final core = _TransitionCoreApi()
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: const Duration(seconds: 12),
+          wasPlaying: false,
+        );
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        chromeOverride: DesktopChromeStyle.macos,
+      );
+
+      expect(find.byKey(const Key('workspace-top-bar-overlay')), findsOneWidget);
+      final hostBefore = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(hostBefore.secondaryBackdropKey, isNull);
+
+      await tester.tap(find.byTooltip('展开全屏播放页'));
+      await tester.pumpAndSettle();
+
+      final npPage = find.byKey(const Key('now-playing-page'));
+      expect(npPage, findsOneWidget);
+      expect(
+        find.byKey(const Key('workspace-top-bar-overlay')),
+        findsNothing,
+        reason: '全屏播放页展开期间不得渲染顶栏玻璃叠层',
+      );
+      expect(find.byKey(const Key('workspace-top-bar')), findsNothing);
+
+      expectZeroLiquidGlass(
+        scope: npPage,
+        reason: 'NowPlayingPage 必须保持沉浸无玻璃',
+      );
+      expectZeroLiquidGlass(
+        reason: '全屏播放页展开且队列关闭时工作区不应残留一级液态玻璃组件',
+      );
+
+      final hostOpen = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(
+        hostOpen.secondaryBackdropKey,
+        isNotNull,
+        reason: '播放页展开时必须注册次级背景捕获边界供队列抽屉折射真实氛围底',
+      );
+      final backdropBoundary = find.byKey(hostOpen.secondaryBackdropKey!);
+      expect(backdropBoundary, findsOneWidget);
+      expect(tester.widget(backdropBoundary), isA<RepaintBoundary>());
+      expect(
+        find.descendant(of: backdropBoundary, matching: npPage),
+        findsOneWidget,
+        reason: '次级背景捕获边界必须包住 NowPlayingPage 本体',
+      );
+      expect(
+        tester.getSize(backdropBoundary),
+        const Size(1280, 800),
+        reason: '次级背景捕获边界应与全屏视口等大',
+      );
+
+      await tester.tap(find.byKey(const Key('np-queue-button')));
+      await tester.pumpAndSettle();
+
+      final drawerPanel = find.byKey(const Key('queue-drawer-panel'));
+      expect(drawerPanel, findsOneWidget);
+      final drawerSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: drawerPanel,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(drawerSurface.useBackdropTexture, isTrue);
+      expect(
+        find.descendant(of: backdropBoundary, matching: drawerPanel),
+        findsNothing,
+        reason: '次级背景捕获边界不得包含后置 QueueDrawer，避免抽屉自采样',
+      );
+      final hostQueueOpen = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(
+        hostQueueOpen.secondaryBackdropKey,
+        hostOpen.secondaryBackdropKey,
+      );
+
+      await tester.tapAt(const Offset(120, 400));
+      await tester.pumpAndSettle();
+      expect(drawerPanel, findsNothing);
+
+      await tester.tap(find.byKey(const Key('np-close-button')));
+      await tester.pumpAndSettle();
+
+      expect(npPage, findsNothing);
+      expect(
+        find.byKey(const Key('workspace-top-bar-overlay')),
+        findsOneWidget,
+        reason: '关闭全屏播放页后顶栏玻璃叠层应自动恢复',
+      );
+      final hostClosed = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(hostClosed.secondaryBackdropKey, isNull);
+
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('移动端：全屏播放页展开隐藏顶栏玻璃叠层且子树零玻璃，关闭后恢复顶栏与清空次级背景边界', (
+      tester,
+    ) async {
+      final track = neteaseTrack(602, title: '半岛铁盒', durationMs: 200000);
+      final core = _TransitionCoreApi()
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: const Duration(seconds: 10),
+          wasPlaying: false,
+        );
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        chromeOverride: DesktopChromeStyle.none,
+        viewport: const Size(390, 844),
+      );
+
+      expect(find.byKey(const Key('workspace-top-bar-overlay')), findsOneWidget);
+      expect(
+        tester
+            .widget<LiquidGlassBackdropHost>(
+              find.byType(LiquidGlassBackdropHost),
+            )
+            .secondaryBackdropKey,
+        isNull,
+      );
+
+      await tester.tap(find.text('半岛铁盒'));
+      await tester.pumpAndSettle();
+
+      final npPage = find.byKey(const Key('now-playing-page'));
+      expect(npPage, findsOneWidget);
+      expect(find.byKey(const Key('workspace-top-bar-overlay')), findsNothing);
+      expectZeroLiquidGlass(
+        scope: npPage,
+        reason: '移动端 NowPlayingPage 必须保持沉浸无玻璃',
+      );
+      expectZeroLiquidGlass(
+        reason: '移动端全屏播放页展开且队列关闭时工作区不应残留一级液态玻璃组件',
+      );
+
+      final hostOpen = tester.widget<LiquidGlassBackdropHost>(
+        find.byType(LiquidGlassBackdropHost),
+      );
+      expect(hostOpen.secondaryBackdropKey, isNotNull);
+      final boundary = find.byKey(hostOpen.secondaryBackdropKey!);
+      expect(boundary, findsOneWidget);
+      expect(find.descendant(of: boundary, matching: npPage), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('np-mobile-drag-handle')));
+      await tester.pumpAndSettle();
+
+      expect(npPage, findsNothing);
+      expect(find.byKey(const Key('workspace-top-bar-overlay')), findsOneWidget);
+      expect(
+        tester
+            .widget<LiquidGlassBackdropHost>(
+              find.byType(LiquidGlassBackdropHost),
+            )
+            .secondaryBackdropKey,
+        isNull,
+      );
+
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('桌面端：FloatingPlayerBar 通过 positionListenable 局部刷新时间与进度，玻璃壳不随 tick 重建', (
+      tester,
+    ) async {
+      final track = neteaseTrack(603, title: '夜曲', durationMs: 200000);
+      final backend = FakeAudioBackend();
+      final core = _TransitionCoreApi()
+        ..loadSourceHandler =
+            ((_, _) async => UrlPlaySource(
+              'https://example.com/audio/603.mp3',
+              fromCache: false,
+            ))
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: const Duration(seconds: 12),
+          wasPlaying: false,
+        );
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        audioBackend: backend,
+      );
+
+      expect(backend.handles, hasLength(1));
+      final handle = backend.handles.single;
+      expect(runtime.playback.state.error, isEmpty);
+      expect(runtime.playback.state.position, const Duration(seconds: 12));
+      expect(runtime.playback.state.duration, const Duration(seconds: 200));
+      expect(
+        runtime.playback.positionListenable.value,
+        const Duration(seconds: 12),
+      );
+
+      final capsule = find.byKey(const Key('desktop-player-capsule'));
+      expect(
+        find.descendant(of: capsule, matching: find.text('0:12 / 3:20')),
+        findsOneWidget,
+      );
+      final glassBefore = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: capsule,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      final coverBefore = tester.widget<CoverArt>(
+        find.descendant(of: capsule, matching: find.byType(CoverArt)),
+      );
+
+      var mainNotifications = 0;
+      void onMain() => mainNotifications++;
+      runtime.playback.addListener(onMain);
+      addTearDown(() => runtime.playback.removeListener(onMain));
+
+      handle.emitPosition(const Duration(seconds: 45));
+      expect(mainNotifications, 0);
+      expect(runtime.playback.state.position, const Duration(seconds: 45));
+      expect(
+        runtime.playback.positionListenable.value,
+        const Duration(seconds: 45),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(of: capsule, matching: find.text('0:45 / 3:20')),
+        findsOneWidget,
+      );
+      final seekFill = tester.widget<FractionallySizedBox>(
+        find.descendant(
+          of: capsule,
+          matching: find.byType(FractionallySizedBox),
+        ),
+      );
+      expect(seekFill.widthFactor, closeTo(45 / 200, 1e-6));
+
+      final glassAfterTick = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: capsule,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      final coverAfterTick = tester.widget<CoverArt>(
+        find.descendant(of: capsule, matching: find.byType(CoverArt)),
+      );
+      expect(
+        identical(glassBefore, glassAfterTick),
+        isTrue,
+        reason: '进度 tick 不得重建 LiquidGlassSurface 外壳',
+      );
+      expect(
+        identical(coverBefore, coverAfterTick),
+        isTrue,
+        reason: '进度 tick 只应局部刷新时间与进度条，不得重建封面等静态内容',
+      );
+
+      await runtime.playback.seek(const Duration(seconds: 100));
+      await tester.pump();
+      expect(mainNotifications, 0);
+      expect(
+        find.descendant(of: capsule, matching: find.text('1:40 / 3:20')),
+        findsOneWidget,
+      );
+      final glassAfterSeek = tester.widget<LiquidGlassSurface>(
+        find.descendant(
+          of: capsule,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+      );
+      expect(identical(glassBefore, glassAfterSeek), isTrue);
+
+      expect(tester.takeException(), isNull);
+      await _dispose(tester, runtime);
+    });
+
+    testWidgets('移动端：FloatingPlayerBar 通过 positionListenable 局部刷新底边进度，玻璃壳不随 tick 重建', (
+      tester,
+    ) async {
+      final track = neteaseTrack(604, title: '稻香', durationMs: 200000);
+      final backend = FakeAudioBackend();
+      final core = _TransitionCoreApi()
+        ..loadSourceHandler =
+            ((_, _) async => UrlPlaySource(
+              'https://example.com/audio/604.mp3',
+              fromCache: false,
+            ))
+        ..session = PlaybackSession(
+          queue: [track],
+          order: const [0],
+          pos: 0,
+          currentTime: const Duration(seconds: 12),
+          wasPlaying: false,
+        );
+      final runtime = await _mount(
+        tester,
+        core: core,
+        libraryCore: FakeLibraryCoreApi(),
+        chromeOverride: DesktopChromeStyle.none,
+        viewport: const Size(390, 844),
+        audioBackend: backend,
+      );
+
+      expect(backend.handles, hasLength(1));
+      final handle = backend.handles.single;
+      final bar = find.byKey(const Key('mobile-player-bar'));
+      final progressBefore = tester.widget<LinearProgressIndicator>(
+        find.descendant(
+          of: bar,
+          matching: find.byType(LinearProgressIndicator),
+        ),
+      );
+      expect(progressBefore.value, closeTo(12 / 200, 1e-6));
+      final glassBefore = tester.widget<LiquidGlassSurface>(
+        find.descendant(of: bar, matching: find.byType(LiquidGlassSurface)),
+      );
+      final coverBefore = tester.widget<CoverArt>(
+        find.descendant(of: bar, matching: find.byType(CoverArt)),
+      );
+
+      var mainNotifications = 0;
+      void onMain() => mainNotifications++;
+      runtime.playback.addListener(onMain);
+      addTearDown(() => runtime.playback.removeListener(onMain));
+
+      handle.emitPosition(const Duration(seconds: 100));
+      expect(mainNotifications, 0);
+      await tester.pump();
+
+      final progressAfter = tester.widget<LinearProgressIndicator>(
+        find.descendant(
+          of: bar,
+          matching: find.byType(LinearProgressIndicator),
+        ),
+      );
+      expect(progressAfter.value, closeTo(100 / 200, 1e-6));
+      final glassAfter = tester.widget<LiquidGlassSurface>(
+        find.descendant(of: bar, matching: find.byType(LiquidGlassSurface)),
+      );
+      final coverAfter = tester.widget<CoverArt>(
+        find.descendant(of: bar, matching: find.byType(CoverArt)),
+      );
+      expect(
+        identical(glassBefore, glassAfter),
+        isTrue,
+        reason: '移动端进度 tick 不得重建 LiquidGlassSurface 外壳',
+      );
+      expect(
+        identical(coverBefore, coverAfter),
+        isTrue,
+        reason: '移动端进度 tick 只应局部刷新底边进度条，不得重建封面等静态控件',
+      );
+
       expect(tester.takeException(), isNull);
       await _dispose(tester, runtime);
     });

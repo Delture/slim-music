@@ -309,6 +309,7 @@ void main() {
     expect(updatePillSurface.variant, LiquidGlassVariant.pill);
     expect(updatePillSurface.elevated, isTrue);
     expect(updatePillSurface.useBackdropTexture, isTrue);
+    expect(updatePillSurface.accentTint, isTrue);
 
     // 点击顶栏更新胶囊直达设置页。
     await tester.tap(find.text('新版本 v2.1.0'));

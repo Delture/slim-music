@@ -56,6 +56,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   final FocusNode _workspaceFocusNode = FocusNode(
     debugLabel: 'workspace-root',
   );
+  final GlobalKey _nowPlayingBackdropKey = GlobalKey(
+    debugLabel: 'now-playing-backdrop',
+  );
 
   WorkspaceRoute? _transitionUnderRoute;
   WorkspaceRoute? _transitionOverRoute;
@@ -389,6 +392,12 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
+                // 全屏播放页保持沉浸无玻璃；打开期间将播放页氛围层注册为次级捕获边界，
+                // 供悬浮队列抽屉在 Skia 下捕获真实氛围底而不退化为假磨砂。
+                secondaryBackdropKey:
+                    _nowPlayingOpen && !_nowPlayingController.isDismissed
+                    ? _nowPlayingBackdropKey
+                    : null,
                 backdrop: Column(
                   children: [
                     // 桌面端独立顶部窗口标题栏（34px）；页面区域全高延伸至悬浮顶栏下方
@@ -423,14 +432,14 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                 ),
                 overlays: [
                   // 悬浮顶栏：纳入背景捕获与 _LiquidGlassBackdropScope，
-                  // 页面内容从玻璃胶囊与标题后方穿过，桌面端仍位于 DesktopTitleBar 下方。
-                  Positioned(
-                    key: const Key('workspace-top-bar-overlay'),
-                    top: desktopTitleBarHeight + safeTopInset,
-                    left: 0,
-                    right: 0,
-                    child: IgnorePointer(
-                      ignoring: _nowPlayingOpen,
+                  // 页面内容从玻璃胶囊与标题后方穿过，桌面端仍位于 DesktopTitleBar 下方；
+                  // 全屏播放页保持沉浸无玻璃，展开期间隐藏顶栏玻璃叠层，收起后自动恢复。
+                  if (!_nowPlayingOpen)
+                    Positioned(
+                      key: const Key('workspace-top-bar-overlay'),
+                      top: desktopTitleBarHeight + safeTopInset,
+                      left: 0,
+                      right: 0,
                       child: _TopBar(
                         runtime: widget.runtime,
                         route: _current,
@@ -438,11 +447,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                         hasDesktopTitleBar: hasDesktopTitleBar,
                         onBack: _pop,
                         onOpenSearch: () => _push(const SearchRoute()),
-                        onOpenSettings: () =>
-                            _push(const SettingsRoute()),
+                        onOpenSettings: () => _push(const SettingsRoute()),
                       ),
                     ),
-                  ),
                   // 底部唯一常驻悬浮播放条（随全屏播放页展开纯位移退让，避免外层 Opacity SaveLayer）
                   if (!_nowPlayingController.isCompleted)
                     Positioned(
@@ -499,13 +506,18 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                                     end: 1.0,
                                   ).animate(_nowPlayingCurve),
                                   alignment: Alignment.bottomCenter,
-                                  child: NowPlayingPage(
-                                    runtime: widget.runtime,
-                                    queueOpen: _queueOpen,
-                                    desktopChromeStyle: chromeStyle,
-                                    onToggleQueue: () =>
-                                        _setQueueOpen(!_queueOpen),
-                                    onClose: () => _setNowPlayingOpen(false),
+                                  // 仅包围 NowPlayingPage 本体（不含后方的 QueueDrawer），
+                                  // 作为 Skia 下队列抽屉的次级真实背景捕获源。
+                                  child: RepaintBoundary(
+                                    key: _nowPlayingBackdropKey,
+                                    child: NowPlayingPage(
+                                      runtime: widget.runtime,
+                                      queueOpen: _queueOpen,
+                                      desktopChromeStyle: chromeStyle,
+                                      onToggleQueue: () =>
+                                          _setQueueOpen(!_queueOpen),
+                                      onClose: () => _setNowPlayingOpen(false),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -756,7 +768,7 @@ class _TopBar extends StatelessWidget {
             child: Row(
               children: [
                 if (canPop) ...[
-                  _TopBarGlassPill(
+                  LiquidGlassPillButton(
                     key: const Key('topbar-back-button'),
                     tooltip: '返回 (Esc)',
                     onTap: onBack,
@@ -831,7 +843,7 @@ class _TopBar extends StatelessWidget {
                     },
                   ),
                 if (route is! SearchRoute) ...[
-                  _TopBarGlassPill(
+                  LiquidGlassPillButton(
                     key: const Key('topbar-search-pill'),
                     tooltip: '搜索本地与网易云歌曲',
                     onTap: onOpenSearch,
@@ -867,7 +879,7 @@ class _TopBar extends StatelessWidget {
                   builder: (context, _) {
                     final profile = runtime.session.profile;
                     final inSettings = route is SettingsRoute;
-                    return _TopBarGlassPill(
+                    return LiquidGlassPillButton(
                       key: const Key('topbar-avatar-button'),
                       tooltip: profile == null
                           ? '设置（未登录网易云）'
@@ -893,8 +905,12 @@ class _TopBar extends StatelessWidget {
                               height: 28,
                               decoration: BoxDecoration(
                                 color: inSettings
-                                    ? palette.accentSoft
-                                    : palette.surfaceRaised,
+                                    ? palette.accent.withValues(
+                                        alpha: palette.isDark ? 0.24 : 0.16,
+                                      )
+                                    : palette.textPrimary.withValues(
+                                        alpha: palette.isDark ? 0.12 : 0.06,
+                                      ),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
@@ -953,90 +969,8 @@ class _TopBar extends StatelessWidget {
   };
 }
 
-/// 顶栏悬浮液态玻璃胶囊按钮：
-/// 位于 `LiquidGlassBackdropHost.overlays` 与 `_LiquidGlassBackdropScope` 内，
-/// 直接复用 `LiquidGlassSurface(variant: pill, elevated: true)` 获得真实背景折射/色散与统一悬浮影。
-class _TopBarGlassPill extends StatefulWidget {
-  const _TopBarGlassPill({
-    super.key,
-    required this.onTap,
-    required this.child,
-    this.tooltip,
-    this.height = 38,
-    this.padding = const EdgeInsets.symmetric(horizontal: 14),
-  });
-
-  final VoidCallback? onTap;
-  final Widget child;
-  final String? tooltip;
-  final double height;
-  final EdgeInsetsGeometry padding;
-
-  static const BorderRadius pillBorderRadius = BorderRadius.all(
-    Radius.circular(999),
-  );
-
-  @override
-  State<_TopBarGlassPill> createState() => _TopBarGlassPillState();
-}
-
-class _TopBarGlassPillState extends State<_TopBarGlassPill> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
-    final targetInteract =
-        !enabled ? 0.0 : (_pressed ? 1.0 : (_hovered ? 0.45 : 0.0));
-
-    Widget pill = SlimPressable(
-      enabled: enabled,
-      pressedScale: 0.96,
-      onHoverChanged: (v) {
-        if (_hovered != v) setState(() => _hovered = v);
-      },
-      onPressedChanged: (v) {
-        if (_pressed != v) setState(() => _pressed = v);
-      },
-      child: TweenAnimationBuilder<double>(
-        duration: SlimMotion.resolveDuration(context, SlimMotion.micro),
-        curve: SlimMotion.easeOut,
-        tween: Tween<double>(end: targetInteract),
-        builder: (context, level, child) {
-          return LiquidGlassSurface(
-            borderRadius: _TopBarGlassPill.pillBorderRadius,
-            variant: LiquidGlassVariant.pill,
-            elevated: true,
-            interactiveLevel: level,
-            useBackdropTexture: true,
-            child: child!,
-          );
-        },
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: widget.onTap,
-            borderRadius: _TopBarGlassPill.pillBorderRadius,
-            child: SizedBox(
-              height: widget.height,
-              child: Padding(
-                padding: widget.padding,
-                child: Center(widthFactor: 1, child: widget.child),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (widget.tooltip != null) {
-      pill = Tooltip(message: widget.tooltip!, child: pill);
-    }
-    return pill;
-  }
-}
-
-/// 顶栏轻量更新提示胶囊：基于真实液态玻璃承载浅强调色磨砂釉层，点击前往设置页更新或直接关闭。
+/// 顶栏轻量更新提示胶囊：基于真实液态玻璃与 `accentTint` 柔和染色承载更新提示，
+/// 不再叠加实心色块遮罩，点击前往设置页更新或直接关闭。
 class _UpdatePromptPill extends StatefulWidget {
   const _UpdatePromptPill({
     required this.version,
@@ -1062,7 +996,6 @@ class _UpdatePromptPillState extends State<_UpdatePromptPill> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final targetInteract = _pressed ? 0.85 : (_hovered ? 0.40 : 0.0);
-    final accentGlazeAlpha = palette.isDark ? 0.14 : 0.09;
 
     return SlimPressable(
       pressedScale: 0.96,
@@ -1082,82 +1015,73 @@ class _UpdatePromptPillState extends State<_UpdatePromptPill> {
             borderRadius: const BorderRadius.all(Radius.circular(999)),
             variant: LiquidGlassVariant.pill,
             elevated: true,
+            accentTint: true,
             interactiveLevel: level,
             useBackdropTexture: true,
             child: child!,
           );
         },
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: palette.accent.withValues(alpha: accentGlazeAlpha),
-            borderRadius: const BorderRadius.all(Radius.circular(999)),
-            border: Border.all(
-              color: palette.accent.withValues(alpha: 0.30),
-              width: 0.8,
-            ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: SizedBox(
-              height: 34,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  InkWell(
-                    onTap: widget.onOpen,
-                    borderRadius: const BorderRadius.horizontal(
-                      left: Radius.circular(999),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SizedBox(
+            height: 34,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(
+                  onTap: widget.onOpen,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(999),
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: 11,
+                      right: widget.compact ? 6 : 8,
+                      top: 6,
+                      bottom: 6,
                     ),
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: 11,
-                        right: widget.compact ? 6 : 8,
-                        top: 6,
-                        bottom: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.system_update_alt_rounded,
-                            size: 14,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.system_update_alt_rounded,
+                          size: 14,
+                          color: palette.accent,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          widget.compact
+                              ? '新版本'
+                              : '新版本 v${widget.version}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                             color: palette.accent,
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            widget.compact
-                                ? '新版本'
-                                : '新版本 v${widget.version}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: palette.accent,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-                  InkWell(
-                    key: const Key('topbar-update-dismiss'),
-                    onTap: widget.onDismiss,
-                    borderRadius: const BorderRadius.horizontal(
-                      right: Radius.circular(999),
+                ),
+                InkWell(
+                  key: const Key('topbar-update-dismiss'),
+                  onTap: widget.onDismiss,
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(999),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 13,
-                        color: palette.accent.withValues(alpha: 0.8),
-                      ),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 13,
+                      color: palette.accent.withValues(alpha: 0.8),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
