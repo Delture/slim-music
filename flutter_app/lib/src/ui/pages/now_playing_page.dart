@@ -243,9 +243,34 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     required List<LyricLine> lyricLines,
     required int activeLyricIdx,
   }) {
+    final maxWidth = constraints.maxWidth;
+    final maxHeight = constraints.maxHeight;
+    final horizontalPad = maxWidth < 1040 ? 32.0 : 48.0;
+    final columnGap = maxWidth < 1040 ? 36.0 : 52.0;
+    final rowContentWidth = math.max(
+      0.0,
+      maxWidth - horizontalPad * 2 - columnGap,
+    );
+    final leftColumnMaxWidth = rowContentWidth * 5 / 11;
+    final columnWidth = math.min(424.0, leftColumnMaxWidth);
+
+    // 预留封面下方曲目信息、全宽主进度条、播控与次级工具行的固定纵向空间（约 272px），
+    // 并扣除顶部收起栏（44px）与内容上下内边距（32px），保证窄高/低矮窗口与 0 尺寸边界下均无溢出。
+    final contentHeight = math.max(0.0, maxHeight - 76.0);
+    const reservedBelowCover = 272.0;
+    final maxCoverByWidth = math.max(0.0, columnWidth - 24.0);
+    final maxCoverByHeight = contentHeight <= 0
+        ? 0.0
+        : math.max(
+            0.0,
+            math.min(
+              contentHeight * 0.43,
+              contentHeight - reservedBelowCover,
+            ),
+          );
     final coverSide = math.min(
-      344.0,
-      math.max(196.0, constraints.maxHeight * 0.44),
+      336.0,
+      math.min(maxCoverByWidth, maxCoverByHeight),
     );
     final coverScale = playback.playing ? 1.0 : 0.95;
 
@@ -273,15 +298,21 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(48, 4, 48, 28),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPad,
+              4,
+              horizontalPad,
+              28,
+            ),
             child: Row(
               children: [
-                // 左侧：大封面 + 曲目信息 + 纤细无球进度条 + 无圆盘播控 + 极简辅助行
+                // 左侧：大封面 + 曲目信息 + 全宽主进度条 + 无圆盘播控 + 次级工具行
                 Expanded(
                   flex: 5,
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 396),
+                      key: const Key('np-desktop-left-column'),
+                      constraints: const BoxConstraints(maxWidth: 424),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,6 +345,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                                   ],
                                 ),
                                 child: CoverArt(
+                                  key: const Key('np-desktop-cover'),
                                   source: track?.cover,
                                   size: coverSide,
                                   borderRadius: 18,
@@ -326,25 +358,25 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 26),
+                          const SizedBox(height: 28),
                           _buildTrackMetaRow(
                             context,
                             track,
                             liked,
                             showLikeButton: true,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 20),
                           _buildProgressSection(context, playback),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 18),
                           _buildControlsRow(context, playback),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 20),
                           _buildDesktopUtilityRow(context, playback),
                         ],
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 52),
+                SizedBox(width: columnGap),
                 // 右侧：Apple Music 风格大号粗体沉浸歌词
                 Expanded(
                   flex: 6,
@@ -702,6 +734,10 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     return Column(
       children: [
         _AppleProgressBar(
+          key: const Key('np-seek-bar'),
+          trackKey: const Key('np-seek-bar-track'),
+          fillKey: const Key('np-seek-bar-fill'),
+          semanticLabel: '播放进度',
           value: value,
           enabled: durationMs > 0,
           onChangeStart: (v) => setState(() => _draggingProgress = v),
@@ -859,39 +895,55 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     );
   }
 
-  /// 桌面端播控下方极简辅助工具行：柔和音量条 + 纯图标播放队列按钮（无数字胶囊）。
+  /// 桌面端播控下方极简次级工具行：固定窄宽度低权重音量条 + 纯图标播放队列按钮（无数字胶囊）。
+  /// 主播放进度条是左侧列唯一的全宽醒目进度轨；音量条使用更细轨道与更低不透明度，
+  /// 避免与主播放进度条争夺视觉重心。
   Widget _buildDesktopUtilityRow(BuildContext context, PlaybackState playback) {
-    final volIcon = playback.volume <= 0.001
+    final isMuted = playback.volume <= 0.001;
+    final volIcon = isMuted
         ? Icons.volume_off_rounded
         : (playback.volume < 0.45
             ? Icons.volume_down_rounded
             : Icons.volume_up_rounded);
 
     return Row(
+      key: const Key('np-desktop-utility-row'),
       children: [
         _ImmersiveIconButton(
-          tooltip: playback.volume <= 0.001 ? '取消静音' : '静音',
+          key: const Key('np-desktop-mute-button'),
+          tooltip: isMuted ? '取消静音' : '静音',
           hitSize: 34,
           onPressed: () => _toggleMute(playback),
           child: Icon(
             volIcon,
-            size: 19,
-            color: Colors.white.withValues(alpha: 0.68),
+            size: 18,
+            color: Colors.white.withValues(alpha: isMuted ? 0.80 : 0.62),
           ),
         ),
         const SizedBox(width: 6),
-        Expanded(
+        SizedBox(
+          key: const Key('np-desktop-volume-slider'),
+          width: 96,
           child: _AppleProgressBar(
+            key: const Key('np-desktop-volume-bar'),
+            trackKey: const Key('np-desktop-volume-track'),
+            fillKey: const Key('np-desktop-volume-fill'),
+            semanticLabel: '音量',
             value: playback.volume.clamp(0.0, 1.0),
             enabled: true,
-            idleHeight: 4.0,
-            activeHeight: 6.5,
+            idleHeight: 3.0,
+            activeHeight: 4.5,
+            idleTrackAlpha: 0.12,
+            emphasizedTrackAlpha: 0.20,
+            idleActiveAlpha: 0.46,
+            emphasizedActiveAlpha: 0.82,
+            disabledActiveAlpha: 0.18,
             onChangeStart: (v) => unawaited(widget.runtime.playback.setVolume(v)),
             onChanged: (v) => unawaited(widget.runtime.playback.setVolume(v)),
             onChangeEnd: (v) => unawaited(widget.runtime.playback.setVolume(v)),
           ),
         ),
-        const SizedBox(width: 14),
+        const Spacer(),
         _ImmersiveIconButton(
           key: const Key('np-queue-button'),
           tooltip: '播放队列',
@@ -900,10 +952,10 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           onPressed: widget.onToggleQueue,
           child: Icon(
             Icons.queue_music_rounded,
-            size: 21,
+            size: 20,
             color: widget.queueOpen
                 ? Colors.white
-                : Colors.white.withValues(alpha: 0.72),
+                : Colors.white.withValues(alpha: 0.68),
           ),
         ),
       ],
@@ -1154,8 +1206,10 @@ class _ImmersiveIconButton extends StatelessWidget {
 }
 
 /// Apple Music 风格纤细无常驻圆球进度/音量轨道：悬停或拖拽时平滑微增粗并提亮。
+/// 主播放进度条沿用默认全宽高权重参数；次级音量条通过更细轨道与更低不透明度降权。
 class _AppleProgressBar extends StatefulWidget {
   const _AppleProgressBar({
+    super.key,
     required this.value,
     required this.enabled,
     required this.onChangeStart,
@@ -1163,6 +1217,14 @@ class _AppleProgressBar extends StatefulWidget {
     required this.onChangeEnd,
     this.idleHeight = 4.5,
     this.activeHeight = 7.5,
+    this.idleTrackAlpha = 0.20,
+    this.emphasizedTrackAlpha = 0.28,
+    this.idleActiveAlpha = 0.86,
+    this.emphasizedActiveAlpha = 1.0,
+    this.disabledActiveAlpha = 0.28,
+    this.trackKey,
+    this.fillKey,
+    this.semanticLabel,
   });
 
   final double value;
@@ -1172,6 +1234,14 @@ class _AppleProgressBar extends StatefulWidget {
   final ValueChanged<double> onChangeEnd;
   final double idleHeight;
   final double activeHeight;
+  final double idleTrackAlpha;
+  final double emphasizedTrackAlpha;
+  final double idleActiveAlpha;
+  final double emphasizedActiveAlpha;
+  final double disabledActiveAlpha;
+  final Key? trackKey;
+  final Key? fillKey;
+  final String? semanticLabel;
 
   @override
   State<_AppleProgressBar> createState() => _AppleProgressBarState();
@@ -1184,7 +1254,10 @@ class _AppleProgressBarState extends State<_AppleProgressBar> {
   @override
   Widget build(BuildContext context) {
     final emphasized = widget.enabled && (_hovered || _dragging);
-    return MouseRegion(
+    final progress = widget.value.isFinite
+        ? widget.value.clamp(0.0, 1.0)
+        : 0.0;
+    Widget bar = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       cursor: widget.enabled
@@ -1223,6 +1296,7 @@ class _AppleProgressBarState extends State<_AppleProgressBar> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: AnimatedContainer(
+                    key: widget.trackKey,
                     duration: SlimMotion.resolveDuration(
                       context,
                       SlimMotion.micro,
@@ -1236,17 +1310,22 @@ class _AppleProgressBarState extends State<_AppleProgressBar> {
                       children: [
                         ColoredBox(
                           color: Colors.white.withValues(
-                            alpha: emphasized ? 0.28 : 0.20,
+                            alpha: emphasized
+                                ? widget.emphasizedTrackAlpha
+                                : widget.idleTrackAlpha,
                           ),
                         ),
                         FractionallySizedBox(
                           alignment: Alignment.centerLeft,
-                          widthFactor: widget.value.clamp(0.0, 1.0),
+                          widthFactor: progress,
                           child: ColoredBox(
+                            key: widget.fillKey,
                             color: Colors.white.withValues(
                               alpha: !widget.enabled
-                                  ? 0.28
-                                  : (emphasized ? 1.0 : 0.86),
+                                  ? widget.disabledActiveAlpha
+                                  : (emphasized
+                                      ? widget.emphasizedActiveAlpha
+                                      : widget.idleActiveAlpha),
                             ),
                           ),
                         ),
@@ -1260,6 +1339,15 @@ class _AppleProgressBarState extends State<_AppleProgressBar> {
         },
       ),
     );
+    if (widget.semanticLabel != null) {
+      return Semantics(
+        label: widget.semanticLabel,
+        value: '${(progress * 100).round()}%',
+        enabled: widget.enabled,
+        child: bar,
+      );
+    }
+    return bar;
   }
 }
 
