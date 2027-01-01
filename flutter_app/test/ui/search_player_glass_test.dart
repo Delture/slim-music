@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -166,6 +167,21 @@ void main() {
       expect(resized[1], closeTo(478 * 2.0, 0.001));
       expect(resized[2], closeTo(362 * 2.0, 0.001));
       expect(resized[3], closeTo(58 * 2.0, 0.001));
+    });
+
+    test('liquid_glass.frag 边缘线宽按逻辑像素计算（不随 DPR 放大）且含 GLES Y 翻转', () {
+      final source = File('shaders/liquid_glass.frag').readAsStringSync();
+      // insideLogical 已除以 px 为逻辑像素，接触暗线 0.95dp / hairline 0.85dp 不得再乘 px。
+      expect(source.contains('smoothstep(0.0, 0.95, insideLogical)'), isTrue);
+      expect(source.contains('smoothstep(0.0, 0.85, insideLogical)'), isTrue);
+      expect(source.contains('0.95 * px, insideLogical'), isFalse);
+      expect(source.contains('0.85 * px, insideLogical'), isFalse);
+      // Impeller GLES 纹理采样 Y 翻转与反向 smoothstep 消除契约。
+      expect(source.contains('#ifdef IMPELLER_TARGET_OPENGLES'), isTrue);
+      expect(source.contains('uv.y = 1.0 - uv.y;'), isTrue);
+      expect(source.contains('smoothstep(0.15, -1.0'), isFalse);
+      expect(source.contains('smoothstep(bevelDepth * 0.85'), isFalse);
+      expect(source.contains('smoothstep(0.85, 0.0'), isFalse);
     });
 
     test('浅色空白画布下兜底磨砂/阴影/镜面边与 glassSolid 不退化成纯白死板', () {

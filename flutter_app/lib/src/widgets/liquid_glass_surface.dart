@@ -122,9 +122,7 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   void attachConsumer() {
     _activeConsumers++;
     if (_activeConsumers == 1) {
-      requestCapture(
-        settleFrames: ui.ImageFilter.isShaderFilterSupported ? 0 : 4,
-      );
+      requestCapture(settleFrames: 4);
     }
   }
 
@@ -140,18 +138,17 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   }
 
   /// 标记背景/布局已发生变化并调度一帧内唯一一次同步。
-  /// - Skia 后端：调度一次 GPU 背景纹理快照；
-  /// - Impeller 后端：不走 `toImageSync`，仅递增 [geometryRevision] 并通知已挂载消费端
-  ///   重同步全局几何与重绘（使 `refreshSignal`/`refreshListenable` 在 Android/macOS 上同样生效）。
-  /// [settleFrames] > 0 时，会在接下来短时间内追加几次保底同步，
-  /// 以便异步淡入的图片、键盘回弹或页面过渡动画平稳映入玻璃。
+  /// - Skia 后端：调度一次 GPU 背景纹理快照；[settleFrames] > 0 时追加短时保底捕获，
+  ///   以便异步淡入的图片、键盘回弹或页面过渡动画平稳映入玻璃；
+  /// - Impeller 后端：不走 `toImageSync` 也不启动定时器，递增 [geometryRevision] 通知
+  ///   已挂载消费端重绘（由 `_RenderSyncedShaderBackdrop.paint()` 实时重算全局 rect）。
   void requestCapture({int settleFrames = 0}) {
     if (_disposed || _activeConsumers <= 0) return;
     if (ui.ImageFilter.isShaderFilterSupported) {
       _scheduleGeometryRefresh();
-    } else {
-      _scheduleFrameCapture();
+      return;
     }
+    _scheduleFrameCapture();
     if (settleFrames > 0) {
       _settleTicksRemaining = math.max(_settleTicksRemaining, settleFrames);
       _settleTimer ??= Timer.periodic(const Duration(milliseconds: 140), (_) {
@@ -162,11 +159,7 @@ class LiquidGlassBackdropController extends ChangeNotifier {
           return;
         }
         _settleTicksRemaining--;
-        if (ui.ImageFilter.isShaderFilterSupported) {
-          _scheduleGeometryRefresh();
-        } else {
-          _scheduleFrameCapture();
-        }
+        _scheduleFrameCapture();
       });
     }
   }
@@ -662,7 +655,7 @@ class LiquidGlassSurface extends StatefulWidget {
 class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     with WidgetsBindingObserver {
   final GlobalKey _surfaceKey = GlobalKey();
-  Rect _globalRect = Rect.zero;
+  final GlobalKey _shaderBackdropKey = GlobalKey();
   Offset _offsetInBackdrop = Offset.zero;
   ui.FragmentShader? _shader;
   LiquidGlassBackdropController? _backdropController;
@@ -733,13 +726,21 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
 
   void _onBackdropUpdated() {
     if (!mounted) return;
-    // Impeller 路径在 paint 阶段实时计算全局 rect，无需因几何刷新通知重建子树。
-    if (ui.ImageFilter.isShaderFilterSupported) return;
+    if (ui.ImageFilter.isShaderFilterSupported) {
+      // Impeller：直接标记 Path 1 RenderObject 重绘，在 paint 阶段实时重算全局 rect 并刷新 BackdropFilterLayer。
+      final render = _shaderBackdropKey.currentContext?.findRenderObject();
+      if (render is _RenderSyncedShaderBackdrop) {
+        render.markNeedsPaint();
+      }
+      return;
+    }
     _syncGeometryNow(notifyIfChanged: false);
     setState(() {});
   }
 
   void _scheduleGeometrySync() {
+    // Impeller Path 1 在 paint 阶段实时计算全局 rect，无需额外 post-frame 同步。
+    if (ui.ImageFilter.isShaderFilterSupported) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncGeometryNow(notifyIfChanged: true);
@@ -747,10 +748,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   }
 
   void _syncGeometryNow({required bool notifyIfChanged}) {
+    if (_backdropController == null) return;
     final render = _surfaceKey.currentContext?.findRenderObject();
     if (render is! RenderBox || !render.hasSize) return;
     final globalOffset = render.localToGlobal(Offset.zero);
-    final nextGlobal = globalOffset & render.size;
 
     var nextRel = _offsetInBackdrop;
     final boundary = _backdropController?.boundary;
@@ -763,14 +764,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     }
 
     final changed =
-        (nextGlobal.left - _globalRect.left).abs() > 0.5 ||
-        (nextGlobal.top - _globalRect.top).abs() > 0.5 ||
-        (nextGlobal.width - _globalRect.width).abs() > 0.5 ||
-        (nextGlobal.height - _globalRect.height).abs() > 0.5 ||
         (nextRel.dx - _offsetInBackdrop.dx).abs() > 0.5 ||
         (nextRel.dy - _offsetInBackdrop.dy).abs() > 0.5;
     if (changed) {
-      _globalRect = nextGlobal;
       _offsetInBackdrop = nextRel;
       if (notifyIfChanged && mounted) {
         setState(() {});
@@ -945,6 +941,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
               final radius = _resolvedCornerRadius(size);
               return _wrapPointerTracking(
                 _SyncedShaderBackdrop(
+                  key: _shaderBackdropKey,
                   shader: _shader!,
                   dark: palette.isDark,
                   surfaceColor: palette.canvas,
@@ -1058,6 +1055,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
 
 class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
   const _SyncedShaderBackdrop({
+    super.key,
     required this.shader,
     required this.dark,
     required this.surfaceColor,

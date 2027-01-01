@@ -253,9 +253,10 @@ void main() {
 
   // 浅色玻璃外缘冷炭接触暗线（对齐 glisse --lg-edge:#00000014 与 onemorethink hairline，
   // 在浅色画布上清晰勾勒玻璃边界；受光顶角自动减弱以让位白色镜面高光）
+  // 注意：insideLogical 已除以 px 换算为逻辑像素，线宽常量直接按逻辑 px 给值，不可再乘 px。
   float contactLine = impellerDesync
       ? 0.0
-      : (1.0 - smoothstep(0.0, 0.95 * px, insideLogical)) *
+      : (1.0 - smoothstep(0.0, 0.95, insideLogical)) *
         (1.0 - uDark) *
         (0.14 + flatBright * 0.055) *
         (1.0 - 0.78 * clamp(directional, 0.0, 1.0));
@@ -281,10 +282,10 @@ void main() {
                         (sharpRim * 0.18 + softGlow * 0.14) *
                         mix(0.42, 0.36, uDark);
 
-  // 0.65px 极纤细全周微界定线（深色保白线、浅色克制以免盖过接触暗线）
+  // 0.85dp 极纤细全周微界定线（深色保白线、浅色克制以免盖过接触暗线；逻辑像素不随 DPR 放大）
   float hairline = impellerDesync
       ? 0.0
-      : (1.0 - smoothstep(0.0, 0.85 * px, insideLogical)) * mix(0.05, 0.12, uDark);
+      : (1.0 - smoothstep(0.0, 0.85, insideLogical)) * mix(0.05, 0.12, uDark);
 
   float totalRim = clamp(specularEnergy + horizontalLip + hairline, 0.0, 0.92);
   // 用 screen-like 融合叠入白光，高光通透自然不过曝
