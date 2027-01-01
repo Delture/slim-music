@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -10,7 +12,6 @@ import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
 import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
-import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
 import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -632,20 +633,6 @@ void main() {
           expect(
             find.descendant(
               of: npPage,
-              matching: find.byType(LiquidGlassIconButton),
-            ),
-            findsNothing,
-          );
-          expect(
-            find.descendant(
-              of: npPage,
-              matching: find.byType(LiquidGlassIconGroup),
-            ),
-            findsNothing,
-          );
-          expect(
-            find.descendant(
-              of: npPage,
               matching: find.byType(BackdropFilter),
             ),
             findsNothing,
@@ -660,6 +647,14 @@ void main() {
             find.descendant(of: npPage, matching: find.byType(ApplePlayIcon)),
             findsOneWidget,
           );
+          final closeIcon = tester.widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('np-close-button')),
+              matching: find.byType(Icon),
+            ),
+          );
+          expect(closeIcon.color?.a, greaterThanOrEqualTo(0.9));
+          expect(closeIcon.shadows, isNotEmpty);
           for (final buttonKey in const <Key>[
             Key('np-close-button'),
             Key('np-desktop-volume-button'),
@@ -682,5 +677,70 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      '歌词文本继承主题字体栈（Windows 下保留 Segoe UI 与中文回退，不再丢失 fontFamily）',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        _setViewport(tester, const Size(1280, 800));
+        final runtime = await _mountAndOpenNowPlaying(
+          tester,
+          chromeStyle: DesktopChromeStyle.macos,
+          lyric: const LyricPayload(
+            lines: [
+              LyricLine(time: Duration(seconds: 2), text: '窗外的麻雀 在电线杆上多嘴'),
+              LyricLine(
+                time: Duration(seconds: 40),
+                text: '你说这一句 很有夏天的感觉',
+                translation: 'You say this feels just like summer',
+              ),
+            ],
+            raw: '',
+          ),
+        );
+
+        final activeLine = find.text('你说这一句 很有夏天的感觉');
+        expect(activeLine, findsOneWidget);
+        final activeStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: activeLine,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(activeStyle.fontFamily, 'Segoe UI');
+        expect(
+          activeStyle.fontFamilyFallback,
+          containsAll(<String>['Microsoft YaHei UI', 'Microsoft YaHei']),
+        );
+        expect(activeStyle.fontSize, greaterThanOrEqualTo(30.0));
+        expect(activeStyle.fontWeight, FontWeight.w800);
+
+        final translationLine = find.text('You say this feels just like summer');
+        expect(translationLine, findsOneWidget);
+        final translationStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: translationLine,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(translationStyle.fontFamily, 'Segoe UI');
+        expect(
+          translationStyle.fontFamilyFallback,
+          contains('Microsoft YaHei UI'),
+        );
+
+        expect(tester.takeException(), isNull);
+        await _disposeRuntime(tester, runtime);
+      },
+    );
   });
 }

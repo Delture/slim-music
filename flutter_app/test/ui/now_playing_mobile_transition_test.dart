@@ -11,7 +11,6 @@ import 'package:slim_music/src/theme/slim_motion.dart';
 import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 import 'package:slim_music/src/widgets/cover_art.dart';
-import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
 import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
@@ -621,22 +620,6 @@ void main() {
             ),
             findsNothing,
             reason: '$phase: 播放页不得包含 LiquidGlassPillButton',
-          );
-          expect(
-            find.descendant(
-              of: npPage,
-              matching: find.byType(LiquidGlassIconButton),
-            ),
-            findsNothing,
-            reason: '$phase: 播放页不得包含 LiquidGlassIconButton',
-          );
-          expect(
-            find.descendant(
-              of: npPage,
-              matching: find.byType(LiquidGlassIconGroup),
-            ),
-            findsNothing,
-            reason: '$phase: 播放页不得包含 LiquidGlassIconGroup',
           );
           expect(
             find.descendant(

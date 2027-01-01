@@ -294,7 +294,14 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 child: Icon(
                   Icons.keyboard_arrow_down_rounded,
                   size: 26,
-                  color: Colors.white.withValues(alpha: 0.78),
+                  color: Colors.white.withValues(alpha: 0.94),
+                  shadows: [
+                    Shadow(
+                      color: Colors.black.withValues(alpha: 0.38),
+                      blurRadius: 8,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
                 ),
               ),
               const Spacer(),
@@ -1355,17 +1362,41 @@ class _NowPlayingLyricsPaneState extends State<_NowPlayingLyricsPane> {
 
     return RepaintBoundary(
       child: ShaderMask(
-        shaderCallback: (bounds) => const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            Colors.white,
-            Colors.white,
-            Colors.transparent,
-          ],
-          stops: [0.0, 0.12, 0.86, 1.0],
-        ).createShader(bounds),
+        shaderCallback: (bounds) {
+          final height = bounds.height;
+          if (widget.wide || height <= 0) {
+            return const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.transparent,
+                Colors.white,
+                Colors.white,
+                Colors.transparent,
+              ],
+              stops: [0.0, 0.12, 0.86, 1.0],
+            ).createShader(bounds);
+          }
+          // 移动端顶部副表头高约 54px（46px 小封面 + 8px 底距）：
+          // 表头覆盖区（0..56px）保持全透明，随后在 56..76px 平滑过渡到实显，
+          // 滚动歌词干净穿入表头后方渐隐区，不与曲目名/封面文字相撞；底部渐隐保持顺滑。
+          final zeroStop = (56.0 / height).clamp(0.0, 0.30).toDouble();
+          final fullStop = (76.0 / height)
+              .clamp(zeroStop + 0.01, 0.42)
+              .toDouble();
+          return LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: const [
+              Colors.transparent,
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0.0, zeroStop, fullStop, 0.86, 1.0],
+          ).createShader(bounds);
+        },
         blendMode: BlendMode.dstIn,
         child: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
@@ -1890,6 +1921,8 @@ class _LyricLineTileState extends State<_LyricLineTile> {
     final hasTrans = translation != null && translation.trim().isNotEmpty;
     final active = _active;
     final opacity = _opacity;
+    // 继承主题字体栈（fontFamily / fontFamilyFallback 等），避免裸 TextStyle 覆写默认字体族。
+    final inheritedTextStyle = DefaultTextStyle.of(context).style;
 
     return Material(
       type: MaterialType.transparency,
@@ -1917,7 +1950,7 @@ class _LyricLineTileState extends State<_LyricLineTile> {
                 AnimatedDefaultTextStyle(
                   duration: duration,
                   curve: SlimMotion.easeOut,
-                  style: TextStyle(
+                  style: inheritedTextStyle.copyWith(
                     fontSize: _fontSize,
                     fontWeight: active ? FontWeight.w800 : FontWeight.w700,
                     height: 1.24,
@@ -1936,7 +1969,7 @@ class _LyricLineTileState extends State<_LyricLineTile> {
                   AnimatedDefaultTextStyle(
                     duration: duration,
                     curve: SlimMotion.easeOut,
-                    style: TextStyle(
+                    style: inheritedTextStyle.copyWith(
                       fontSize: _translationSize,
                       fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                       height: 1.28,
