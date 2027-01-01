@@ -10,13 +10,21 @@ import 'package:slim_music/src/platform/desktop_bridge.dart';
 import 'package:slim_music/src/platform/system_media_bridge.dart';
 import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
+import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
+import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
 
 class _Issue8CoreApi extends FakeCoreApi {
+  final Map<int, LyricPayload> lyrics = {};
   final StreamController<LibraryUpdate> _updates =
       StreamController<LibraryUpdate>.broadcast();
+
+  @override
+  Future<LyricPayload> loadNeteaseLyric(int ncmId) async {
+    return lyrics[ncmId] ?? const LyricPayload(lines: [], raw: '');
+  }
 
   @override
   Stream<LibraryUpdate> get libraryUpdates => _updates.stream;
@@ -112,6 +120,8 @@ Future<AppRuntime> _mountAndOpenNowPlaying(
   WidgetTester tester, {
   required DesktopChromeStyle chromeStyle,
   bool mobile = false,
+  ThemeAppearance? appearance,
+  LyricPayload? lyric,
 }) async {
   final track = _sampleTrack();
   final core = _Issue8CoreApi()
@@ -122,6 +132,15 @@ Future<AppRuntime> _mountAndOpenNowPlaying(
       currentTime: const Duration(seconds: 48),
       wasPlaying: false,
     );
+  if (appearance != null) {
+    core.settings = Settings(themeAppearance: appearance);
+  }
+  if (lyric != null) {
+    final ncmId = track.ncmId;
+    if (ncmId != null) {
+      core.lyrics[ncmId] = lyric;
+    }
+  }
   final bridge = _Issue8DesktopBridge();
   final runtime = await AppRuntime.create(
     core: core,
@@ -550,5 +569,118 @@ void main() {
       expect(tester.takeException(), isNull);
       await _disposeRuntime(tester, runtime);
     });
+
+    for (final appearance in const <ThemeAppearance>[
+      ThemeAppearance.dark,
+      ThemeAppearance.light,
+    ]) {
+      testWidgets(
+        '${appearance.name} 主题下桌面全屏播放页保持沉浸无玻璃，封面/歌词同屏且控制键为纯图标轻圆底',
+        (tester) async {
+          _setViewport(tester, const Size(1280, 800));
+          final runtime = await _mountAndOpenNowPlaying(
+            tester,
+            chromeStyle: DesktopChromeStyle.macos,
+            appearance: appearance,
+            lyric: const LyricPayload(
+              lines: [
+                LyricLine(time: Duration(seconds: 2), text: '窗外的麻雀 在电线杆上多嘴'),
+                LyricLine(time: Duration(seconds: 40), text: '你说这一句 很有夏天的感觉'),
+              ],
+              raw: '',
+            ),
+          );
+
+          final npPage = find.byKey(const Key('now-playing-page'));
+          expect(npPage, findsOneWidget);
+          expect(
+            Theme.of(tester.element(npPage)).brightness,
+            appearance == ThemeAppearance.dark
+                ? Brightness.dark
+                : Brightness.light,
+          );
+
+          // 宽屏桌面同时呈现封面与歌词，均在播放页内。
+          expect(find.byKey(const Key('np-desktop-cover')), findsOneWidget);
+          expect(
+            find.byKey(const Key('np-desktop-left-column')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.text('你说这一句 很有夏天的感觉'),
+            ),
+            findsOneWidget,
+          );
+
+          // 播放页严格沉浸无玻璃：不得出现任何一级液态玻璃组件或模糊玻璃背板。
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassSurface),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassPillButton),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassIconButton),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassIconGroup),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+
+          // 主播放键保持无底盘纯图标，次级工具键为 36x36 轻透圆底，无大胶囊/玻璃面板包裹。
+          final playPause = tester.widget<Material>(
+            find.byKey(const Key('now-playing-play-pause')),
+          );
+          expect(playPause.type, MaterialType.transparency);
+          expect(
+            find.descendant(of: npPage, matching: find.byType(ApplePlayIcon)),
+            findsOneWidget,
+          );
+          for (final buttonKey in const <Key>[
+            Key('np-close-button'),
+            Key('np-desktop-volume-button'),
+            Key('np-queue-button'),
+          ]) {
+            final button = find.byKey(buttonKey);
+            expect(button, findsOneWidget);
+            expect(tester.getSize(button), const Size(36, 36));
+            final material = tester.widget<Material>(
+              find.descendant(
+                of: button,
+                matching: find.byType(Material),
+              ).first,
+            );
+            expect(material.shape, const CircleBorder());
+          }
+
+          expect(tester.takeException(), isNull);
+          await _disposeRuntime(tester, runtime);
+        },
+      );
+    }
   });
 }

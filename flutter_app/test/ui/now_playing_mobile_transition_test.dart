@@ -8,8 +8,11 @@ import 'package:slim_music/src/app_shell.dart';
 import 'package:slim_music/src/bootstrap.dart';
 import 'package:slim_music/src/domain/models.dart';
 import 'package:slim_music/src/theme/slim_motion.dart';
+import 'package:slim_music/src/ui/widgets/apple_media_icons.dart';
 import 'package:slim_music/src/ui/widgets/desktop_window_chrome.dart';
 import 'package:slim_music/src/widgets/cover_art.dart';
+import 'package:slim_music/src/widgets/liquid_glass_controls.dart';
+import 'package:slim_music/src/widgets/liquid_glass_surface.dart';
 
 import '../library/support/fake_library_core_api.dart';
 import '../playback/support/fakes.dart';
@@ -561,4 +564,136 @@ void main() {
 
     await _disposeShell(tester, runtime);
   });
+
+  for (final appearance in const <ThemeAppearance>[
+    ThemeAppearance.dark,
+    ThemeAppearance.light,
+  ]) {
+    testWidgets(
+      '${appearance.name} 主题下移动端播放页保持沉浸无玻璃，封面/歌词态与纯图标轻圆底控制键',
+      (tester) async {
+        final track = _coverTrack(905, '沉浸无玻璃曲');
+        final core = _TransitionCoreApi()
+          ..settings = Settings(themeAppearance: appearance)
+          ..session = PlaybackSession(
+            queue: [track],
+            order: const [0],
+            pos: 0,
+            currentTime: const Duration(seconds: 6),
+            wasPlaying: false,
+          );
+        core.lyrics[905] = const LyricPayload(
+          lines: [
+            LyricLine(time: Duration(seconds: 2), text: '沉浸歌词第一句'),
+            LyricLine(time: Duration(seconds: 18), text: '沉浸歌词第二句'),
+          ],
+          raw: '',
+        );
+
+        final runtime = await _mountMobileNowPlaying(
+          tester,
+          core: core,
+          openTitle: '沉浸无玻璃曲',
+        );
+
+        final npPage = find.byKey(const Key('now-playing-page'));
+        expect(npPage, findsOneWidget);
+        expect(
+          Theme.of(tester.element(npPage)).brightness,
+          appearance == ThemeAppearance.dark
+              ? Brightness.dark
+              : Brightness.light,
+        );
+
+        void expectImmersiveNoGlass(String phase) {
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassSurface),
+            ),
+            findsNothing,
+            reason: '$phase: 播放页不得包含 LiquidGlassSurface',
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassPillButton),
+            ),
+            findsNothing,
+            reason: '$phase: 播放页不得包含 LiquidGlassPillButton',
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassIconButton),
+            ),
+            findsNothing,
+            reason: '$phase: 播放页不得包含 LiquidGlassIconButton',
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(LiquidGlassIconGroup),
+            ),
+            findsNothing,
+            reason: '$phase: 播放页不得包含 LiquidGlassIconGroup',
+          );
+          expect(
+            find.descendant(
+              of: npPage,
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+            reason: '$phase: 播放页不得包含玻璃背板模糊层',
+          );
+        }
+
+        // 封面态
+        expect(find.byKey(_mobileCoverKey), findsOneWidget);
+        expectImmersiveNoGlass('移动封面态');
+        for (final buttonKey in const <Key>[
+          Key('np-mobile-lyrics-toggle'),
+          Key('np-queue-button'),
+        ]) {
+          final button = find.byKey(buttonKey);
+          expect(button, findsOneWidget);
+          expect(tester.getSize(button), const Size(40, 40));
+          final material = tester.widget<Material>(
+            find.descendant(
+              of: button,
+              matching: find.byType(Material),
+            ).first,
+          );
+          expect(material.shape, const CircleBorder());
+        }
+        final playPause = tester.widget<Material>(
+          find.byKey(const Key('now-playing-play-pause')),
+        );
+        expect(playPause.type, MaterialType.transparency);
+        expect(
+          find.descendant(of: npPage, matching: find.byType(ApplePlayIcon)),
+          findsOneWidget,
+        );
+
+        // 歌词态
+        await tester.tap(find.byKey(_toggleKey));
+        await tester.pumpAndSettle();
+        expect(find.byKey(_mobileLyricsKey), findsOneWidget);
+        expect(find.text('沉浸歌词第一句'), findsOneWidget);
+        expectImmersiveNoGlass('移动歌词态');
+        final lyricsToggle = find.byKey(_toggleKey);
+        expect(tester.getSize(lyricsToggle), const Size(40, 40));
+        final lyricsToggleMaterial = tester.widget<Material>(
+          find.descendant(
+            of: lyricsToggle,
+            matching: find.byType(Material),
+          ).first,
+        );
+        expect(lyricsToggleMaterial.shape, const CircleBorder());
+        expect(tester.takeException(), isNull);
+
+        await _disposeShell(tester, runtime);
+      },
+    );
+  }
 }
