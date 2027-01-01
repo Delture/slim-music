@@ -166,28 +166,37 @@ impl Library {
         }
     }
 
+    /// 补全旧 v1 索引（或异常落盘）缺失的 v2 预计算键，返回是否有条目被更新。
+    fn backfill_missing_keys(idx: &mut Index) -> bool {
+        let mut changed = false;
+        for e in idx.entries.values_mut() {
+            if e.search_key.is_empty() {
+                let enriched = enrich_one(std::mem::take(&mut e.track));
+                e.track = enriched.track;
+                e.search_key = enriched.search_key;
+                e.sort_key = enriched.sort_key;
+                e.artist_keys = enriched.artist_keys;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn tracks_of(idx: &mut Index) -> SharedLocalTracks {
         if let Some(ref cached) = idx.cached_sorted {
             return cached.clone();
         }
-        let mut out: Vec<LocalTrack> = Vec::with_capacity(idx.entries.len());
-        for e in idx.entries.values_mut() {
-            if e.search_key.is_empty() {
-                let enriched = enrich_one(e.track.clone());
-                e.track = enriched.track.clone();
-                e.search_key = enriched.search_key.clone();
-                e.sort_key = enriched.sort_key.clone();
-                e.artist_keys = enriched.artist_keys.clone();
-                out.push(enriched);
-            } else {
-                out.push(LocalTrack {
-                    track: e.track.clone(),
-                    search_key: e.search_key.clone(),
-                    sort_key: e.sort_key.clone(),
-                    artist_keys: e.artist_keys.clone(),
-                });
-            }
-        }
+        Self::backfill_missing_keys(idx);
+        let mut out: Vec<LocalTrack> = idx
+            .entries
+            .values()
+            .map(|e| LocalTrack {
+                track: e.track.clone(),
+                search_key: e.search_key.clone(),
+                sort_key: e.sort_key.clone(),
+                artist_keys: e.artist_keys.clone(),
+            })
+            .collect();
         out.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
         let shared = SharedLocalTracks(Arc::new(out));
         idx.cached_sorted = Some(shared.clone());
@@ -265,25 +274,40 @@ impl Library {
         if !old.is_empty() {
             changed = true;
         }
+        let needs_keys = idx.entries.values().any(|e| e.search_key.is_empty());
         if !changed {
             if !has_uncovered {
-                // 曲库无变化且封面均已处理：复用已排序切片，跳过封面检查与写盘。
-                idx.cached_sorted = prev_sorted;
-                if version_changed {
-                    self.save(idx);
+                if !version_changed && !needs_keys {
+                    // 曲库无变化、封面均已处理且无迁移/补键需求：复用已排序切片，跳过封面检查与写盘。
+                    idx.cached_sorted = prev_sorted;
+                    return;
                 }
+                // v1→v2 迁移或需补键：先补全 enrich 键再写盘，避免落盘缺键导致后续冷启动反复 enrich。
+                if needs_keys {
+                    idx.cached_sorted = None;
+                    Self::backfill_missing_keys(idx);
+                } else {
+                    idx.cached_sorted = prev_sorted;
+                }
+                self.save(idx);
                 return;
             }
             // 有旧索引条目待补封面：仅需补封面，目录本身未变化。
             idx.cached_sorted = None;
             let covers_changed = self.fill_covers(idx);
-            if covers_changed || version_changed {
+            let keys_backfilled = if needs_keys {
+                Self::backfill_missing_keys(idx)
+            } else {
+                false
+            };
+            if covers_changed || version_changed || keys_backfilled {
                 self.save(idx);
             }
             return;
         }
         idx.cached_sorted = None;
         self.fill_covers(idx);
+        Self::backfill_missing_keys(idx);
         self.save(idx);
     }
 
@@ -1466,6 +1490,128 @@ mod tests {
                 .unwrap(),
             mtime
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn direct_scan_migrates_v1_index_with_persisted_enrich_keys() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("slim-local-v1-scan-{stamp}"));
+        let music = root.join("music");
+        let data = root.join("data");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let song_qtx = music.join("周杰伦 - 七里香.mp3");
+        let song_qt = music.join("周杰伦 - 晴天.mp3");
+        std::fs::write(&song_qtx, b"not real mp3").unwrap();
+        std::fs::write(&song_qt, b"not real mp3").unwrap();
+        let qtx_path = song_qtx.to_string_lossy().to_string();
+        let qt_path = song_qt.to_string_lossy().to_string();
+        let (qtx_mtime, qtx_size) = file_stat(&song_qtx);
+        let (qt_mtime, qt_size) = file_stat(&song_qt);
+
+        // 旧版 v1 条目：无 search_key / sort_key / artist_keys，但封面已处理。
+        let mut entries = serde_json::Map::new();
+        entries.insert(
+            qtx_path.clone(),
+            serde_json::json!({
+                "mtime": qtx_mtime,
+                "size": qtx_size,
+                "cover_done": true,
+                "track": {
+                    "id": format!("local:{qtx_path}"),
+                    "source": "local",
+                    "title": "七里香",
+                    "artists": ["周杰伦"],
+                    "album": "七里香",
+                    "durationMs": 299000,
+                    "cover": null,
+                    "path": qtx_path,
+                    "ncmId": null
+                }
+            }),
+        );
+        entries.insert(
+            qt_path.clone(),
+            serde_json::json!({
+                "mtime": qt_mtime,
+                "size": qt_size,
+                "cover_done": true,
+                "track": {
+                    "id": format!("local:{qt_path}"),
+                    "source": "local",
+                    "title": "晴天",
+                    "artists": ["周杰伦"],
+                    "album": "叶惠美",
+                    "durationMs": 269000,
+                    "cover": null,
+                    "path": qt_path,
+                    "ncmId": null
+                }
+            }),
+        );
+        let legacy = serde_json::json!({
+            "version": 1,
+            "entries": entries
+        });
+        let index_path = data.join("local_index.json");
+        std::fs::write(&index_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let folders = [music.to_string_lossy().to_string()];
+        // 直接对 v1 索引调用 scan()（不先调 cached()）
+        let lib = Library::new_lazy(&data, &cache);
+        let tracks = lib.scan(&folders);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].track.title, "七里香");
+        assert_eq!(tracks[0].sort_key, "qilixiang");
+        assert_eq!(tracks[1].track.title, "晴天");
+        assert_eq!(tracks[1].sort_key, "qingtian");
+
+        // 落盘索引必须同时完成 v2 升级与 enrich 键持久化
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&index_path).unwrap()).unwrap();
+        assert_eq!(saved["version"], 2);
+        let saved_entries = saved["entries"].as_object().unwrap();
+        let qtx_entry = saved_entries.get(&qtx_path).unwrap();
+        let qt_entry = saved_entries.get(&qt_path).unwrap();
+        let qtx_search = qtx_entry["search_key"].as_str().unwrap_or_default();
+        assert!(qtx_search.contains("qilixiang") && qtx_search.contains("qlx"));
+        assert!(qtx_search.contains("zhoujielun"));
+        assert_eq!(qtx_entry["sort_key"], "qilixiang");
+        assert_eq!(qtx_entry["artist_keys"], serde_json::json!(["周杰伦"]));
+        let qt_search = qt_entry["search_key"].as_str().unwrap_or_default();
+        assert!(qt_search.contains("qingtian") && qt_search.contains("qt"));
+        assert!(qt_search.contains("zhoujielun"));
+        assert_eq!(qt_entry["sort_key"], "qingtian");
+        assert_eq!(qt_entry["artist_keys"], serde_json::json!(["周杰伦"]));
+
+        // 重新从磁盘读取后，无变化扫描不再写盘，且预计算键被直接复用而不是重跑 enrich。
+        let mut seeded = saved.clone();
+        let seeded_entries = seeded["entries"].as_object_mut().unwrap();
+        let qtx_obj = seeded_entries.get_mut(&qtx_path).unwrap();
+        qtx_obj["search_key"] = serde_json::json!("seeded-qilixiang");
+        qtx_obj["sort_key"] = serde_json::json!("z-seeded-qtx");
+        let qt_obj = seeded_entries.get_mut(&qt_path).unwrap();
+        qt_obj["search_key"] = serde_json::json!("seeded-qingtian");
+        qt_obj["sort_key"] = serde_json::json!("a-seeded-qt");
+        let seeded_bytes = serde_json::to_vec(&seeded).unwrap();
+        std::fs::write(&index_path, &seeded_bytes).unwrap();
+
+        let reopened = Library::new(&data, &cache);
+        let again = reopened.scan(&folders);
+        assert_eq!(again.len(), 2);
+        assert_eq!(again[0].search_key, "seeded-qingtian");
+        assert_eq!(again[1].search_key, "seeded-qilixiang");
+        assert_eq!(std::fs::read(&index_path).unwrap(), seeded_bytes);
+        let again2 = reopened.cached();
+        assert_eq!(again2[0].search_key, "seeded-qingtian");
+        assert_eq!(again2[1].search_key, "seeded-qilixiang");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
