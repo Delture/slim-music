@@ -1,19 +1,24 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../theme/slim_motion.dart';
 import '../theme/slim_theme.dart';
 
-/// 网易云图片 CDN 所需请求头：补齐浏览器 UA 与音乐站 Referer，避免节点 403。
-const Map<String, String> _neteaseImageHeaders = <String, String>{
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-  'Referer': 'https://music.163.com/',
-};
+/// 浏览器 User-Agent：用于覆盖 `dart:io` 默认的 `Dart/<ver> (dart:io)`，
+/// 避免网易云 `p1`/`p2` 图片 CDN 的 `ua_acl.access` 规则返回 403。
+const String _browserUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
-/// 网易云图片回退请求头：仅带浏览器 UA、不带 Referer（等价浏览器 `no-referrer`，绕过部分边缘 CDN 节点 Referer 策略差异）。
-const Map<String, String> _neteaseFallbackHeaders = <String, String>{
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+/// 网易云图片 CDN 所需请求头：补齐浏览器 UA、音乐站 Referer 与浏览器 Accept，避免节点 403。
+const Map<String, String> _neteaseImageHeaders = <String, String>{
+  'User-Agent': _browserUserAgent,
+  'Referer': 'https://music.163.com/',
+  'Accept':
+      'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
 };
 
 /// 若 [url] 属于网易云图片 CDN，则返回所需请求头，否则返回 null。
@@ -21,15 +26,62 @@ Map<String, String>? neteaseImageHeadersFor(String url) {
   return isNeteaseImageUrl(url) ? _neteaseImageHeaders : null;
 }
 
-/// 若 [url] 属于 `p2~p9.music.126.net` 等副节点，生成指向 `p1.music.126.net` 的等价备用地址。
-String? _neteaseAlternateHostUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null) return null;
-  final host = uri.host.toLowerCase();
-  if (!host.endsWith('.music.126.net') || host == 'p1.music.126.net') {
-    return null;
+bool _isNeteaseCdnImageHost(String host) {
+  return host == 'music.126.net' ||
+      RegExp(r'^p\d+\.music\.126\.net$').hasMatch(host);
+}
+
+/// 按回退优先级生成网易云图片备用节点域名列表。
+///
+/// `p1`/`p2` 会触发 Dart 默认 UA 的 `ua_acl.access` 403，优先回退到 `p3`/`p4`；
+/// 若主节点本身为 `p3`/`p4`，则优先回退另一无 UA ACL 节点，再回退 `p1`/`p2`。
+List<String> _neteaseAlternateHosts(String host) {
+  if (host == 'p1.music.126.net') {
+    return const <String>[
+      'p3.music.126.net',
+      'p4.music.126.net',
+      'p2.music.126.net',
+    ];
   }
-  return uri.replace(host: 'p1.music.126.net').toString();
+  if (host == 'p2.music.126.net') {
+    return const <String>[
+      'p3.music.126.net',
+      'p4.music.126.net',
+      'p1.music.126.net',
+    ];
+  }
+  if (host == 'p3.music.126.net') {
+    return const <String>[
+      'p4.music.126.net',
+      'p1.music.126.net',
+      'p2.music.126.net',
+    ];
+  }
+  if (host == 'p4.music.126.net') {
+    return const <String>[
+      'p3.music.126.net',
+      'p1.music.126.net',
+      'p2.music.126.net',
+    ];
+  }
+  return const <String>[
+    'p3.music.126.net',
+    'p4.music.126.net',
+    'p1.music.126.net',
+    'p2.music.126.net',
+  ];
+}
+
+/// 若 [url] 属于网易云图片 CDN，生成等价备用节点地址列表（已排除原节点）。
+List<String> _neteaseAlternateHostUrls(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return const <String>[];
+  final host = uri.host.toLowerCase();
+  if (!_isNeteaseCdnImageHost(host)) return const <String>[];
+  return <String>[
+    for (final target in _neteaseAlternateHosts(host))
+      if (target != host) uri.replace(host: target).toString(),
+  ];
 }
 
 /// 判定是否为网易云图片域名（`music.126.net` 及 `*.music.126.net`）。
@@ -68,6 +120,36 @@ bool isNeteaseImageUrl(String url) {
   return (primary: primary, fallback: fallback == primary ? null : fallback);
 }
 
+/// 生成封面网络请求的完整候选 URL 列表（按重试顺序去重）。
+///
+/// 网易云封面依次尝试：主 URL（带尺寸 `param`）→ 同节点去 `param` 原图 →
+/// 备用 CDN 节点原图（如 `p1`/`p2` 优先切换 `p3`/`p4`）；
+/// 非网易云 URL 仅返回原始主 URL，不附加任何改写或节点回退。
+List<String> resolveCoverArtCandidateUrls(
+  String source, {
+  bool preferLarge = false,
+}) {
+  final urls = resolveCoverArtUrls(source, preferLarge: preferLarge);
+  final isNetease = isNeteaseImageUrl(urls.primary);
+  if (!isNetease) {
+    return urls.primary.isEmpty ? const <String>[] : <String>[urls.primary];
+  }
+  final candidates = <String>[urls.primary];
+  final fallback = urls.fallback;
+  if (fallback != null && fallback.isNotEmpty && fallback != urls.primary) {
+    candidates.add(fallback);
+  }
+  final hostSeed = (fallback != null && fallback.isNotEmpty)
+      ? fallback
+      : urls.primary;
+  for (final alt in _neteaseAlternateHostUrls(hostSeed)) {
+    if (!candidates.contains(alt)) {
+      candidates.add(alt);
+    }
+  }
+  return candidates;
+}
+
 String _rewriteQueryParam(String url, String key, String? value) {
   final hashIndex = url.indexOf('#');
   final fragment = hashIndex >= 0 ? url.substring(hashIndex) : '';
@@ -96,6 +178,274 @@ String _rewriteQueryParam(String url, String key, String? value) {
   }
   final newQuery = rebuilt.join('&');
   return newQuery.isEmpty ? '$base$fragment' : '$base?$newQuery$fragment';
+}
+
+bool _mapEquals<K, V>(Map<K, V>? a, Map<K, V>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _listEquals<T>(List<T>? a, List<T>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+int _mapHash<K, V>(Map<K, V>? map) {
+  if (map == null) return 0;
+  return Object.hashAllUnordered(
+    map.entries.map((entry) => Object.hash(entry.key, entry.value)),
+  );
+}
+
+/// 封面专用网络图片提供器。
+///
+/// 与 Flutter 默认 `NetworkImage` 的差异：
+/// 1. 使用 `request.headers.set(name, value)` 覆盖底层请求头。`dart:io`
+///    `HttpClient` 默认为每个请求预置 `User-Agent: Dart/<ver> (dart:io)`，
+///    默认 `NetworkImage` 调用 `headers.add` 会把浏览器 UA 拼接到 Dart UA 之后，
+///    仍被网易云 CDN (`ua_acl.access`) 拒绝并返回 403；
+/// 2. 校验 HTTP 200 与非图片 `Content-Type`（如 HTML/XML 错误页），任一候选失败时
+///    自动按 [fallbackUrls] 顺序重试下一个 CDN 节点（如 `p1`/`p2 → p3`/`p4`）。
+@immutable
+class CoverNetworkImage extends ImageProvider<CoverNetworkImage> {
+  const CoverNetworkImage(
+    this.url, {
+    this.scale = 1.0,
+    this.headers,
+    this.fallbackUrls = const <String>[],
+  });
+
+  final String url;
+  final double scale;
+  final Map<String, String>? headers;
+  final List<String> fallbackUrls;
+
+  static final HttpClient _sharedHttpClient = HttpClient()
+    ..autoUncompress = false;
+
+  @override
+  Future<CoverNetworkImage> obtainKey(ImageConfiguration configuration) {
+    return SynchronousFuture<CoverNetworkImage>(this);
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    CoverNetworkImage key,
+    ImageDecoderCallback decode,
+  ) {
+    final chunkEvents = StreamController<ImageChunkEvent>();
+    return MultiFrameImageStreamCompleter(
+      codec: _loadAsync(key, chunkEvents, decode: decode),
+      chunkEvents: chunkEvents.stream,
+      scale: key.scale,
+      debugLabel: key.url,
+      informationCollector: () => <DiagnosticsNode>[
+        DiagnosticsProperty<ImageProvider>('Cover image provider', this),
+        DiagnosticsProperty<CoverNetworkImage>('Cover image key', key),
+      ],
+    );
+  }
+
+  Future<ui.Codec> _loadAsync(
+    CoverNetworkImage key,
+    StreamController<ImageChunkEvent> chunkEvents, {
+    required ImageDecoderCallback decode,
+  }) async {
+    final candidateUrls = <String>[
+      key.url,
+      for (final fallback in key.fallbackUrls)
+        if (fallback.isNotEmpty && fallback != key.url) fallback,
+    ];
+    Object? lastError;
+    StackTrace? lastStack;
+    try {
+      for (final candidate in candidateUrls) {
+        try {
+          return await _loadCandidate(
+            candidate,
+            headers: key.headers,
+            chunkEvents: chunkEvents,
+            decode: decode,
+          );
+        } catch (error, stack) {
+          lastError = error;
+          lastStack = stack;
+        }
+      }
+      Error.throwWithStackTrace(
+        lastError ?? Exception('No cover image candidates for ${key.url}'),
+        lastStack ?? StackTrace.current,
+      );
+    } catch (_) {
+      // 确保失败后立即从 ImageCache 移除，避免后续重试被旧失败态阻塞。
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(key);
+      });
+      rethrow;
+    } finally {
+      unawaited(
+        chunkEvents.close().catchError((Object error, StackTrace stack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'cover_art',
+              context: ErrorDescription(
+                'while closing chunkEvents stream in CoverNetworkImage.load',
+              ),
+            ),
+          );
+        }),
+      );
+    }
+  }
+
+  Future<ui.Codec> _loadCandidate(
+    String candidateUrl, {
+    Map<String, String>? headers,
+    required StreamController<ImageChunkEvent> chunkEvents,
+    required ImageDecoderCallback decode,
+  }) async {
+    final resolved = Uri.base.resolve(candidateUrl);
+    HttpClient? debugClient;
+    assert(() {
+      if (debugNetworkImageHttpClientProvider != null) {
+        debugClient = debugNetworkImageHttpClientProvider!();
+      }
+      return true;
+    }());
+    final createdTempClient =
+        debugClient == null && HttpOverrides.current != null;
+    final client = debugClient ??
+        (createdTempClient
+            ? (HttpClient()..autoUncompress = false)
+            : _sharedHttpClient);
+
+    try {
+      final request = await client.getUrl(resolved);
+      headers?.forEach((String name, String value) {
+        // 必须用 set 而非 add：dart:io 默认预置 User-Agent: Dart/... (dart:io)，
+        // add 会追加形成逗号列表并触发网易云 CDN ua_acl.access 403。
+        request.headers.set(name, value);
+      });
+      final response = await request.close();
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        throw NetworkImageLoadException(
+          statusCode: response.statusCode,
+          uri: resolved,
+        );
+      }
+      if (_isNonImageContentType(response)) {
+        await response.drain<void>();
+        throw Exception(
+          'CoverNetworkImage received non-image response for $resolved',
+        );
+      }
+
+      final Uint8List bytes = await consolidateHttpClientResponseBytes(
+        response,
+        onBytesReceived: (int cumulative, int? total) {
+          if (!chunkEvents.isClosed) {
+            chunkEvents.add(
+              ImageChunkEvent(
+                cumulativeBytesLoaded: cumulative,
+                expectedTotalBytes: total,
+              ),
+            );
+          }
+        },
+      );
+      if (bytes.lengthInBytes == 0) {
+        throw Exception('CoverNetworkImage is an empty file: $resolved');
+      }
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } finally {
+      if (createdTempClient) {
+        try {
+          client.close(force: true);
+        } catch (_) {
+          // 兼容未实现 close() 的自定义测试 HttpClient。
+        }
+      }
+    }
+  }
+
+  bool _isNonImageContentType(HttpClientResponse response) {
+    try {
+      final contentType = response.headers.contentType;
+      if (contentType == null) return false;
+      final mime = contentType.mimeType.toLowerCase();
+      if (mime.isEmpty) return false;
+      if (mime.startsWith('image/')) return false;
+      if (mime == 'application/octet-stream' ||
+          mime == 'binary/octet-stream') {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      // 部分测试替身未实现 response.headers。
+      return false;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other.runtimeType == runtimeType &&
+        other is CoverNetworkImage &&
+        other.url == url &&
+        other.scale == scale &&
+        _mapEquals(other.headers, headers) &&
+        _listEquals(other.fallbackUrls, fallbackUrls);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    url,
+    scale,
+    _mapHash(headers),
+    Object.hashAll(fallbackUrls),
+  );
+
+  @override
+  String toString() =>
+      '${objectRuntimeType(this, 'CoverNetworkImage')}("$url", scale: ${scale.toStringAsFixed(1)}, fallbackCount: ${fallbackUrls.length}, headers: $headers)';
+}
+
+/// 根据原始封面地址构造统一的 [CoverNetworkImage]（含候选节点回退与网易云请求头）。
+CoverNetworkImage buildCoverNetworkImage(
+  String source, {
+  bool preferLarge = false,
+}) {
+  final candidates = resolveCoverArtCandidateUrls(
+    source,
+    preferLarge: preferLarge,
+  );
+  if (candidates.isEmpty) {
+    return const CoverNetworkImage('');
+  }
+  final primary = candidates.first;
+  final fallbacks = candidates.length > 1
+      ? List<String>.unmodifiable(candidates.skip(1))
+      : const <String>[];
+  return CoverNetworkImage(
+    primary,
+    headers: neteaseImageHeadersFor(primary),
+    fallbackUrls: fallbacks,
+  );
 }
 
 /// 统一圆角封面组件：兼容网络 URL 与本地文件绝对路径，失败/缺失时展示克制音符占位。
@@ -129,55 +479,17 @@ class CoverArt extends StatefulWidget {
   State<CoverArt> createState() => _CoverArtState();
 }
 
-typedef _ImageAttempt = ({
-  String url,
-  Map<String, String>? headers,
-  bool resizeDecode,
-});
-
 class _CoverArtState extends State<CoverArt> {
   int _requestGeneration = 0;
-  int _attemptIndex = 0;
   bool _lockedPlaceholder = false;
-  bool _advanceScheduled = false;
-  final List<_ImageAttempt> _failedAttempts = <_ImageAttempt>[];
+  bool _lockScheduled = false;
+  ImageProvider? _activeProvider;
 
   bool get _large => widget.preferLarge || widget.size >= 200;
 
   static String? _normalizedSource(String? value) {
     final trimmed = value?.trim();
     return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
-  }
-
-  List<_ImageAttempt> _buildAttempts(String raw) {
-    final urls = resolveCoverArtUrls(raw, preferLarge: _large);
-    final isNetease = isNeteaseImageUrl(urls.primary);
-    final attempts = <_ImageAttempt>[
-      (
-        url: urls.primary,
-        headers: isNetease ? _neteaseImageHeaders : null,
-        resizeDecode: true,
-      ),
-    ];
-    final fallback = urls.fallback;
-    if (fallback != null && fallback != urls.primary) {
-      attempts.add((
-        url: fallback,
-        headers: isNetease ? _neteaseFallbackHeaders : null,
-        resizeDecode: false,
-      ));
-      if (isNetease) {
-        final altHost = _neteaseAlternateHostUrl(fallback);
-        if (altHost != null && altHost != fallback) {
-          attempts.add((
-            url: altHost,
-            headers: _neteaseFallbackHeaders,
-            resizeDecode: false,
-          ));
-        }
-      }
-    }
-    return attempts;
   }
 
   @override
@@ -189,10 +501,8 @@ class _CoverArtState extends State<CoverArt> {
         (oldWidget.preferLarge || oldWidget.size >= 200) != _large;
     final retryChanged = oldWidget.retryToken != widget.retryToken;
     if (sourceChanged || largeChanged || retryChanged) {
-      if (retryChanged && _failedAttempts.isNotEmpty) {
-        for (final failed in _failedAttempts) {
-          NetworkImage(failed.url, headers: failed.headers).evict();
-        }
+      if (retryChanged && _lockedPlaceholder && _activeProvider != null) {
+        _activeProvider!.evict();
       }
       _resetRequestState();
     }
@@ -200,10 +510,8 @@ class _CoverArtState extends State<CoverArt> {
 
   void _resetRequestState() {
     _requestGeneration++;
-    _attemptIndex = 0;
     _lockedPlaceholder = false;
-    _advanceScheduled = false;
-    _failedAttempts.clear();
+    _lockScheduled = false;
   }
 
   @override
@@ -250,30 +558,16 @@ class _CoverArtState extends State<CoverArt> {
     );
   }
 
-  void _handleImageError({
-    required int generation,
-    required int attemptIndex,
-    required int totalAttempts,
-    required _ImageAttempt failedAttempt,
-  }) {
-    if (generation != _requestGeneration) return;
-    if (attemptIndex != _attemptIndex || _lockedPlaceholder) return;
-    if (_advanceScheduled) return;
-    _failedAttempts.add(failedAttempt);
-    _advanceScheduled = true;
-    final hasNext = attemptIndex + 1 < totalAttempts;
+  void _handleImageError({required int generation}) {
+    if (generation != _requestGeneration || _lockedPlaceholder) return;
+    if (_lockScheduled) return;
+    _lockScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _requestGeneration) return;
-      _advanceScheduled = false;
-      if (hasNext) {
-        setState(() {
-          _attemptIndex = attemptIndex + 1;
-        });
-      } else {
-        setState(() {
-          _lockedPlaceholder = true;
-        });
-      }
+      _lockScheduled = false;
+      setState(() {
+        _lockedPlaceholder = true;
+      });
     });
   }
 
@@ -302,14 +596,15 @@ class _CoverArtState extends State<CoverArt> {
   Widget _buildImage(SlimPalette palette, int cachePx) {
     final raw = widget.source?.trim();
     if (raw == null || raw.isEmpty) {
+      _activeProvider = null;
       return _placeholder(palette);
     }
 
-    final urls = resolveCoverArtUrls(raw, preferLarge: _large);
+    final primary = resolveCoverArtUrls(raw, preferLarge: _large).primary;
     final isNetwork =
-        urls.primary.startsWith('http://') ||
-        urls.primary.startsWith('https://');
+        primary.startsWith('http://') || primary.startsWith('https://');
     if (!isNetwork) {
+      _activeProvider = null;
       if (raw.startsWith('content://')) {
         return _placeholder(palette);
       }
@@ -333,28 +628,24 @@ class _CoverArtState extends State<CoverArt> {
       return _placeholder(palette);
     }
 
-    final attempts = _buildAttempts(raw);
-    final attemptIndex = _attemptIndex.clamp(0, attempts.length - 1);
-    final attempt = attempts[attemptIndex];
+    final provider = ResizeImage.resizeIfNeeded(
+      cachePx,
+      cachePx,
+      buildCoverNetworkImage(raw, preferLarge: _large),
+    );
+    _activeProvider = provider;
     final generation = _requestGeneration;
-    return Image.network(
-      attempt.url,
-      key: ValueKey<String>('$generation-$attemptIndex-${attempt.url}'),
+    return Image(
+      image: provider,
+      key: ValueKey<String>('$generation-$raw-$_large'),
       width: widget.size,
       height: widget.size,
       fit: BoxFit.cover,
-      cacheWidth: attempt.resizeDecode ? cachePx : null,
       filterQuality: FilterQuality.medium,
-      headers: attempt.headers,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
           _buildFrame(context, palette, child, frame, wasSynchronouslyLoaded),
       errorBuilder: (_, _, _) {
-        _handleImageError(
-          generation: generation,
-          attemptIndex: attemptIndex,
-          totalAttempts: attempts.length,
-          failedAttempt: attempt,
-        );
+        _handleImageError(generation: generation);
         return _placeholder(palette);
       },
     );

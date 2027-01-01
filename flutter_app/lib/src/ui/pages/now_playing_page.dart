@@ -1348,17 +1348,19 @@ class _BlurredCoverAura extends StatelessWidget {
   final String source;
 
   Widget _buildLowResImage() {
-    final urls = resolveCoverArtUrls(source, preferLarge: false);
+    final raw = source.trim();
+    final urls = resolveCoverArtUrls(raw, preferLarge: false);
     final isNetwork = urls.primary.startsWith('http://') ||
         urls.primary.startsWith('https://');
     if (isNetwork) {
-      return Image.network(
-        urls.primary,
+      return Image(
+        image: ResizeImage.resizeIfNeeded(
+          64,
+          64,
+          buildCoverNetworkImage(raw, preferLarge: false),
+        ),
         fit: BoxFit.cover,
-        cacheWidth: 64,
-        cacheHeight: 64,
         filterQuality: FilterQuality.low,
-        headers: neteaseImageHeadersFor(urls.primary),
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }
