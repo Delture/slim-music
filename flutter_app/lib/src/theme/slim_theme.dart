@@ -139,7 +139,8 @@ class SlimPalette extends ThemeExtension<SlimPalette> {
       onAccent: const Color(0xFFFFFFFF),
       // Apple iOS 26 实测晶透浅色玻璃基底
       glassTint: const Color(0x70FFFFFF),
-      glassSolid: const Color(0xFFFFFFFF),
+      // 非纯白冷灰白实体兜底：在浅色 #F5F5F7 画布上保持可辨层次与边界
+      glassSolid: const Color(0xFFFAFAFC),
       glassRimLight: const Color(0xF5FFFFFF),
       glassRimDark: const Color(0x1F000000),
       shadowColor: const Color(0x1F000000),

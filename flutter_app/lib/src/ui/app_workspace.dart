@@ -53,6 +53,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   bool _queueOpen = false;
   bool _nowPlayingOpen = false;
   Timer? _silentUpdateTimer;
+  final FocusNode _workspaceFocusNode = FocusNode(
+    debugLabel: 'workspace-root',
+  );
 
   WorkspaceRoute? _transitionUnderRoute;
   WorkspaceRoute? _transitionOverRoute;
@@ -143,11 +146,25 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
     _nowPlayingCurve.dispose();
     _nowPlayingController.dispose();
     _queueController.dispose();
+    _workspaceFocusNode.dispose();
     super.dispose();
+  }
+
+  /// 仅当焦点位于文本输入框时收回焦点以收起软键盘，
+  /// 并将焦点交还工作区根 Focus，避免破坏 Esc / Space 全局快捷键。
+  void _dismissTextInputFocus() {
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused == null) return;
+    if (focused.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      _workspaceFocusNode.requestFocus();
+    }
   }
 
   void _setNowPlayingOpen(bool open) {
     if (_nowPlayingOpen == open) return;
+    if (open) {
+      _dismissTextInputFocus();
+    }
     setState(() {
       _queueOpen = false;
       _nowPlayingOpen = open;
@@ -158,6 +175,9 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
 
   void _setQueueOpen(bool open) {
     if (_queueOpen == open) return;
+    if (open) {
+      _dismissTextInputFocus();
+    }
     setState(() => _queueOpen = open);
     _animateOverlay(_queueController, open);
   }
@@ -307,6 +327,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final media = MediaQuery.of(context);
     final hasInAppBack = _queueOpen || _nowPlayingOpen || _canPop;
     final androidBridge = widget.runtime.androidBridge;
     final chromeStyle = resolveDesktopChromeStyle(
@@ -330,6 +351,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
           const SingleActivator(LogicalKeyboardKey.space): _handleSpaceKey,
         },
         child: Focus(
+          focusNode: _workspaceFocusNode,
           autofocus: true,
           child: Listener(
             behavior: HitTestBehavior.translucent,
@@ -338,8 +360,11 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                 _handleBackAction();
               }
             },
+            // 禁用默认 resizeToAvoidBottomInset：确保键盘弹出时背景 RepaintBoundary/全屏
+            // 不收缩抖动，由 SearchPage 等输入页与 FloatingPlayerBar 显式消费 viewInsets。
             child: Scaffold(
               backgroundColor: palette.canvas,
+              resizeToAvoidBottomInset: false,
               body: LiquidGlassBackdropHost(
                 refreshSignal: (
                   _routeKey(_current),
@@ -348,6 +373,10 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   palette.glassMode,
                   _nowPlayingOpen,
                   _queueOpen,
+                  media.viewInsets.bottom,
+                  media.viewPadding.bottom,
+                  media.padding.bottom,
+                  media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
                 backdrop: Column(

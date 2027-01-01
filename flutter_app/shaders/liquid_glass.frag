@@ -57,7 +57,12 @@ vec2 roundedBoxOutwardNormal(vec2 p, vec2 halfSize, float radius) {
 vec2 toSampleUv(vec2 pos) {
   if (uMode < 0.5) {
     vec2 inv = 1.0 / max(uSize, vec2(1.0));
-    return clamp(pos * inv, vec2(0.0005), vec2(0.9995));
+    vec2 uv = clamp(pos * inv, vec2(0.0005), vec2(0.9995));
+#ifdef IMPELLER_TARGET_OPENGLES
+    // Flutter Impeller OpenGL(ES) 后端纹理 V 轴方向相反，需翻转以避免镜像/失配。
+    uv.y = 1.0 - uv.y;
+#endif
+    return uv;
   }
   vec2 uv = (uBackdropRect.xy + pos) / max(uBackdropRect.zw, vec2(1.0));
   return clamp(uv, vec2(0.0005), vec2(0.9995));
@@ -132,7 +137,12 @@ void main() {
 
   vec2 from = fragPos - center;
   float edge = roundedBoxSdf(from, halfSize, radius);
-  float inside = max(0.0, -edge);
+
+  // desyncGuard: Impeller ImageFilter 模式下若 uRect 因布局/键盘跳变暂时滞后，
+  // 导致采样点落到 SDF 外侧（edge > 0.75px），把有效内部深度钳制到 bevel 内并抑制
+  // 边缘高光与接触暗线，退化为平静半透磨砂而非整块过曝纯白。
+  bool impellerDesync = (uMode < 0.5) && (edge > 0.75 * px);
+  float inside = impellerDesync ? bevelDepth * 0.55 : max(0.0, -edge);
   float insideLogical = inside / px;
 
   // 平滑外法线（转角圆润过渡）
@@ -176,39 +186,49 @@ void main() {
 
   // 1. 鲜活度提纯（Apple Liquid Glass 标志性的通透色彩饱和增益，告别灰雾感）
   float rawLuma = luminance(glassRgb);
-  float satBoost = mix(1.36, 1.48, uDark);
+  float rawMax = max(glassRgb.r, max(glassRgb.g, glassRgb.b));
+  float rawMin = min(glassRgb.r, min(glassRgb.g, glassRgb.b));
+  float rawChroma = rawMax - rawMin;
+  float satBoost = mix(1.20, 1.48, uDark);
   vec3 vivid = clamp(mix(vec3(rawLuma), glassRgb, satBoost), 0.0, 1.0);
 
-  // 2. Apple 真实亮度映射曲线（参考 liquidglass.onemorethink.dev FROSTED/HYBRID 实测系数）
+  // 平坦高亮画布（如浅色搜索空态 #F5F5F7）抑制系数：对齐 liquidglass.onemorethink.dev 亮底压光策略
+  float flatBright = smoothstep(0.88, 0.97, rawLuma) *
+                     (1.0 - smoothstep(0.03, 0.10, rawChroma)) *
+                     (1.0 - uDark);
+
+  // 2. Apple 真实亮度映射曲线（参考 liquidglass.onemorethink.dev FROSTED/HYBRID 与 glisse.kelvinzhang.ca）
   // 深色玻璃：在暗画布上保持晶莹轻盈灰透感，遇亮色专辑封面自动压稳对比度；
-  // 浅色玻璃：纯净清透牛奶水晶感，不发脏灰。
-  float lift = mix(0.42, 0.082, uDark);
-  float gain = mix(0.56, 0.72, uDark);
-  float curve = mix(0.05, 0.28, uDark);
+  // 浅色玻璃：冷晶通透质感，留出高光余量，在浅色空白画布上绝不过曝成纯白块。
+  float lift = mix(0.37, 0.082, uDark);
+  float gain = mix(0.68, 0.72, uDark);
+  float curve = mix(0.06, 0.28, uDark);
   float targetLuma = clamp(lift + rawLuma * (gain - curve * rawLuma), 0.0, 1.0);
 
-  vec3 baseGlassTone = mix(vec3(0.975, 0.980, 0.992), vec3(0.20, 0.205, 0.225), uDark);
+  vec3 baseGlassTone = mix(vec3(0.968, 0.974, 0.988), vec3(0.20, 0.205, 0.225), uDark);
   // 对极暗背景采用受控提亮混合，避免放大传感器/量化噪声；对中亮背景按目标亮度缩放保持色彩纯度
   float colorPreserve = smoothstep(0.03, 0.22, rawLuma);
   vec3 lumaMapped = vivid * (targetLuma / max(rawLuma, 0.06));
-  vec3 neutralMapped = mix(vivid, baseGlassTone, mix(0.44, 0.30, uDark)) + vec3(lift * 0.38);
+  vec3 neutralMapped = mix(vivid, baseGlassTone, mix(0.32, 0.30, uDark)) +
+                       vec3(mix(lift * 0.08, lift * 0.36, uDark));
   vec3 body = clamp(mix(neutralMapped, lumaMapped, colorPreserve * 0.78), 0.0, 1.0);
 
-  // 极轻微的玻璃本体环境色调（保留 70%+ 真实透射）
-  vec3 subtleTint = mix(vec3(1.0, 1.0, 1.0), vec3(0.145, 0.148, 0.165), uDark);
-  float tintMix = mix(0.22, 0.20, uDark) + arcProfile * mix(0.05, 0.035, uDark);
+  // 冷晶玻璃本体环境色调（保留 80%+ 真实透射，浅色偏冷晶白而非死白）
+  vec3 subtleTint = mix(vec3(0.955, 0.962, 0.975), vec3(0.145, 0.148, 0.165), uDark);
+  float tintMix = mix(0.14, 0.20, uDark) + arcProfile * mix(0.045, 0.035, uDark);
   body = mix(body, subtleTint, tintMix);
 
-  // 3. 顶部柔和天光体量渐变 + 边缘极轻微内景深（打造立体凸面质感而不压黑中心）
+  // 3. 顶部柔和天光体量渐变 + 平坦亮底克制压光（打造立体凸面质感而不发灰发白）
   float vNorm = clamp(from.y / max(halfSize.y, 1.0), -1.0, 1.0);
-  float topAmbient = smoothstep(0.15, -1.0, vNorm) * mix(0.07, 0.042, uDark);
-  float bottomBounce = smoothstep(0.35, 1.0, vNorm) * mix(0.02, 0.018, uDark);
+  float topAmbient = (1.0 - smoothstep(-1.0, 0.15, vNorm)) * mix(0.036, 0.042, uDark);
+  float bottomBounce = smoothstep(0.35, 1.0, vNorm) * mix(0.010, 0.018, uDark);
   body += vec3(topAmbient + bottomBounce);
+  body = max(body - vec3(flatBright * 0.030), vec3(0.0));
 
-  // 边缘折射带极克制的光学折射暗角过渡（增强玻璃厚度层次，不发黑）
-  float bevelShade = smoothstep(bevelDepth * 0.85, bevelDepth * 0.12, inside) *
-                     smoothstep(0.0, 3.0 * px, inside) *
-                     mix(0.025, 0.045, uDark);
+  // 边缘折射带内侧斜面暗角过渡（对齐 glisse --lg-field-shade 与 onemorethink innerBand）
+  float bevelBand = (1.0 - smoothstep(bevelDepth * 0.12, bevelDepth * 0.85, inside)) *
+                    smoothstep(0.0, 3.0 * px, inside);
+  float bevelShade = bevelBand * mix(0.055, 0.045, uDark);
   body = max(body - vec3(bevelShade), vec3(0.0));
 
   // 4. 交互指针追光（悬停/按压时玻璃表面与高光朝指针方向柔亮）
@@ -228,24 +248,43 @@ void main() {
   float fillDot = max(0.0, dot(outN, -keyDir));
   float diagFacing = abs(outN.x + outN.y); // 左上/右下角达 √2，右上/左下角为 0
 
+  // 双向光强分布：左上主光 100%，右下回光 56%，非受光象限柔滑收敛
+  float directional = pow(keyDot, 1.35) + 0.56 * pow(fillDot, 1.55);
+
+  // 浅色玻璃外缘冷炭接触暗线（对齐 glisse --lg-edge:#00000014 与 onemorethink hairline，
+  // 在浅色画布上清晰勾勒玻璃边界；受光顶角自动减弱以让位白色镜面高光）
+  float contactLine = impellerDesync
+      ? 0.0
+      : (1.0 - smoothstep(0.0, 0.95 * px, insideLogical)) *
+        (1.0 - uDark) *
+        (0.14 + flatBright * 0.055) *
+        (1.0 - 0.78 * clamp(directional, 0.0, 1.0));
+  body = mix(body, vec3(0.14, 0.15, 0.18), clamp(contactLine, 0.0, 0.32));
+
   // 锐利 1.3px 物理切边高光线（受光转角略宽至 ~1.55px）
   float rimWidth = 1.32 * sqrt(max(1.0, diagFacing));
   float rimT = clamp(insideLogical / rimWidth, 0.0, 1.0);
-  float sharpRim = pow(1.0 - rimT, 1.55);
+  float sharpRim = impellerDesync ? 0.0 : pow(1.0 - rimT, 1.55);
 
   // 7px 柔和内焦散光晕（沿边缘指数衰减，营造真实厚玻璃导光感）
-  float softGlow = 0.28 * exp(-insideLogical / 2.3) * clamp(1.0 - insideLogical / 7.5, 0.0, 1.0);
+  float softGlow = impellerDesync
+      ? 0.0
+      : mix(0.21, 0.26, uDark) *
+        exp(-insideLogical / 2.3) *
+        clamp(1.0 - insideLogical / 7.5, 0.0, 1.0);
 
-  // 双向光强分布：左上主光 100%，右下回光 58%，非受光象限柔滑收敛
-  float directional = pow(keyDot, 1.35) + 0.56 * pow(fillDot, 1.55);
-  float rimShine = mix(0.62, 0.44, uDark) * (1.0 + interact * 0.35);
+  float rimShine = mix(0.60, 0.48, uDark) * (1.0 + interact * 0.35);
   float specularEnergy = rimShine * directional * max(sharpRim, softGlow);
 
   // 顶部与底部极柔和连续微光（让宽长胶囊的水平边缘也有玻璃导光质感）
-  float horizontalLip = pow(abs(outN.y), 2.4) * (sharpRim * 0.18 + softGlow * 0.14) * mix(0.55, 0.36, uDark);
+  float horizontalLip = pow(abs(outN.y), 2.4) *
+                        (sharpRim * 0.18 + softGlow * 0.14) *
+                        mix(0.42, 0.36, uDark);
 
-  // 0.65px 极纤细全周微界定线（保证非受光角不消失在深灰背景中，同时毫不刺眼）
-  float hairline = smoothstep(0.85, 0.0, insideLogical) * mix(0.11, 0.12, uDark);
+  // 0.65px 极纤细全周微界定线（深色保白线、浅色克制以免盖过接触暗线）
+  float hairline = impellerDesync
+      ? 0.0
+      : (1.0 - smoothstep(0.0, 0.85 * px, insideLogical)) * mix(0.05, 0.12, uDark);
 
   float totalRim = clamp(specularEnergy + horizontalLip + hairline, 0.0, 0.92);
   // 用 screen-like 融合叠入白光，高光通透自然不过曝

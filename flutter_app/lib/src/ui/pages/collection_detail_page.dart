@@ -199,6 +199,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
             final resolved = _resolveCollection();
             final playback = widget.runtime.playback.state;
             final session = widget.runtime.session.state;
+            final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
             return CustomScrollView(
               slivers: [
@@ -356,6 +357,8 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
                       },
                     ),
                   ),
+                if (keyboardInset > 0)
+                  SliverToBoxAdapter(child: SizedBox(height: keyboardInset)),
               ],
             );
           },

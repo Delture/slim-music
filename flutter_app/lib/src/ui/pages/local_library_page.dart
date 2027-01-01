@@ -297,6 +297,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                     _trackSort,
                   )
                 : const <LocalTrack>[];
+            final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
             return CustomScrollView(
               key: const Key('local-library-scroll'),
@@ -347,6 +348,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   session: session,
                   playback: playback,
                 ),
+                if (keyboardInset > 0)
+                  SliverToBoxAdapter(child: SizedBox(height: keyboardInset)),
               ],
             );
           },

@@ -418,15 +418,22 @@ class _FloatingPlayerBarState extends State<FloatingPlayerBar> {
     );
     final disabledInk = primaryInk.withValues(alpha: 0.30);
 
+    // 联动键盘 viewInsets 与安全区 padding/viewPadding：
+    // - 使用 viewPadding 兜底防止键盘展开首帧 padding 归零造成下坠跳变；
+    // - 取 max(safeBottom, keyboardInset) 避免两者叠加或与 Scaffold resize 双重扣减；
+    // - 键盘收起停靠 max(12, safeBottom + 8)，键盘弹出平滑悬停其上方 8px。
+    final media = MediaQuery.of(context);
+    final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
+    final keyboardInset = media.viewInsets.bottom;
+    final bottomOffset = math.max(
+      12.0,
+      math.max(safeBottom, keyboardInset) + 8.0,
+    );
+
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          14,
-          0,
-          14,
-          math.max(12, MediaQuery.paddingOf(context).bottom + 8),
-        ),
+        padding: EdgeInsets.fromLTRB(14, 0, 14, bottomOffset),
         child: SizedBox(
           key: const Key('mobile-player-bar'),
           height: 58,

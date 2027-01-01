@@ -130,6 +130,7 @@ class _SearchPageState extends State<SearchPage> {
             final playback = widget.runtime.playback.state;
             final session = widget.runtime.session.state;
             final palette = context.palette;
+            final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
             final trimmed = _query.trim();
             final localHits = trimmed.isEmpty
@@ -190,7 +191,8 @@ class _SearchPageState extends State<SearchPage> {
                     hasScrollBody: false,
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.only(bottom: 96),
+                        // 键盘弹出时同步增加底部留白，使空态提示始终停留在键盘与悬浮播放条上方
+                        padding: EdgeInsets.only(bottom: 96 + keyboardInset),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -447,6 +449,8 @@ class _SearchPageState extends State<SearchPage> {
                       ),
                     ),
                   ],
+                  if (keyboardInset > 0)
+                    SliverToBoxAdapter(child: SizedBox(height: keyboardInset)),
                 ],
               ],
             );
