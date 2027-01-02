@@ -291,19 +291,57 @@ pub async fn user_playlists(cookie: &Option<String>, uid: i64) -> R<Vec<Playlist
 }
 
 pub async fn playlist_tracks(cookie: &Option<String>, id: i64) -> R<Vec<Track>> {
-    // playlist_track_all 内部先取 trackIds 再取 song/detail；单次最多 limit 首
-    let mut all = Vec::new();
-    let mut offset = 0;
+    // 先取第 1 页（500 首）；中小歌单一次请求即完成，超大歌单随后按每批 4 页并发拉取提速。
+    let first_query = q(cookie)
+        .param("id", &id.to_string())
+        .param("limit", "500")
+        .param("offset", "0")
+        .param("s", "0");
+    let first_res = ok(api_client().playlist_track_all(&first_query).await)?;
+    let mut all = tracks_at(&first_res.body["songs"]);
+    if all.len() < 500 {
+        return Ok(all);
+    }
+
+    use futures_util::{stream, StreamExt};
+    let mut next_offset = 500usize;
     loop {
-        let query = q(cookie).param("id", &id.to_string()).param("limit", "500").param("offset", &offset.to_string()).param("s", "0");
-        let res = ok(api_client().playlist_track_all(&query).await)?;
-        let page = tracks_at(&res.body["songs"]);
-        let n = page.len();
-        all.extend(page);
-        if n < 500 {
+        let batch_offsets: Vec<usize> = (0..MAX_CONCURRENT_REQUESTS)
+            .map(|i| next_offset + i * 500)
+            .collect();
+        let mut results: Vec<(usize, R<Vec<Track>>)> = stream::iter(batch_offsets)
+            .map(|offset| {
+                let cookie = cookie.clone();
+                async move {
+                    let query = q(&cookie)
+                        .param("id", &id.to_string())
+                        .param("limit", "500")
+                        .param("offset", &offset.to_string())
+                        .param("s", "0");
+                    let res = ok(api_client().playlist_track_all(&query).await)
+                        .map(|r| tracks_at(&r.body["songs"]));
+                    (offset, res)
+                }
+            })
+            .buffer_unordered(MAX_CONCURRENT_REQUESTS)
+            .collect()
+            .await;
+        results.sort_by_key(|(offset, _)| *offset);
+
+        let mut done = false;
+        for (_, page_res) in results {
+            let page = page_res?;
+            let n = page.len();
+            all.extend(page);
+            if n < 500 {
+                done = true;
+                break;
+            }
+        }
+        if done {
             break;
         }
-        offset += 500;
+        next_offset += MAX_CONCURRENT_REQUESTS * 500;
     }
     Ok(all)
 }

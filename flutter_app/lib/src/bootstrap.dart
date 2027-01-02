@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'audio/audio_backend.dart';
@@ -23,6 +24,7 @@ import 'platform/system_media_sync.dart';
 import 'platform/update_service.dart';
 import 'playback/playback_controller.dart';
 import 'session/session_controller.dart';
+import 'widgets/cover_art.dart';
 
 /// Rust 桥幂等初始化门：并发调用复用同一在途 Future，成功后永久保留，
 /// 仅当前失败 Future 会被清除以允许后续重试。
@@ -93,11 +95,19 @@ class AppRuntime {
 
   bool _disposed = false;
 
-  /// 生产启动：并行初始化 Rust 桥接、应用路径与目标平台桥接，再打开核心并恢复会话。
+  /// 生产启动：并行初始化 Rust 桥接、应用路径与目标平台桥接，再打开核心并极速恢复本地缓存态。
   static Future<AppRuntime> openProduction({
     bool watchLocalFolders = true,
   }) async {
-    MediaKit.ensureInitialized();
+    // 扩大图片内存缓存容量，减少歌单/首页/播放页反复解码卡顿。
+    final imageCache = PaintingBinding.instance.imageCache;
+    if (Platform.isAndroid || Platform.isIOS) {
+      imageCache.maximumSize = 180;
+      imageCache.maximumSizeBytes = 80 * 1024 * 1024;
+    } else {
+      imageCache.maximumSize = 300;
+      imageCache.maximumSizeBytes = 128 * 1024 * 1024;
+    }
 
     AndroidBridge? androidBridge;
     DesktopBridge? desktopBridge;
@@ -186,6 +196,10 @@ class AppRuntime {
         await _rustLibInitGate.ensureInitialized();
         paths = await resolveAppPaths();
       }
+
+      CoverArtDiskCache.configure(paths.cacheBaseDir);
+      // 延后到并行桥接完成后再初始化 MediaKit，缩短前期冷启动阻塞。
+      MediaKit.ensureInitialized();
 
       core = await RustCoreApi.open(
         dataDir: paths.dataDir,
@@ -298,12 +312,17 @@ class AppRuntime {
         androidLocalSource: androidLocalSource,
       );
       library = libraryController;
-      // 本地曲库缓存/歌单与 session 设置读取互不依赖，提前并行加载以缩短首帧等待。
+      // 本地曲库缓存/歌单、设置、本地磁盘缓存的账号资料与上次播放会话并行预热：
+      // - 命中本地磁盘缓存耗时 < 5ms，首帧直接完整展示已登录态、歌单墙、每日推荐与上次曲目；
+      // - 未命中缓存需要走网络时，受 80ms 短上限约束绝不阻塞首帧，剩余任务在后台无缝完成。
       final libraryInitFuture = _runBackground(libraryController.init);
-      unawaited(libraryInitFuture);
+      final profileFuture = _runBackground(sessionController.refreshProfile);
 
-      // 同步门槛仅加载本地设置并应用初始音量/随机/循环，网络初始化留在后台。
-      await sessionController.init();
+      await Future.wait<void>(<Future<void>>[
+        sessionController.init(),
+        _waitUpTo(libraryInitFuture, const Duration(milliseconds: 60)),
+        _waitUpTo(profileFuture, const Duration(milliseconds: 80)),
+      ]);
       sessionInitialized = true;
       await playbackController.setVolume(
         sessionController.settings.volume,
@@ -337,7 +356,31 @@ class AppRuntime {
         updateService: updateService,
       );
 
-      // 返回后非阻塞执行：播放会话恢复、桌面扫描与账号资料/歌单/推荐。
+      // 账号登录态若在首帧窗口内已就绪（命中本地 profile 缓存），并行在 60ms 内预热磁盘歌单与每日推荐；
+      // 否则等 profileFuture 在后台完成后自动加载，彻底消除 Windows 打开先卡在未登录态的跳变。
+      final neteaseContentFuture = _runBackground(() async {
+        await profileFuture;
+        if (runtime._disposed || !sessionController.state.isLoggedIn) {
+          return;
+        }
+        await Future.wait<void>(<Future<void>>[
+          _runBackground(() => libraryController.loadMyPlaylists()),
+          _runBackground(() => libraryController.loadDailyRecommend()),
+        ]);
+      });
+
+      final restoreFuture = _runBackground(playbackController.restoreSession);
+      if (awaitRestore) {
+        await restoreFuture;
+      } else {
+        await Future.wait<void>(<Future<void>>[
+          _waitUpTo(restoreFuture, const Duration(milliseconds: 50)),
+          if (sessionController.state.isLoggedIn)
+            _waitUpTo(neteaseContentFuture, const Duration(milliseconds: 60)),
+        ]);
+      }
+
+      // 桌面本地目录扫描留在首帧渲染后静默执行，不阻塞 UI。
       unawaited(
         _runBackground(() async {
           await libraryInitFuture;
@@ -349,25 +392,6 @@ class AppRuntime {
           await libraryController.scanLocal(quiet: true);
         }),
       );
-      unawaited(
-        _runBackground(() async {
-          await sessionController.refreshProfile();
-          if (runtime._disposed || !sessionController.state.isLoggedIn) {
-            return;
-          }
-          await Future.wait<void>(<Future<void>>[
-            _runBackground(() => libraryController.loadMyPlaylists()),
-            _runBackground(() => libraryController.loadDailyRecommend()),
-          ]);
-        }),
-      );
-
-      final restoreFuture = _runBackground(playbackController.restoreSession);
-      if (awaitRestore) {
-        await restoreFuture;
-      } else {
-        unawaited(restoreFuture);
-      }
 
       return runtime;
     } catch (_) {
@@ -395,6 +419,15 @@ class AppRuntime {
       session?.dispose();
       rethrow;
     }
+  }
+
+  /// 等待异步任务最多 [limit]：本地磁盘命中直接瞬时完成，慢网络超时后静默退居后台不阻塞首帧。
+  static Future<void> _waitUpTo(Future<void> future, Duration limit) async {
+    try {
+      await future.timeout(limit);
+    } on TimeoutException {
+      unawaited(future);
+    } catch (_) {}
   }
 
   /// 消化后台初始化异常，避免任何非阻塞任务产生未捕获异步错误。

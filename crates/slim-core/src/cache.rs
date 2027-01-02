@@ -364,6 +364,10 @@ impl NetCache {
         atomic_write(&self.meta_path(key), json.as_bytes())
     }
 
+    pub fn remove_json(&self, key: &str) {
+        let _ = fs::remove_file(self.meta_path(key));
+    }
+
     /// 已缓存且可用的音频路径（O(1) 内存索引 + 目录 mtime 校验；精确音质优先，其次按从低到高依次尝试更高音质）。
     /// 忽略未下完的 `*.part`；若某候选文件损坏则立即删除并继续尝试下一个合法高音质候选。
     pub fn audio_cached_path(&self, id: i64, quality: &str) -> Option<PathBuf> {
@@ -720,7 +724,7 @@ impl NetCache {
     }
 
     pub fn stats(&self) -> CacheStats {
-        let meta_bytes = dir_size(&self.root.join("meta"));
+        let meta_bytes = dir_size(&self.root.join("meta")) + dir_size(&self.root.join("covers"));
         let (audio_bytes, audio_files) = dir_size_count(&self.audio_dir());
         CacheStats {
             total_bytes: meta_bytes + audio_bytes,
@@ -740,7 +744,7 @@ impl NetCache {
                 s.gen.fetch_add(1, Ordering::SeqCst);
             }
         }
-        for sub in ["meta", "audio"] {
+        for sub in ["meta", "audio", "covers"] {
             let p = self.root.join(sub);
             if p.exists() {
                 fs::remove_dir_all(&p).map_err(|e| e.to_string())?;

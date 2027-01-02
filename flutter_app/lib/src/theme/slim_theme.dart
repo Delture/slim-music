@@ -19,15 +19,10 @@ enum GlassMaterialTier {
   pill,
 }
 
-/// 统一液态玻璃光学与材质配方令牌（单一真源）：
-/// - 浅色参考锚点：`#FFFFFF` 透射染色、`#000000 @ 0.08` 外缘界定线；
-/// - 深色参考锚点：`#282828` 窄化暗底染色、`#FFFFFF @ 0.08` 外缘界定线；
-/// - 按 [GlassMaterialTier] 区分 `bar / panel / pill` 的柔焦、厚度、边缘折射与高光层次：
-///   - `pill`：轻磨砂内腔（frost 5.2，tint 浅 0.39 / 深 0.46），scale `resolveBevel` 约 9–9.5；
-///   - `bar`：中高可读磨砂内腔（frost 7.2，tint 浅 0.45 / 深 0.52），bevel 约 10.4–10.8；
-///   - `panel`：高柔焦可读大面板（frost 16.0，tint 浅 0.56 / 深 0.61），bevel 14–16；
-///   供 `LiquidGlassSurface` 与 `LiquidGlassPillButton` 共享，消除 Dart 端与 Path 3 的
-///   硬编码魔数漂移。
+/// 统一液态玻璃光学与材质配方令牌（1:1 对齐 glisse.kelvinzhang.ca 与 liquidglass.onemorethink.dev）：
+/// - `pill`（顶栏轻胶囊）：Glisse Clear 极清透（frost 0.8，深色微白晶莹 #fff@0.095 / 浅色 #fff@0.20，bevel 30%）；
+/// - `bar`（底部悬浮播放栏）：Glisse Clear+ 晶莹微润（frost 1.6，深色 #fff@0.11 / 浅色 #fff@0.24，bevel 30%，bend 1.48，dispersion 0.72）；
+/// - `panel`（播放队列大面板）：Glisse Regular 硬件真高斯柔焦（frost 12.0，深色 #242428@0.50 / 浅色 #fff@0.54，bevel 14%）。
 @immutable
 class GlassRecipe {
   const GlassRecipe({
@@ -204,50 +199,50 @@ class GlassRecipe {
 
     switch (tier) {
       case GlassMaterialTier.bar:
-        baseAlpha = isDark ? 0.52 : 0.45;
-        bevelRatio = 0.18;
-        bevelMin = 10.0;
-        bevelMax = 12.0;
-        frost = 7.2;
-        bend = 0.86;
-        dispersion = 0.20;
-        fallbackBlurSigma = 18.0;
-        gradientAlphas = isDark
-            ? const <double>[0.14, 0.02, 0.08]
-            : const <double>[0.20, 0.02, 0.07];
-        darkRimKeyAlpha = 0.56;
-        lightRimKeyAlpha = 0.74;
-        darkRimFillAlpha = 0.28;
-        lightRimFillAlpha = 0.40;
-      case GlassMaterialTier.panel:
-        baseAlpha = isDark ? 0.61 : 0.56;
-        bevelRatio = 0.15;
+        baseAlpha = isDark ? 0.11 : 0.24;
+        bevelRatio = 0.30;
         bevelMin = 14.0;
-        bevelMax = 16.0;
-        frost = 16.0;
-        bend = 0.80;
-        dispersion = 0.16;
-        fallbackBlurSigma = 28.0;
+        bevelMax = 19.0;
+        frost = 1.6;
+        bend = 1.48;
+        dispersion = 0.72;
+        fallbackBlurSigma = 12.0;
         gradientAlphas = isDark
-            ? const <double>[0.12, 0.02, 0.08]
-            : const <double>[0.16, 0.02, 0.06];
-        darkRimKeyAlpha = 0.54;
-        lightRimKeyAlpha = 0.72;
+            ? const <double>[0.10, 0.01, 0.05]
+            : const <double>[0.18, 0.02, 0.06];
+        darkRimKeyAlpha = 0.52;
+        lightRimKeyAlpha = 0.74;
         darkRimFillAlpha = 0.26;
         lightRimFillAlpha = 0.38;
-      case GlassMaterialTier.pill:
-        baseAlpha = isDark ? 0.46 : 0.39;
-        bevelRatio = 0.25;
-        bevelMin = 9.0;
-        bevelMax = 10.0;
-        frost = 5.2;
-        bend = 0.86;
-        dispersion = 0.20;
-        fallbackBlurSigma = 14.0;
+      case GlassMaterialTier.panel:
+        baseAlpha = isDark ? 0.50 : 0.54;
+        bevelRatio = 0.14;
+        bevelMin = 18.0;
+        bevelMax = 28.0;
+        frost = 12.0;
+        bend = 1.10;
+        dispersion = 0.45;
+        fallbackBlurSigma = 20.0;
         gradientAlphas = isDark
-            ? const <double>[0.16, 0.03, 0.08]
-            : const <double>[0.22, 0.03, 0.07];
-        darkRimKeyAlpha = 0.52;
+            ? const <double>[0.10, 0.01, 0.05]
+            : const <double>[0.15, 0.02, 0.05];
+        darkRimKeyAlpha = 0.50;
+        lightRimKeyAlpha = 0.70;
+        darkRimFillAlpha = 0.24;
+        lightRimFillAlpha = 0.36;
+      case GlassMaterialTier.pill:
+        baseAlpha = isDark ? 0.095 : 0.20;
+        bevelRatio = 0.30;
+        bevelMin = 9.0;
+        bevelMax = 14.0;
+        frost = 0.8;
+        bend = 1.35;
+        dispersion = 0.65;
+        fallbackBlurSigma = 10.0;
+        gradientAlphas = isDark
+            ? const <double>[0.12, 0.02, 0.05]
+            : const <double>[0.20, 0.02, 0.06];
+        darkRimKeyAlpha = 0.50;
         lightRimKeyAlpha = 0.72;
         darkRimFillAlpha = 0.24;
         lightRimFillAlpha = 0.36;
@@ -255,10 +250,12 @@ class GlassRecipe {
 
     final Color tint;
     if (isDark) {
-      // 深色参考锚点 #282828（按层级在 0.46..0.61 之间递进）。
-      tint = Color.fromRGBO(40, 40, 40, baseAlpha);
+      // Clear 级（pill/bar）对齐 Glisse --lg-glass-clear (#ffffff1f) 晶莹通透微亮底；
+      // Regular 级（panel）对齐 Glisse --lg-glass (#2828289e) 保障长列表文字对比度。
+      tint = tier == GlassMaterialTier.panel
+          ? Color.fromRGBO(36, 36, 40, baseAlpha)
+          : Color.fromRGBO(255, 255, 255, baseAlpha);
     } else {
-      // 浅色参考锚点 #FFFFFF（按层级在 0.39..0.56 之间递进）。
       tint = Color.fromRGBO(255, 255, 255, baseAlpha);
     }
 

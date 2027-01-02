@@ -139,22 +139,22 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   final void Function(String message)? onCaptureWarning;
 
   /// 捕获比例下限（相对逻辑像素）。
-  static const double minCaptureScale = 0.75;
+  static const double minCaptureScale = 0.5;
 
   /// 捕获比例上限（相对逻辑像素）。
-  static const double maxCaptureScale = 2.0;
+  static const double maxCaptureScale = 1.0;
 
-  /// 单边最大物理像素上限，防止 4K/多屏下大纹理超预算。
-  static const double maxCaptureEdgePx = 2560.0;
+  /// 单边最大物理像素上限（1440px，相比 2560px 像素量降 ~70%，显著降低 Skia GPU 拷贝开销）。
+  static const double maxCaptureEdgePx = 1440.0;
 
   /// 按逻辑尺寸与 DPR 计算自适应捕获比例：
-  /// `base = (dpr * 0.75).clamp(0.75, 2.0)`，并确保最长边不超过 [maxCaptureEdgePx]。
+  /// `base = (dpr * 0.5).clamp(0.5, 1.0)`，并确保最长边不超过 [maxCaptureEdgePx]。
   @visibleForTesting
   static double computeCaptureRatio(Size logicalSize, double devicePixelRatio) {
     final safeDpr = devicePixelRatio.isFinite && devicePixelRatio > 0
         ? devicePixelRatio
         : 1.0;
-    final base = (safeDpr * 0.75).clamp(minCaptureScale, maxCaptureScale);
+    final base = (safeDpr * 0.5).clamp(minCaptureScale, maxCaptureScale);
     final longest = math.max(logicalSize.width, logicalSize.height);
     if (!longest.isFinite || longest <= 0) return base.toDouble();
     final edgeCapRatio = maxCaptureEdgePx / longest;
@@ -163,9 +163,12 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   }
 
   ui.Image? _image;
+  ui.Image? _blurredImage;
+  ui.Image? _blurredSourceImage;
   Size _logicalSize = Size.zero;
   int _geometryRevision = 0;
   int _activeConsumers = 0;
+  bool _paused = false;
   bool _disposed = false;
   double _devicePixelRatio;
   GlobalKey? _secondaryBoundaryKey;
@@ -192,6 +195,62 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   int get geometryRevision => _geometryRevision;
   bool get hasSnapshot => _image != null && !_logicalSize.isEmpty;
   double get devicePixelRatio => _devicePixelRatio;
+  bool get paused => _paused;
+
+  /// 供 Skia 大面板（如队列抽屉）懒获取的硬件真高斯预模糊背景纹理：
+  /// 在当前低分快照上只做一次分离高斯模糊并缓存，直至下一次快照更新，彻底杜绝大半径采样重影。
+  ui.Image? get blurredImage {
+    final src = _image;
+    if (src == null) return null;
+    if (_blurredImage != null && identical(_blurredSourceImage, src)) {
+      return _blurredImage;
+    }
+    final w = src.width;
+    final h = src.height;
+    if (w < 2 || h < 2) return src;
+    final prevBlurred = _blurredImage;
+    try {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final sigma = (10.0 * _lastCaptureRatio).clamp(4.0, 12.0).toDouble();
+      final paint = Paint()
+        ..filterQuality = FilterQuality.low
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: sigma,
+          sigmaY: sigma,
+          tileMode: TileMode.clamp,
+        );
+      canvas.drawImage(src, Offset.zero, paint);
+      final picture = recorder.endRecording();
+      final next = picture.toImageSync(w, h);
+      picture.dispose();
+      _blurredImage = next;
+      _blurredSourceImage = src;
+      if (prevBlurred != null && !identical(prevBlurred, next)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          prevBlurred.dispose();
+        });
+      }
+      return next;
+    } catch (_) {
+      return src;
+    }
+  }
+
+  /// 暂停/恢复 Skia 背景截屏（如全屏播放页完全覆盖且队列抽屉未打开时暂停，零 GPU 浪费）。
+  void setPaused(bool value) {
+    if (_disposed || _paused == value) return;
+    _paused = value;
+    if (_paused) {
+      _stopTicker();
+      _settleDeadline = null;
+      _settleFramesRemaining = 0;
+      _forceNextCapture = false;
+      _backdropPainted = false;
+    } else if (_activeConsumers > 0) {
+      requestCapture(settleFrames: 1);
+    }
+  }
 
   @visibleForTesting
   double get lastCaptureRatio => _lastCaptureRatio;
@@ -270,7 +329,7 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   /// - Impeller 后端：不走 `toImageSync` 也不启动定时器，递增 [geometryRevision] 并调度一次
   ///   几何刷新（实际 `uRect` 仍由 `_RenderSyncedShaderBackdrop.paint` 实时计算）。
   void markDirty({int settleFrames = 1, Duration? settleDuration}) {
-    if (_disposed || _activeConsumers <= 0) return;
+    if (_disposed || _paused || _activeConsumers <= 0) return;
     if (ui.ImageFilter.isShaderFilterSupported) {
       _scheduleGeometryRefresh();
       return;
@@ -284,7 +343,7 @@ class LiquidGlassBackdropController extends ChangeNotifier {
 
   /// 标记背景/布局已发生变化并调度同步捕获（保留原接口并扩展可选时长）。
   void requestCapture({int settleFrames = 0, Duration? settleDuration}) {
-    if (_disposed || _activeConsumers <= 0) return;
+    if (_disposed || _paused || _activeConsumers <= 0) return;
     if (ui.ImageFilter.isShaderFilterSupported) {
       _scheduleGeometryRefresh();
       return;
@@ -299,7 +358,7 @@ class LiquidGlassBackdropController extends ChangeNotifier {
   /// 由 `_TrackedRepaintBoundary.paint` 在背景子树实际绘制后回调（同一帧 paint 阶段）。
   /// 自动覆盖异步图片解码、淡入过渡、悬停高亮、局部 setState 以及页面路由转场。
   void notifyBackdropPainted() {
-    if (_disposed || _activeConsumers <= 0) return;
+    if (_disposed || _paused || _activeConsumers <= 0) return;
     if (ui.ImageFilter.isShaderFilterSupported) return;
     _backdropPainted = true;
     _scheduleFrameCapture(force: false);
@@ -441,7 +500,10 @@ class LiquidGlassBackdropController extends ChangeNotifier {
     _lastCaptureRatio = ratio;
 
     final prev = _image;
+    final prevBlurred = _blurredImage;
     _image = next;
+    _blurredImage = null;
+    _blurredSourceImage = null;
     _logicalSize = size;
     notifyListeners();
 
@@ -449,6 +511,11 @@ class LiquidGlassBackdropController extends ChangeNotifier {
       // 延后到下一帧绘制完毕后再释放旧纹理，杜绝光栅线程正在采样时释放
       WidgetsBinding.instance.addPostFrameCallback((_) {
         prev.dispose();
+        prevBlurred?.dispose();
+      });
+    } else if (prevBlurred != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        prevBlurred.dispose();
       });
     }
   }
@@ -499,8 +566,12 @@ class LiquidGlassBackdropController extends ChangeNotifier {
     _settleDeadline = null;
     _settleFramesRemaining = 0;
     final img = _image;
+    final blurred = _blurredImage;
     _image = null;
+    _blurredImage = null;
+    _blurredSourceImage = null;
     img?.dispose();
+    blurred?.dispose();
     super.dispose();
   }
 }
@@ -540,6 +611,7 @@ class LiquidGlassBackdropHost extends StatefulWidget {
     this.refreshSignal,
     this.refreshListenable,
     this.secondaryBackdropKey,
+    this.paused = false,
   });
 
   final Widget backdrop;
@@ -554,6 +626,9 @@ class LiquidGlassBackdropHost extends StatefulWidget {
   /// 可选次级背景边界键（例如 NowPlaying 打开时将其氛围背景层注册为真实捕获源，
   /// 供队列抽屉在 Skia 下继续捕获真实背景而非退回假模糊）。
   final GlobalKey? secondaryBackdropKey;
+
+  /// 暂停背景截屏（例如全屏非玻璃覆盖层完全遮挡页面时）。
+  final bool paused;
 
   @override
   State<LiquidGlassBackdropHost> createState() =>
@@ -578,6 +653,7 @@ class _LiquidGlassBackdropHostState extends State<LiquidGlassBackdropHost>
     if (widget.secondaryBackdropKey != null) {
       _controller.setSecondaryBoundaryKey(widget.secondaryBackdropKey);
     }
+    _controller.setPaused(widget.paused);
     widget.refreshListenable?.addListener(_onExternalRefresh);
   }
 
@@ -591,8 +667,8 @@ class _LiquidGlassBackdropHostState extends State<LiquidGlassBackdropHost>
   @override
   void didChangeMetrics() {
     _controller.requestCapture(
-      settleFrames: 12,
-      settleDuration: const Duration(milliseconds: 240),
+      settleFrames: 4,
+      settleDuration: const Duration(milliseconds: 90),
     );
   }
 
@@ -603,6 +679,9 @@ class _LiquidGlassBackdropHostState extends State<LiquidGlassBackdropHost>
       oldWidget.refreshListenable?.removeListener(_onExternalRefresh);
       widget.refreshListenable?.addListener(_onExternalRefresh);
     }
+    if (oldWidget.paused != widget.paused) {
+      _controller.setPaused(widget.paused);
+    }
     if (!identical(
       oldWidget.secondaryBackdropKey,
       widget.secondaryBackdropKey,
@@ -611,17 +690,14 @@ class _LiquidGlassBackdropHostState extends State<LiquidGlassBackdropHost>
     }
     if (oldWidget.refreshSignal != widget.refreshSignal) {
       _controller.requestCapture(
-        settleFrames: 20,
-        settleDuration: const Duration(milliseconds: 320),
+        settleFrames: 2,
+        settleDuration: const Duration(milliseconds: 64),
       );
     }
   }
 
   void _onExternalRefresh() {
-    _controller.markDirty(
-      settleFrames: 12,
-      settleDuration: const Duration(milliseconds: 220),
-    );
+    _controller.markDirty(settleFrames: 1);
   }
 
   @override
@@ -1053,8 +1129,8 @@ class LiquidGlassSurface extends StatefulWidget {
         'radius': renderObject._lastPaintedRadius,
         'bevel': renderObject._lastPaintedBevel,
         'offsetInBackdrop': renderObject._lastPaintOffsetInBackdrop,
-        'pointerNorm': renderObject._pointerNorm,
-        'interact': renderObject._interact,
+        'pointerNorm': renderObject._interaction.pointerNorm,
+        'interact': renderObject._interaction.interact,
       };
     }
     if (renderObject is _RenderSyncedShaderBackdrop) {
@@ -1064,8 +1140,8 @@ class LiquidGlassSurface extends StatefulWidget {
         'radius': renderObject._lastPaintedRadius,
         'bevel': renderObject._lastPaintedBevel,
         'globalRect': renderObject._lastPaintedGlobalRect,
-        'pointerNorm': renderObject._pointerNorm,
-        'interact': renderObject._interact,
+        'pointerNorm': renderObject._interaction.pointerNorm,
+        'interact': renderObject._interaction.interact,
       };
     }
     return const <String, Object?>{};
@@ -1137,20 +1213,45 @@ class LiquidGlassSurface extends StatefulWidget {
   State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
 }
 
+/// 轻量指针交互态通知器：鼠标悬停/移动/按压仅触发玻璃渲染层重绘，绝不触发外层 `setState()` 重建子业务树。
+class _GlassInteractionNotifier extends ChangeNotifier {
+  double _interact = 0.0;
+  Offset _pointerNorm = const Offset(-0.65, -0.65);
+
+  double get interact => _interact;
+  Offset get pointerNorm => _pointerNorm;
+
+  void update({double? interact, Offset? pointerNorm}) {
+    var changed = false;
+    if (interact != null && (interact - _interact).abs() > 0.001) {
+      _interact = interact;
+      changed = true;
+    }
+    if (pointerNorm != null &&
+        ((pointerNorm.dx - _pointerNorm.dx).abs() > 0.02 ||
+            (pointerNorm.dy - _pointerNorm.dy).abs() > 0.02)) {
+      _pointerNorm = pointerNorm;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+}
+
 class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     with WidgetsBindingObserver {
   final GlobalKey _shaderBackdropKey = GlobalKey();
   final GlobalKey _pointerRegionKey = GlobalKey();
+  final _GlassInteractionNotifier _interaction = _GlassInteractionNotifier();
   ui.FragmentShader? _shader;
   LiquidGlassBackdropController? _backdropController;
   Timer? _programRetryTimer;
   bool _hovered = false;
   bool _pressed = false;
-  Offset _pointerNorm = const Offset(-0.65, -0.65);
 
   @override
   void initState() {
     super.initState();
+    _interaction.update(interact: _effectiveInteract);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadProgram(attempt: 0));
   }
@@ -1206,6 +1307,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     if (oldWidget.useBackdropTexture != widget.useBackdropTexture) {
       _syncBackdropSubscription();
     }
+    if (oldWidget.interactiveLevel != widget.interactiveLevel) {
+      _interaction.update(interact: _effectiveInteract);
+    }
   }
 
   @override
@@ -1216,6 +1320,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     _backdropController?.removeListener(_onBackdropUpdated);
     _backdropController?.detachConsumer();
     _backdropController = null;
+    _interaction.dispose();
     _shader?.dispose();
     _shader = null;
     super.dispose();
@@ -1250,10 +1355,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     if (!widget.trackPointer) return;
     final next = LiquidGlassSurface.normalizePointer(localPos, size);
     if (next == null) return;
-    if ((next.dx - _pointerNorm.dx).abs() > 0.02 ||
-        (next.dy - _pointerNorm.dy).abs() > 0.02) {
-      setState(() => _pointerNorm = next);
-    }
+    _interaction.update(pointerNorm: next);
   }
 
   void _handlePointerPosition(Offset localPosition) {
@@ -1273,29 +1375,36 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     return MouseRegion(
       key: _pointerRegionKey,
       onEnter: (e) {
-        if (!_hovered) setState(() => _hovered = true);
+        _hovered = true;
+        _interaction.update(interact: _effectiveInteract);
         _handlePointerPosition(e.localPosition);
       },
       onHover: (e) => _handlePointerPosition(e.localPosition),
       onExit: (_) {
         if (_hovered || _pressed) {
-          setState(() {
-            _hovered = false;
-            _pressed = false;
-          });
+          _hovered = false;
+          _pressed = false;
+          _interaction.update(interact: _effectiveInteract);
         }
       },
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (e) {
-          if (!_pressed) setState(() => _pressed = true);
+          _pressed = true;
+          _interaction.update(interact: _effectiveInteract);
           _handlePointerPosition(e.localPosition);
         },
         onPointerUp: (_) {
-          if (_pressed) setState(() => _pressed = false);
+          if (_pressed) {
+            _pressed = false;
+            _interaction.update(interact: _effectiveInteract);
+          }
         },
         onPointerCancel: (_) {
-          if (_pressed) setState(() => _pressed = false);
+          if (_pressed) {
+            _pressed = false;
+            _interaction.update(interact: _effectiveInteract);
+          }
         },
         child: child,
       ),
@@ -1343,38 +1452,50 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
 
     final Widget body;
     // 路径 1：Impeller（macOS / Android）原生 ImageFilter.shader 零拷贝直连 GLSL
-    // 圆角/折射带在 paint() 内基于真实 RenderBox.size 解析，不再用 LayoutBuilder 约束推导。
+    // 面板级（panel）先由引擎独立 BackdropFilter(blur) 硬件分离高斯预模糊，零重影且零坐标偏移。
     if (backend == EffectiveGlassBackend.shader && _shader != null) {
-      body = _wrapPointerTracking(
-        KeyedSubtree(
-          key: LiquidGlassSurface.impellerBackdropDebugKey,
-          child: _SyncedShaderBackdrop(
-            key: _shaderBackdropKey,
-            shader: _shader!,
-            dark: palette.isDark,
-            surfaceColor: palette.canvas,
-            dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
-            borderRadius: widget.borderRadius,
-            recipe: activeRecipe,
-            bevelOverride: widget.bevel,
-            frost: activeRecipe.frost,
-            bend: activeRecipe.bend,
-            dispersion: activeRecipe.dispersion,
-            interact: interact,
-            pointerNorm: _pointerNorm,
-            child: widget.tintOverride != null
-                ? ColoredBox(
-                    color: widget.tintOverride!,
-                    child: content,
-                  )
-                : content,
-          ),
+      Widget shaderLayer = KeyedSubtree(
+        key: LiquidGlassSurface.impellerBackdropDebugKey,
+        child: _SyncedShaderBackdrop(
+          key: _shaderBackdropKey,
+          shader: _shader!,
+          dark: palette.isDark,
+          surfaceColor: palette.canvas,
+          dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+          borderRadius: widget.borderRadius,
+          recipe: activeRecipe,
+          bevelOverride: widget.bevel,
+          frost: activeRecipe.frost,
+          bend: activeRecipe.bend,
+          dispersion: activeRecipe.dispersion,
+          interaction: _interaction,
+          child: widget.tintOverride != null
+              ? ColoredBox(
+                  color: widget.tintOverride!,
+                  child: content,
+                )
+              : content,
         ),
       );
+      if (widget.variant == LiquidGlassVariant.panel && activeRecipe.frost >= 6.0) {
+        shaderLayer = BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: activeRecipe.frost,
+            sigmaY: activeRecipe.frost,
+            tileMode: TileMode.clamp,
+          ),
+          child: shaderLayer,
+        );
+      }
+      body = _wrapPointerTracking(shaderLayer);
     } else {
       // 路径 2：Windows / Linux Skia 真 GPU FragmentShader（采样共享实时背景纹理）
-      // 不再用布局约束的 width/height 判定：即便位于 Row 宽松约束下，paint() 内能拿到真实 size。
-      final backdropImg = _backdropController?.image;
+      // 面板级（panel）复用懒生成的真高斯预模糊纹理，确保长列表高可读且零重影。
+      final usePreBlurred =
+          widget.variant == LiquidGlassVariant.panel && activeRecipe.frost >= 6.0;
+      final backdropImg = usePreBlurred
+          ? _backdropController?.blurredImage
+          : _backdropController?.image;
       final backdropSize = _backdropController?.logicalSize ?? Size.zero;
       if (_shader != null &&
           backdropImg != null &&
@@ -1395,8 +1516,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
             frost: activeRecipe.frost,
             bend: activeRecipe.bend,
             dispersion: activeRecipe.dispersion,
-            interact: interact,
-            pointerNorm: _pointerNorm,
+            interaction: _interaction,
             child: widget.tintOverride != null
                 ? ColoredBox(
                     color: widget.tintOverride!,
@@ -1407,7 +1527,6 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         );
       } else {
         // 路径 3：无背景宿主场景 / 降级兜底
-        // 采用 GlassRecipe 高可读染色 + 顶左高光 / 底右内阴影 / 冷暖过渡 + 指针追光
         final blurSigma =
             widget.blurSigma > 0 ? activeRecipe.fallbackBlurSigma : 0.0;
         final baseTint = LiquidGlassSurface.fallbackBaseTint(
@@ -1421,11 +1540,6 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
           interact,
           variant: widget.variant,
         );
-        final bottomWarmCoolTint = Color.lerp(
-          activeRecipe.warmTint,
-          activeRecipe.innerShade,
-          palette.isDark ? 0.42 : 0.55,
-        )!;
 
         body = _wrapPointerTracking(
           BackdropFilter(
@@ -1438,8 +1552,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
               foregroundPainter: _AppleSpecularRimPainter(
                 borderRadius: widget.borderRadius,
                 isDark: palette.isDark,
-                interactiveLevel: interact,
-                pointerNorm: _pointerNorm,
+                interaction: _interaction,
                 recipe: activeRecipe,
               ),
               child: DecoratedBox(
@@ -1458,14 +1571,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
                           alpha: gradientAlphas[0],
                         ),
                         Colors.white.withValues(alpha: gradientAlphas[1]),
-                        activeRecipe.coolTint.withValues(
-                          alpha: (gradientAlphas[2] * 0.72).clamp(0.0, 0.35),
-                        ),
-                        bottomWarmCoolTint.withValues(
-                          alpha: gradientAlphas[2],
-                        ),
+                        Colors.white.withValues(alpha: gradientAlphas[2]),
                       ],
-                      stops: const [0.0, 0.40, 0.76, 1.0],
+                      stops: const [0.0, 0.45, 1.0],
                     ),
                   ),
                   child: content,
@@ -1503,8 +1611,7 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
     required this.frost,
     required this.bend,
     required this.dispersion,
-    required this.interact,
-    required this.pointerNorm,
+    required this.interaction,
     required super.child,
   });
 
@@ -1518,8 +1625,7 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
   final double frost;
   final double bend;
   final double dispersion;
-  final double interact;
-  final Offset pointerNorm;
+  final _GlassInteractionNotifier interaction;
 
   @override
   RenderObject createRenderObject(BuildContext context) {
@@ -1534,8 +1640,7 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
       frost: frost,
       bend: bend,
       dispersion: dispersion,
-      interact: interact,
-      pointerNorm: pointerNorm,
+      interaction: interaction,
     );
   }
 
@@ -1555,18 +1660,11 @@ class _SyncedShaderBackdrop extends SingleChildRenderObjectWidget {
       ..frost = frost
       ..bend = bend
       ..dispersion = dispersion
-      ..interact = interact
-      ..pointerNorm = pointerNorm;
+      ..interaction = interaction;
   }
 }
 
 /// 在 paint 阶段实时计算全局物理 rect 并同步 Impeller Shader uniform。
-///
-/// 使用 `MatrixUtils.transformRect(getTransformTo(null), Offset.zero & size)`，
-/// 在 `ScaleTransition` / `SlimPressable` 缩放期间同步缩放 `uRect` 宽高，避免 `& size` 失配。
-/// 圆角与折射带在 `paint()` 内基于真实 `RenderBox.size` 解析，避免 `Row` 宽松约束下
-/// `LayoutBuilder` 约束推导为 0 导致 `uRadius` 被夹到 1px、折射带失真。
-/// 采样器使用 [FilterQuality.low]（背景纹理仅 mip0，避免 `medium` 无益的 mipmap 采样开销）。
 class _RenderSyncedShaderBackdrop extends RenderProxyBox {
   _RenderSyncedShaderBackdrop({
     required this._shader,
@@ -1579,8 +1677,7 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
     required this._frost,
     required this._bend,
     required this._dispersion,
-    required this._interact,
-    required this._pointerNorm,
+    required this._interaction,
   });
 
   ui.FragmentShader _shader;
@@ -1593,11 +1690,22 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
   double _frost;
   double _bend;
   double _dispersion;
-  double _interact;
-  Offset _pointerNorm;
+  _GlassInteractionNotifier _interaction;
   Rect _lastPaintedGlobalRect = Rect.zero;
   double _lastPaintedRadius = 0.0;
   double _lastPaintedBevel = 0.0;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _interaction.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _interaction.removeListener(markNeedsPaint);
+    super.detach();
+  }
 
   @visibleForTesting
   Rect get debugLastPaintedGlobalRect => _lastPaintedGlobalRect;
@@ -1671,15 +1779,13 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  set interact(double value) {
-    if (_interact == value) return;
-    _interact = value;
-    markNeedsPaint();
-  }
-
-  set pointerNorm(Offset value) {
-    if (_pointerNorm == value) return;
-    _pointerNorm = value;
+  set interaction(_GlassInteractionNotifier value) {
+    if (identical(_interaction, value)) return;
+    if (attached) {
+      _interaction.removeListener(markNeedsPaint);
+      value.addListener(markNeedsPaint);
+    }
+    _interaction = value;
     markNeedsPaint();
   }
 
@@ -1726,8 +1832,8 @@ class _RenderSyncedShaderBackdrop extends RenderProxyBox {
       frost: _frost,
       bend: _bend,
       dispersion: _dispersion,
-      interact: _interact,
-      pointerNorm: _pointerNorm,
+      interact: _interaction.interact,
+      pointerNorm: _interaction.pointerNorm,
       surfaceColor: _surfaceColor,
     );
     // [0, 1] uSize 在 Impeller runtime_effect_filter_contents 中会被自动覆写为整屏纹理尺寸，
@@ -1778,8 +1884,7 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
     required this.frost,
     required this.bend,
     required this.dispersion,
-    required this.interact,
-    required this.pointerNorm,
+    required this.interaction,
     required super.child,
   });
 
@@ -1795,8 +1900,7 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
   final double frost;
   final double bend;
   final double dispersion;
-  final double interact;
-  final Offset pointerNorm;
+  final _GlassInteractionNotifier interaction;
 
   @override
   RenderObject createRenderObject(BuildContext context) {
@@ -1813,8 +1917,7 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
       frost: frost,
       bend: bend,
       dispersion: dispersion,
-      interact: interact,
-      pointerNorm: pointerNorm,
+      interaction: interaction,
     );
   }
 
@@ -1836,14 +1939,11 @@ class _SyncedSkiaBackdrop extends SingleChildRenderObjectWidget {
       ..frost = frost
       ..bend = bend
       ..dispersion = dispersion
-      ..interact = interact
-      ..pointerNorm = pointerNorm;
+      ..interaction = interaction;
   }
 }
 
-/// Skia Path 2 的 paint-synced `RenderProxyBox`：
-/// 在每一帧 `paint()` 同步计算相对背景边界的偏移与缩放，写入 GLSL uniform 并绘制玻璃底层，
-/// 彻底消除旧 post-frame `_offsetInBackdrop` 在滑动/抽屉/键盘位移期间的一帧及以上滞后。
+/// Skia Path 2 的 paint-synced `RenderProxyBox`。
 class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
   _RenderSyncedSkiaBackdrop({
     required this._shader,
@@ -1858,8 +1958,7 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
     required this._frost,
     required this._bend,
     required this._dispersion,
-    required this._interact,
-    required this._pointerNorm,
+    required this._interaction,
   });
 
   ui.FragmentShader _shader;
@@ -1874,11 +1973,22 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
   double _frost;
   double _bend;
   double _dispersion;
-  double _interact;
-  Offset _pointerNorm;
+  _GlassInteractionNotifier _interaction;
   Offset _lastPaintOffsetInBackdrop = Offset.zero;
   double _lastPaintedRadius = 0.0;
   double _lastPaintedBevel = 0.0;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _interaction.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _interaction.removeListener(markNeedsPaint);
+    super.detach();
+  }
 
   @visibleForTesting
   Offset get debugLastPaintOffsetInBackdrop => _lastPaintOffsetInBackdrop;
@@ -1961,15 +2071,13 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  set interact(double value) {
-    if (_interact == value) return;
-    _interact = value;
-    markNeedsPaint();
-  }
-
-  set pointerNorm(Offset value) {
-    if (_pointerNorm == value) return;
-    _pointerNorm = value;
+  set interaction(_GlassInteractionNotifier value) {
+    if (identical(_interaction, value)) return;
+    if (attached) {
+      _interaction.removeListener(markNeedsPaint);
+      value.addListener(markNeedsPaint);
+    }
+    _interaction = value;
     markNeedsPaint();
   }
 
@@ -2027,9 +2135,9 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
       _frost, // [13] uFrost
       _bend, // [14] uBend
       _dispersion, // [15] uDispersion
-      _interact, // [16] uInteract
-      _pointerNorm.dx, // [17] uPointer.x
-      _pointerNorm.dy, // [18] uPointer.y
+      _interaction.interact, // [16] uInteract
+      _interaction.pointerNorm.dx, // [17] uPointer.x
+      _interaction.pointerNorm.dy, // [18] uPointer.y
       1.0, // [19] uDpr（Skia 局部坐标即逻辑像素）
       1.0, // [20] uMode = 1.0 (Skia Backdrop Texture)
       _surfaceColor.r, // [21] uSurfaceRgb.r
@@ -2077,28 +2185,26 @@ class _RenderSyncedSkiaBackdrop extends RenderProxyBox {
   }
 }
 
-/// Apple iOS 26.1 / macOS 26 双向衰减镜面高光环边 + 内阴影 + 冷暖过渡（用于 Path 3 降级兜底）：
-/// - 主光左上 (-45°) + 次级回光右下 (+135°)，右上与左下自然熄灭，彻底消除死白硬描边；
-/// - 顶左高光切边 + 底右内暗折边 + 暖/冷色散微晕，确保在浅/深底上呈现立体清透质感；
-/// - 指针悬停/按压追光柔亮。
+/// Glisse / Apple iOS 26 双向衰减镜面刃口高光环边（用于 Path 3 无背景纹理兜底）：
+/// 精简为 1.25px 锐利对角高光 + 极细 0.6px 物理界定线 + 指针柔光，零脏黑内折线。
 class _AppleSpecularRimPainter extends CustomPainter {
-  const _AppleSpecularRimPainter({
+  _AppleSpecularRimPainter({
     required this.borderRadius,
     required this.isDark,
-    required this.interactiveLevel,
-    required this.pointerNorm,
+    required this.interaction,
     required this.recipe,
-  });
+  }) : super(repaint: interaction);
 
   final BorderRadius borderRadius;
   final bool isDark;
-  final double interactiveLevel;
-  final Offset pointerNorm;
+  final _GlassInteractionNotifier interaction;
   final GlassRecipe recipe;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 1 || size.height <= 1) return;
+    final interactiveLevel = interaction.interact;
+    final pointerNorm = interaction.pointerNorm;
     final rect = Offset.zero & size;
     final maxR = math.min(size.width, size.height) * 0.5;
     final clampedRadius = borderRadius.topLeft.x.clamp(0.0, maxR).toDouble();
@@ -2109,12 +2215,12 @@ class _AppleSpecularRimPainter extends CustomPainter {
     if (interactiveLevel > 0.01) {
       final cx = (pointerNorm.dx * 0.5 + 0.5) * size.width;
       final cy = (pointerNorm.dy * 0.5 + 0.5) * size.height;
-      final glowRadius = math.max(size.width, size.height) * 0.58;
+      final glowRadius = math.max(size.width, size.height) * 0.52;
       final glowPaint = Paint()
         ..shader = RadialGradient(
           colors: [
             Colors.white.withValues(
-              alpha: (isDark ? 0.13 : 0.24) * interactiveLevel,
+              alpha: (isDark ? 0.11 : 0.18) * interactiveLevel,
             ),
             Colors.transparent,
           ],
@@ -2124,130 +2230,48 @@ class _AppleSpecularRimPainter extends CustomPainter {
       canvas.drawRRect(rrect, glowPaint);
     }
 
-    // 2. 冷暖边缘过渡：顶左暖光提示 + 底右冷光色散提示
-    final warmRimPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          recipe.warmTint.withValues(
-            alpha: (isDark ? 0.28 : 0.22) + interactiveLevel * 0.08,
-          ),
-          Colors.transparent,
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.36, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(1.5), warmRimPaint);
-
-    final coolRimPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Colors.transparent,
-          Colors.transparent,
-          recipe.coolTint.withValues(
-            alpha: (isDark ? 0.34 : 0.24) + interactiveLevel * 0.08,
-          ),
-        ],
-        stops: const [0.0, 0.54, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(1.6), coolRimPaint);
-
-    // 3. 底右内阴影暗折边（加强玻璃厚度层次，替代死平灰边）
-    final innerShadowPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Colors.transparent,
-          Colors.transparent,
-          recipe.innerShade.withValues(
-            alpha: (isDark ? 0.38 : 0.20) * (1.0 + interactiveLevel * 0.25),
-          ),
-        ],
-        stops: const [0.0, 0.46, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(1.35), innerShadowPaint);
-
-    // 4. 浅色内斜面暗影（在浅底增加玻璃厚度层次）
+    // 2. Glisse --lg-edge 极细全周物理界定线（浅色 #000@0.07、深色 #fff@0.08）
     final spec = LiquidGlassSurface.rimSpecForRecipe(
       recipe,
       isDark: isDark,
       interactiveLevel: interactiveLevel,
     );
-    final edgeColor = recipe.edgeBorder;
-    if (spec.innerBevel.a > 0.001) {
-      final bevelRRect = rrect.deflate(1.4);
-      final bevelPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
-        ..color = spec.innerBevel;
-      canvas.drawRRect(bevelRRect, bevelPaint);
-    }
-
-    // 5. 极细全周物理界定线（浅色 #000@0.08、深色 #fff@0.08，随悬停轻提）
     final hairlineRRect = rrect.deflate(0.35);
     final hairlinePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8
+      ..strokeWidth = 0.65
       ..color = Color.lerp(
-        edgeColor,
-        Colors.white.withValues(alpha: 0.22),
+        recipe.edgeBorder,
+        Colors.white.withValues(alpha: 0.20),
         interactiveLevel * 0.35,
       )!;
     canvas.drawRRect(hairlineRRect, hairlinePaint);
 
-    // 6. Apple 标志性对角双向衰减 1.35px 镜面高光切边（左上强、右下柔、右上/左下自然归零）
-    final rimRRect = rrect.deflate(0.75);
+    // 3. Glisse / iOS 26 对角双向衰减 1.25px 镜面刃口高光（左上强、右下柔、右上/左下熄灭）
+    final rimRRect = rrect.deflate(0.65);
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.35
+      ..strokeWidth = 1.25
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
           recipe.rimLight.withValues(alpha: spec.keyAlpha),
-          recipe.rimLight.withValues(alpha: spec.keyAlpha * 0.32),
+          recipe.rimLight.withValues(alpha: spec.keyAlpha * 0.28),
           Colors.white.withValues(alpha: spec.midAlpha),
-          recipe.rimLight.withValues(alpha: spec.fillAlpha * 0.30),
+          recipe.rimLight.withValues(alpha: spec.fillAlpha * 0.28),
           recipe.rimLight.withValues(alpha: spec.fillAlpha),
         ],
         stops: const [0.0, 0.24, 0.50, 0.76, 1.0],
       ).createShader(rect);
     canvas.drawRRect(rimRRect, rimPaint);
-
-    // 7. 柔和内焦散光晕（仅在受光对角形成厚玻璃导光层次）
-    final glowRRect = rrect.deflate(2.2);
-    final innerGlowPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          recipe.rimLight.withValues(alpha: spec.innerGlowKeyAlpha),
-          Colors.transparent,
-          recipe.coolTint.withValues(alpha: spec.innerGlowFillAlpha),
-        ],
-        stops: const [0.0, 0.50, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(glowRRect, innerGlowPaint);
   }
 
   @override
   bool shouldRepaint(covariant _AppleSpecularRimPainter oldDelegate) {
     return oldDelegate.borderRadius != borderRadius ||
         oldDelegate.isDark != isDark ||
-        oldDelegate.interactiveLevel != interactiveLevel ||
-        oldDelegate.pointerNorm != pointerNorm ||
+        !identical(oldDelegate.interaction, interaction) ||
         oldDelegate.recipe != recipe;
   }
 }

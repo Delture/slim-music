@@ -312,14 +312,35 @@ void main() {
     expect(coverFadeMid, lessThan(1.0));
     expect(lyricsFadeMid, greaterThan(0.0));
     expect(lyricsFadeMid, lessThan(1.0));
-    final midHeaderHeight = tester.getSize(find.byKey(_headerSlotKey)).height;
-    final midMetaHeight = tester.getSize(find.byKey(_metaSlotKey)).height;
-    expect(midHeaderHeight, greaterThan(0.0));
-    expect(midMetaHeight, greaterThan(0.0));
-    expect(midMetaHeight, lessThan(coverModeMetaHeight));
+    final midHeaderOpacity = tester
+        .widget<FadeTransition>(
+          find
+              .descendant(
+                of: find.byKey(_headerSlotKey),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    final midMetaOpacity = tester
+        .widget<FadeTransition>(
+          find
+              .descendant(
+                of: find.byKey(_metaSlotKey),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    expect(midHeaderOpacity, greaterThan(0.0));
+    expect(midHeaderOpacity, lessThan(1.0));
+    expect(midMetaOpacity, greaterThan(0.0));
+    expect(midMetaOpacity, lessThan(1.0));
     expect(identical(initialSwitcherState, tester.state(switcherFinder)), isTrue);
 
-    // 动画结束：仅保留歌词视图，顶部紧凑歌词条展开、底部曲目信息收起为 0
+    // 动画结束：仅保留歌词视图，顶部紧凑歌词条完全显现、底部曲目信息卸载收起为 0
     await tester.pumpAndSettle();
     expect(find.byKey(_mobileCoverKey), findsNothing);
     expect(find.byKey(_mobileLyricsKey), findsOneWidget);
@@ -327,7 +348,7 @@ void main() {
     final settledHeaderHeight = tester
         .getSize(find.byKey(_headerSlotKey))
         .height;
-    expect(settledHeaderHeight, greaterThan(midHeaderHeight));
+    expect(settledHeaderHeight, greaterThan(0.0));
     expect(tester.getSize(find.byKey(_metaSlotKey)).height, 0);
     expect(identical(initialSwitcherState, tester.state(switcherFinder)), isTrue);
     final requestsAfterLyrics = httpState.requests.length;

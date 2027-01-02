@@ -210,16 +210,21 @@ void main() {
       expect(find.byKey(const Key('np-desktop-mute-button')), findsNothing);
       expect(tester.getSize(find.byKey(const Key('np-desktop-volume-reveal'))).width, 0);
 
-      // 封面 / 主进度条 / 主播控 / 次级工具行共享同一纵向中轴。
+      // 封面 / 主进度条 / 主播控共享左列纵向中轴；次级工具组位于顶栏右侧不独占左列行高。
+      final closeRect = tester.getRect(
+        find.byKey(const Key('np-close-button')),
+      );
       expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
       expect(seekRect.center.dx, closeTo(leftRect.center.dx, 1.0));
       expect(controlsRect.center.dx, closeTo(leftRect.center.dx, 1.0));
-      expect(utilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+      expect(utilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
+      expect(utilityRect.left, greaterThan(640.0));
+      expect(utilityRect.right, lessThanOrEqualTo(1280.0));
 
-      // 默认工具行紧凑居中，不是拉伸到列宽两端留下的空洞。
+      // 默认工具组紧凑精炼，不拉伸空洞。
       expect(utilityRect.width, lessThan(120.0));
       expect(utilityRect.width, greaterThan(70.0));
-      expect(utilityRect.top - (controlsRect.top + controlsRect.height), greaterThanOrEqualTo(10.0));
+      expect(utilityRect.bottom, lessThanOrEqualTo(coverRect.top + 8.0));
 
       // 高音量状态图标与 tooltip。
       expect(
@@ -293,11 +298,12 @@ void main() {
       final expandedUtilityRect = tester.getRect(
         find.byKey(const Key('np-desktop-utility-row')),
       );
-      final leftRect = tester.getRect(
-        find.byKey(const Key('np-desktop-left-column')),
+      final closeRect = tester.getRect(
+        find.byKey(const Key('np-close-button')),
       );
       expect(expandedUtilityRect.width, greaterThan(collapsedUtilityWidth));
-      expect(expandedUtilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+      expect(expandedUtilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
+      expect(expandedUtilityRect.right, lessThanOrEqualTo(1280.0));
       expect(find.byKey(const Key('np-desktop-mute-button')), findsOneWidget);
       expect(find.byTooltip('收起音量'), findsOneWidget);
       final expandedSemantics = tester.ensureSemantics();
@@ -393,8 +399,8 @@ void main() {
         tester
             .getRect(find.byKey(const Key('np-desktop-utility-row')))
             .center
-            .dx,
-        closeTo(leftRect.center.dx, 1.0),
+            .dy,
+        closeTo(closeRect.center.dy, 2.0),
       );
 
       expect(tester.takeException(), isNull);
@@ -501,29 +507,32 @@ void main() {
             find.byKey(const Key('np-desktop-utility-row')),
           );
 
+          final closeRect = tester.getRect(
+            find.byKey(const Key('np-close-button')),
+          );
           expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
           expect(seekRect.width, closeTo(leftRect.width, 1.0));
           expect(controlsRect.center.dx, closeTo(leftRect.center.dx, 1.0));
-          expect(utilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+          expect(utilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
           expect(utilityRect.width, lessThan(120.0));
+          expect(utilityRect.right, lessThanOrEqualTo(viewport.width));
           expect(coverRect.bottom, lessThan(seekRect.top));
           expect(seekRect.bottom, lessThan(controlsRect.top));
-          expect(controlsRect.bottom, lessThan(utilityRect.top));
-          expect(utilityRect.bottom, lessThanOrEqualTo(viewport.height));
+          expect(controlsRect.bottom, lessThanOrEqualTo(viewport.height));
           expect(
             find.byKey(const Key('np-desktop-volume-slider')),
             findsNothing,
           );
 
-          // 展开后同样不溢出且保持居中。
+          // 展开后向左侧空白区舒展，不越出左右边界且不挤占左列高度。
           await tester.tap(find.byKey(const Key('np-desktop-volume-button')));
           await tester.pumpAndSettle();
           final expandedRect = tester.getRect(
             find.byKey(const Key('np-desktop-utility-row')),
           );
-          expect(expandedRect.center.dx, closeTo(leftRect.center.dx, 1.0));
-          expect(expandedRect.left, greaterThanOrEqualTo(leftRect.left));
-          expect(expandedRect.right, lessThanOrEqualTo(leftRect.right));
+          expect(expandedRect.center.dy, closeTo(closeRect.center.dy, 2.0));
+          expect(expandedRect.left, greaterThan(closeRect.right));
+          expect(expandedRect.right, lessThanOrEqualTo(viewport.width));
           expect(expandedRect.bottom, lessThanOrEqualTo(viewport.height));
           expect(
             tester.getSize(find.byKey(const Key('np-desktop-volume-track'))).height,

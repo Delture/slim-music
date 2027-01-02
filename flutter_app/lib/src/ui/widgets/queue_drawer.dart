@@ -279,6 +279,7 @@ class _QueueDrawerBody extends StatelessWidget {
                     )
                   : ReorderableListView.builder(
                       buildDefaultDragHandles: false,
+                      itemExtent: 56,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 8,

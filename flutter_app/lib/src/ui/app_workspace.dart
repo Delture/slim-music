@@ -85,10 +85,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   @override
   void initState() {
     super.initState();
-    _backdropRefreshListenable = Listenable.merge([
-      widget.runtime.library,
-      widget.runtime.session,
-    ]);
+    // 仅订阅真正改变底层列表布局的 library；session 的红心/歌词/音量变更不再触发 Skia 全屏截屏。
+    _backdropRefreshListenable = widget.runtime.library;
     _pageTransitionController = AnimationController(vsync: this)
       ..addStatusListener(_onPageTransitionStatusChanged);
     _nowPlayingController = AnimationController(
@@ -201,7 +199,7 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   void _handleNowPlayingDragUpdate(DragUpdateDetails details, double height) {
     if (!_nowPlayingOpen || height <= 0) return;
     final delta = details.primaryDelta ?? 0;
-    final next = (_nowPlayingController.value - delta / (height * 0.55)).clamp(
+    final next = (_nowPlayingController.value - delta / (height * 0.85)).clamp(
       0.0,
       1.0,
     );
@@ -382,7 +380,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   palette.isDark,
                   palette.accentId,
                   palette.glassMode,
-                  _nowPlayingOpen,
                   _queueOpen,
                   media.viewInsets.bottom,
                   media.viewPadding.bottom,
@@ -391,6 +388,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
+                // 全屏播放页展开且队列抽屉未打开时，底页完全被遮挡，暂停 Skia 背景截屏零 GPU 浪费。
+                paused: _nowPlayingOpen && !_queueOpen,
                 // 全屏播放页保持沉浸无玻璃；仅在播放页已展开且队列抽屉打开时启用次级捕获边界，
                 // 供悬浮队列抽屉在 Skia 下捕获真实氛围底，避免普通展开播放页评估尚未绘制的边界。
                 secondaryBackdropKey:
@@ -430,9 +429,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   ],
                 ),
                 overlays: [
-                  // 悬浮顶栏：纳入背景捕获与 _LiquidGlassBackdropScope，
-                  // 页面内容从玻璃胶囊与标题后方穿过，桌面端仍位于 DesktopTitleBar 下方；
-                  // 全屏播放页保持沉浸无玻璃，展开期间隐藏顶栏玻璃叠层，收起后自动恢复。
+                  // 悬浮顶栏：纳入背景捕获与 _LiquidGlassBackdropScope；
+                  // 全屏播放页展开期间移除顶栏玻璃叠层，保持沉浸零玻璃且释放玻璃消费端。
                   if (!_nowPlayingOpen)
                     Positioned(
                       key: const Key('workspace-top-bar-overlay'),
@@ -472,14 +470,14 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                         child: FloatingPlayerBar(
                           runtime: widget.runtime,
                           queueOpen: _queueOpen,
-                          enableCoverHero: _nowPlayingController.isDismissed,
+                          enableCoverHero: false,
                           onToggleQueue: () => _setQueueOpen(!_queueOpen),
                           onOpenNowPlaying: () => _setNowPlayingOpen(true),
                         ),
                       ),
                     ),
 
-                  // 全屏播放页覆盖层（平滑上滑展开 + 跟手下滑收起/回弹）
+                  // 全屏播放页覆盖层（纯 GPU 硬件平移上滑展开 + 跟手下滑收起/回弹，彻底消除全屏 Fade SaveLayer 卡顿）
                   if (!_nowPlayingController.isDismissed)
                     Positioned.fill(
                       child: LayoutBuilder(
@@ -492,32 +490,22 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                                   constraints.maxHeight,
                                 ),
                             onVerticalDragEnd: _handleNowPlayingDragEnd,
-                            child: FadeTransition(
-                              opacity: _nowPlayingCurve,
-                              child: SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0.0, 0.08),
-                                  end: Offset.zero,
-                                ).animate(_nowPlayingCurve),
-                                child: ScaleTransition(
-                                  scale: Tween<double>(
-                                    begin: 0.975,
-                                    end: 1.0,
-                                  ).animate(_nowPlayingCurve),
-                                  alignment: Alignment.bottomCenter,
-                                  // 仅包围 NowPlayingPage 本体（不含后方的 QueueDrawer），
-                                  // 作为 Skia 下队列抽屉的次级真实背景捕获源。
-                                  child: RepaintBoundary(
-                                    key: _nowPlayingBackdropKey,
-                                    child: NowPlayingPage(
-                                      runtime: widget.runtime,
-                                      queueOpen: _queueOpen,
-                                      desktopChromeStyle: chromeStyle,
-                                      onToggleQueue: () =>
-                                          _setQueueOpen(!_queueOpen),
-                                      onClose: () => _setNowPlayingOpen(false),
-                                    ),
-                                  ),
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0.0, 1.0),
+                                end: Offset.zero,
+                              ).animate(_nowPlayingCurve),
+                              // 仅包围 NowPlayingPage 本体（不含后方的 QueueDrawer），
+                              // 既缓存整页 GPU 图层供 120fps 平移，又作为 Skia 下队列抽屉的次级背景源。
+                              child: RepaintBoundary(
+                                key: _nowPlayingBackdropKey,
+                                child: NowPlayingPage(
+                                  runtime: widget.runtime,
+                                  queueOpen: _queueOpen,
+                                  desktopChromeStyle: chromeStyle,
+                                  onToggleQueue: () =>
+                                      _setQueueOpen(!_queueOpen),
+                                  onClose: () => _setNowPlayingOpen(false),
                                 ),
                               ),
                             ),

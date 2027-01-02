@@ -73,16 +73,14 @@ class FloatingPlayerBar extends StatelessWidget {
             // bevel 由 GlassRecipe 按控件高度与配方比例自动收敛，不再硬编码宽斜面。
             padding: const EdgeInsets.symmetric(horizontal: 20),
             useBackdropTexture: true,
-            child: _BarReadabilityVeil(
-              child: RepaintBoundary(
-                child: _DesktopPlayerBarContent(
-                  runtime: runtime,
-                  queueOpen: queueOpen,
-                  enableCoverHero: enableCoverHero,
-                  showInlineVolumeSlider: showInlineVolumeSlider,
-                  onToggleQueue: onToggleQueue,
-                  onOpenNowPlaying: onOpenNowPlaying,
-                ),
+            child: RepaintBoundary(
+              child: _DesktopPlayerBarContent(
+                runtime: runtime,
+                queueOpen: queueOpen,
+                enableCoverHero: enableCoverHero,
+                showInlineVolumeSlider: showInlineVolumeSlider,
+                onToggleQueue: onToggleQueue,
+                onOpenNowPlaying: onOpenNowPlaying,
               ),
             ),
           ),
@@ -118,13 +116,11 @@ class FloatingPlayerBar extends StatelessWidget {
             elevated: true,
             // bevel 由 GlassRecipe 按窄屏条高与配方比例自动收敛。
             useBackdropTexture: true,
-            child: _BarReadabilityVeil(
-              child: RepaintBoundary(
-                child: _MobilePlayerBarContent(
-                  runtime: runtime,
-                  enableCoverHero: enableCoverHero,
-                  onOpenNowPlaying: onOpenNowPlaying,
-                ),
+            child: RepaintBoundary(
+              child: _MobilePlayerBarContent(
+                runtime: runtime,
+                enableCoverHero: enableCoverHero,
+                onOpenNowPlaying: onOpenNowPlaying,
               ),
             ),
           ),
@@ -150,40 +146,6 @@ class FloatingPlayerBar extends StatelessWidget {
     if (volume <= 0.001) return Icons.volume_off_rounded;
     if (volume < 0.45) return Icons.volume_down_rounded;
     return Icons.volume_up_rounded;
-  }
-}
-
-/// 播放条内部极轻可读性渐变层（位于玻璃着色器之上、播控内容之下）：
-/// 在不遮蔽边缘折射与镜面高光的前提下稳定歌名与时间文本对比度，避免底层封面/文字穿透撞字。
-class _BarReadabilityVeil extends StatelessWidget {
-  const _BarReadabilityVeil({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = context.palette.isDark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isDark
-              ? const <Color>[
-                  Color(0x22000000),
-                  Color(0x12000000),
-                  Color(0x1E000000),
-                ]
-              : const <Color>[
-                  Color(0x24FFFFFF),
-                  Color(0x18FFFFFF),
-                  Color(0x20FFFFFF),
-                ],
-          stops: const <double>[0.0, 0.52, 1.0],
-        ),
-      ),
-      child: child,
-    );
   }
 }
 

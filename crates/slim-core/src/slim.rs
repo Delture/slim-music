@@ -17,6 +17,7 @@ use crate::settings::{normalize_settings, PlaybackSession, Settings, Store, QUAL
 use std::path::Path;
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -97,6 +98,8 @@ struct CoreInner {
     local: Arc<LocalService>,
     cookie: StdMutex<Option<String>>,
     profile_cache: StdMutex<Option<(String, Profile)>>,
+    profile_revalidated: AtomicBool,
+    liked_revalidated: AtomicBool,
     settings: StdMutex<Settings>,
     save_settings_lock: StdMutex<()>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -152,6 +155,13 @@ impl SlimCore {
         let cache = NetCache::new_deferred(paths.cache_base_dir().to_path_buf());
         let settings = store.load_settings();
         let cookie = store.load_cookie();
+        // 冷启动瞬时预热磁盘持久化的 Profile 缓存（账号隔离，微秒级读取，彻底消除启动无登录假态卡顿）。
+        let initial_profile = cookie.as_deref().and_then(|c| {
+            let key = cookie_hash_hex(Some(c));
+            cache
+                .read_json::<Profile>(&format!("profile_{key}"))
+                .map(|hit| (key, hit.data))
+        });
         let local = Arc::new(LocalService::new(
             paths.data_dir(),
             paths.cache_base_dir(),
@@ -178,7 +188,9 @@ impl SlimCore {
             local_pls: std::sync::OnceLock::new(),
             local,
             cookie: StdMutex::new(cookie),
-            profile_cache: StdMutex::new(None),
+            profile_cache: StdMutex::new(initial_profile),
+            profile_revalidated: AtomicBool::new(false),
+            liked_revalidated: AtomicBool::new(false),
             settings: StdMutex::new(settings),
             save_settings_lock: StdMutex::new(()),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -234,6 +246,8 @@ impl SlimCore {
     fn set_cookie(&self, value: Option<String>) {
         *self.inner.cookie.lock().unwrap_or_else(|e| e.into_inner()) = value;
         *self.inner.profile_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.inner.profile_revalidated.store(false, Ordering::SeqCst);
+        self.inner.liked_revalidated.store(false, Ordering::SeqCst);
     }
 
     fn settings_snapshot(&self) -> Settings {
@@ -261,9 +275,53 @@ impl SlimCore {
     }
 
     pub async fn logout(&self) -> CoreResult<()> {
+        let old_cookie = self.cookie();
         self.inner.store.save_cookie(None)?;
         self.set_cookie(None);
+        if let Some(ref c) = old_cookie {
+            let key = cookie_hash_hex(Some(c));
+            self.inner.cache.remove_json(&format!("profile_{key}"));
+            self.inner.cache.remove_json(&format!("liked_{key}"));
+        }
         Ok(())
+    }
+
+    fn spawn_profile_revalidate(&self, cookie_str: String, key: String) {
+        if self.inner.profile_revalidated.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let _ = tokio::spawn(async move {
+            let cookie_opt = Some(cookie_str);
+            match ncm::profile(&cookie_opt).await {
+                Ok(Some(p)) => {
+                    let cur_key = {
+                        let c = inner.cookie.lock().unwrap_or_else(|e| e.into_inner());
+                        cookie_hash_hex(c.as_deref())
+                    };
+                    if cur_key != key {
+                        return;
+                    }
+                    let _ = inner.cache.write_json(&format!("profile_{key}"), &p);
+                    *inner.profile_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, p));
+                }
+                Ok(None) => {
+                    // 服务端明确返回未登录（cookie 失效）时才清理缓存，网络波动不踢下线。
+                    let cur_key = {
+                        let c = inner.cookie.lock().unwrap_or_else(|e| e.into_inner());
+                        cookie_hash_hex(c.as_deref())
+                    };
+                    if cur_key == key {
+                        inner.cache.remove_json(&format!("profile_{key}"));
+                        *inner.profile_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    }
+                }
+                Err(_) => {
+                    // 离线或临时超时允许后续再次校验，同时保留磁盘缓存供秒开展示。
+                    inner.profile_revalidated.store(false, Ordering::SeqCst);
+                }
+            }
+        });
     }
 
     async fn cached_profile(&self, cookie: &Option<String>) -> CoreResult<Option<Profile>> {
@@ -279,18 +337,37 @@ impl SlimCore {
                 .unwrap_or_else(|e| e.into_inner());
             if let Some((cached_key, profile)) = guard.as_ref() {
                 if *cached_key == key {
-                    return Ok(Some(profile.clone()));
+                    let result = profile.clone();
+                    drop(guard);
+                    self.spawn_profile_revalidate(c.to_string(), key);
+                    return Ok(Some(result));
                 }
             }
         }
+        // 磁盘二级缓存命中：瞬时返回并后台静默校验
+        if let Some(hit) = self.inner.cache.read_json::<Profile>(&format!("profile_{key}")) {
+            let p = hit.data;
+            {
+                let mut guard = self
+                    .inner
+                    .profile_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                *guard = Some((key.clone(), p.clone()));
+            }
+            self.spawn_profile_revalidate(c.to_string(), key);
+            return Ok(Some(p));
+        }
         let profile = ncm::profile(cookie).await?;
         if let Some(ref p) = profile {
+            let _ = self.inner.cache.write_json(&format!("profile_{key}"), p);
             let mut guard = self
                 .inner
                 .profile_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             *guard = Some((key, p.clone()));
+            self.inner.profile_revalidated.store(true, Ordering::SeqCst);
         }
         Ok(profile)
     }
@@ -340,12 +417,45 @@ impl SlimCore {
     pub async fn liked_ids(&self) -> CoreResult<Vec<i64>> {
         let c = self.cookie();
         let p = self.cached_profile(&c).await?.ok_or("请先登录")?;
-        ncm::liked_ids(&c, p.user_id).await
+        let key = format!("liked_{}", cookie_hash_hex(c.as_deref()));
+        if let Some(hit) = self.inner.cache.read_json::<Vec<i64>>(&key) {
+            if !self.inner.liked_revalidated.swap(true, Ordering::SeqCst) {
+                let inner = Arc::clone(&self.inner);
+                let cookie_bg = c.clone();
+                let uid = p.user_id;
+                let cache_key = key.clone();
+                let _ = tokio::spawn(async move {
+                    if let Ok(ids) = ncm::liked_ids(&cookie_bg, uid).await {
+                        let _ = inner.cache.write_json(&cache_key, &ids);
+                    } else {
+                        inner.liked_revalidated.store(false, Ordering::SeqCst);
+                    }
+                });
+            }
+            return Ok(hit.data);
+        }
+        let ids = ncm::liked_ids(&c, p.user_id).await?;
+        let _ = self.inner.cache.write_json(&key, &ids);
+        self.inner.liked_revalidated.store(true, Ordering::SeqCst);
+        Ok(ids)
     }
 
     pub async fn like_track(&self, id: i64, like: bool) -> CoreResult<()> {
         let c = self.cookie();
-        ncm::like_track(&c, id, like).await
+        ncm::like_track(&c, id, like).await?;
+        // 同步更新本地红心缓存，保证下次冷启动零延迟且一致。
+        let key = format!("liked_{}", cookie_hash_hex(c.as_deref()));
+        if let Some(mut hit) = self.inner.cache.read_json::<Vec<i64>>(&key) {
+            if like {
+                if !hit.data.contains(&id) {
+                    hit.data.push(id);
+                }
+            } else {
+                hit.data.retain(|&x| x != id);
+            }
+            let _ = self.inner.cache.write_json(&key, &hit.data);
+        }
+        Ok(())
     }
 
     pub async fn playlist_create(&self, name: String) -> CoreResult<i64> {
@@ -764,6 +874,55 @@ mod tests {
     fn slim_core_is_send_sync_clone() {
         fn assert_send_sync_clone<T: Send + Sync + Clone>() {}
         assert_send_sync_clone::<SlimCore>();
+    }
+
+    #[tokio::test]
+    async fn cold_start_preloads_disk_cached_profile_and_logout_clears_it() {
+        let tmp = TestDir::new("profile-disk-cache");
+        let paths = AppPaths::desktop(tmp.path.join("data"));
+        paths.ensure_base_dirs().expect("创建目录失败");
+
+        let store = Store::new(paths.data_dir().to_path_buf());
+        let cookie = "MUSIC_U=test_cached_token_123;";
+        store.save_cookie(Some(cookie)).expect("写入 cookie 失败");
+
+        let key = cookie_hash_hex(Some(cookie));
+        let expected = Profile {
+            user_id: 424242,
+            nickname: "冷启动秒开用户".into(),
+            avatar: Some("https://p3.music.126.net/avatar.jpg".into()),
+        };
+        let cache = NetCache::new(paths.cache_base_dir().to_path_buf());
+        cache
+            .write_json(&format!("profile_{key}"), &expected)
+            .expect("写入 profile 缓存失败");
+        cache
+            .write_json(&format!("liked_{key}"), &vec![101i64, 202i64])
+            .expect("写入 liked 缓存失败");
+
+        // 冷启动打开核心：应直接从磁盘预热 Profile 与 liked_ids，零网络等待！
+        let core = SlimCore::open_with_options(
+            paths.clone(),
+            CoreOptions {
+                watch_local_folders: false,
+            },
+        )
+        .expect("打开核心失败");
+
+        // 标记已校验避免单测后台发真实网络请求
+        core.inner.profile_revalidated.store(true, Ordering::SeqCst);
+        core.inner.liked_revalidated.store(true, Ordering::SeqCst);
+
+        let loaded = core.profile().await.expect("读取 profile 失败");
+        assert_eq!(loaded, Some(expected));
+        let liked = core.liked_ids().await.expect("读取 liked_ids 失败");
+        assert_eq!(liked, vec![101, 202]);
+
+        // 退出登录后：cookie、内存与磁盘缓存均应清空
+        core.logout().await.expect("登出失败");
+        assert_eq!(core.profile().await.expect("登出后读取 profile 失败"), None);
+        assert!(cache.read_json::<Profile>(&format!("profile_{key}")).is_none());
+        assert!(cache.read_json::<Vec<i64>>(&format!("liked_{key}")).is_none());
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

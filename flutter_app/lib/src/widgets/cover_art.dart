@@ -209,6 +209,161 @@ int _mapHash<K, V>(Map<K, V>? map) {
   );
 }
 
+/// 封面高速异步磁盘缓存：
+/// - 存于 `${cacheBaseDir}/covers/`（与 Rust `NetCache::clear` / `stats` 同步管理）；
+/// - 命中时通过 `ui.ImmutableBuffer.fromFilePath` 零拷贝送解码器，冷启动封面秒出；
+/// - 未配置或处于 HTTP Mock 测试环境时自动静默跳过。
+class CoverArtDiskCache {
+  CoverArtDiskCache._();
+
+  static String? _coversDirPath;
+  static bool _dirEnsured = false;
+  static int _writesSincePrune = 0;
+  static bool _pruning = false;
+  static const int _maxFiles = 400;
+
+  static void configure(String cacheBaseDir) {
+    final trimmed = cacheBaseDir.trim();
+    if (trimmed.isEmpty) return;
+    final sep = Platform.pathSeparator;
+    final normalized = trimmed.endsWith(sep)
+        ? '${trimmed}covers'
+        : '$trimmed${sep}covers';
+    if (_coversDirPath == normalized) return;
+    _coversDirPath = normalized;
+    _dirEnsured = false;
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _coversDirPath = null;
+    _dirEnsured = false;
+    _writesSincePrune = 0;
+    _pruning = false;
+  }
+
+  static bool get _isEnabled {
+    if (_coversDirPath == null) return false;
+    var hasDebugMock = false;
+    assert(() {
+      if (debugNetworkImageHttpClientProvider != null) {
+        hasDebugMock = true;
+      }
+      return true;
+    }());
+    if (hasDebugMock || HttpOverrides.current != null) return false;
+    return true;
+  }
+
+  static String _hashUrl(String url) {
+    // 64-bit FNV-1a（双 32-bit 拼接避免 Dart web/VM 位宽差异）
+    var h1 = 0x811c9dc5;
+    var h2 = 0x01000193;
+    for (var i = 0; i < url.length; i++) {
+      final c = url.codeUnitAt(i);
+      h1 ^= c;
+      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
+      h2 ^= (c + i) & 0xFF;
+      h2 = (h2 * 0x01000193) & 0xFFFFFFFF;
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  static String? _filePathFor(String url) {
+    final dir = _coversDirPath;
+    if (dir == null || url.isEmpty) return null;
+    return '$dir${Platform.pathSeparator}${_hashUrl(url)}.img';
+  }
+
+  /// 命中本地磁盘缓存则返回零拷贝解码器，未命中或损坏则返回 null。
+  static Future<ui.Codec?> tryDecodeCached(
+    String url,
+    ImageDecoderCallback decode,
+  ) async {
+    if (!_isEnabled) return null;
+    final path = _filePathFor(url);
+    if (path == null) return null;
+    try {
+      final file = File(path);
+      if (!await file.exists()) return null;
+      final buffer = await ui.ImmutableBuffer.fromFilePath(path);
+      try {
+        return await decode(buffer);
+      } catch (_) {
+        // 损坏缓存文件直接清理并回落网络重拉。
+        unawaited(file.delete().catchError((Object _) => file));
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 后台原子写入磁盘缓存（不阻塞当前帧解码与渲染）。
+  static void writeAsync(String url, Uint8List bytes) {
+    if (!_isEnabled || bytes.isEmpty || bytes.length > 4 * 1024 * 1024) return;
+    final dirPath = _coversDirPath;
+    final path = _filePathFor(url);
+    if (dirPath == null || path == null) return;
+    unawaited(() async {
+      try {
+        if (!_dirEnsured) {
+          await Directory(dirPath).create(recursive: true);
+          _dirEnsured = true;
+        }
+        final tmp = File('$path.tmp.${DateTime.now().microsecondsSinceEpoch}');
+        await tmp.writeAsBytes(bytes, flush: false);
+        try {
+          await tmp.rename(path);
+        } catch (_) {
+          // Windows 目标文件存在时兜底覆盖
+          try {
+            await File(path).writeAsBytes(bytes, flush: false);
+          } catch (_) {}
+          try {
+            if (await tmp.exists()) await tmp.delete();
+          } catch (_) {}
+        }
+        _writesSincePrune++;
+        if (_writesSincePrune >= 64) {
+          _writesSincePrune = 0;
+          _pruneInBackground(dirPath);
+        }
+      } catch (_) {}
+    }());
+  }
+
+  static void _pruneInBackground(String dirPath) {
+    if (_pruning) return;
+    _pruning = true;
+    unawaited(() async {
+      try {
+        final dir = Directory(dirPath);
+        if (!await dir.exists()) return;
+        final entries = <({File file, DateTime modified})>[];
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is! File) continue;
+          try {
+            final stat = await entity.stat();
+            entries.add((file: entity, modified: stat.modified));
+          } catch (_) {}
+        }
+        if (entries.length <= _maxFiles) return;
+        entries.sort((a, b) => a.modified.compareTo(b.modified));
+        final toDelete = entries.length - (_maxFiles * 3 ~/ 4);
+        for (var i = 0; i < toDelete; i++) {
+          try {
+            await entries[i].file.delete();
+          } catch (_) {}
+        }
+      } catch (_) {
+      } finally {
+        _pruning = false;
+      }
+    }());
+  }
+}
+
 /// 封面专用网络图片提供器。
 ///
 /// 与 Flutter 默认 `NetworkImage` 的差异：
@@ -271,10 +426,19 @@ class CoverNetworkImage extends ImageProvider<CoverNetworkImage> {
     Object? lastError;
     StackTrace? lastStack;
     try {
+      // 优先命中高速本地磁盘缓存（零网络 RTT，零拷贝送解码器）
+      final cachedCodec = await CoverArtDiskCache.tryDecodeCached(
+        key.url,
+        decode,
+      );
+      if (cachedCodec != null) {
+        return cachedCodec;
+      }
       for (final candidate in candidateUrls) {
         try {
           return await _loadCandidate(
             candidate,
+            cacheKeyUrl: key.url,
             headers: key.headers,
             chunkEvents: chunkEvents,
             decode: decode,
@@ -314,6 +478,7 @@ class CoverNetworkImage extends ImageProvider<CoverNetworkImage> {
 
   Future<ui.Codec> _loadCandidate(
     String candidateUrl, {
+    required String cacheKeyUrl,
     Map<String, String>? headers,
     required StreamController<ImageChunkEvent> chunkEvents,
     required ImageDecoderCallback decode,
@@ -371,6 +536,7 @@ class CoverNetworkImage extends ImageProvider<CoverNetworkImage> {
       if (bytes.lengthInBytes == 0) {
         throw Exception('CoverNetworkImage is an empty file: $resolved');
       }
+      CoverArtDiskCache.writeAsync(cacheKeyUrl, bytes);
       return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
     } finally {
       if (createdTempClient) {

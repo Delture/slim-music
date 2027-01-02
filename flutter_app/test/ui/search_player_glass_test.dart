@@ -270,21 +270,19 @@ void main() {
       final source = File('shaders/liquid_glass.frag').readAsStringSync();
       expect(source.contains('uniform vec2 uSize;'), isTrue);
       expect(source.contains('uniform vec4 uRect;'), isTrue);
-      // insideLogical 已除以 px 为逻辑像素，接触暗线（0.95dp 等）不得再乘 px 随 DPR 放大。
-      expect(source.contains('float insideLogical = inside / px;'), isTrue);
-      expect(source.contains('smoothstep(0.0, 0.95, insideLogical)'), isTrue);
-      expect(source.contains('0.95 * px, insideLogical'), isFalse);
-      expect(source.contains('0.85 * px, insideLogical'), isFalse);
+      // 1:1 复刻 Glisse pt & iOS 26 物理光学：1/4 圆弧折射、7-tap 连续光谱色散、1.22px 刃口高光、无离散大半径鬼影
+      expect(source.contains('glisseOutwardNormal'), isTrue);
+      expect(source.contains('1.0 - sqrt(max(0.0, (2.0 - x) * x))'), isTrue);
+      expect(source.contains('1.22 * px'), isTrue);
+      expect(source.contains('sampleSoft13'), isFalse);
+      expect(source.contains('sampleDispBlur18'), isFalse);
       // #71：Flutter 3.50.1 Impeller GLES 离屏 FBO 与 Metal/Vulkan 方向一致，
-      // 不得无条件执行 uv.y = 1.0 - uv.y 双重翻转（应移除或仅限旧版宏守护）。
+      // 不得无条件执行 uv.y = 1.0 - uv.y 双重翻转。
       expect(
         hasUnconditionalGlesFlip(source),
         isFalse,
         reason: 'Impeller GLES 不得无条件执行 uv.y = 1.0 - uv.y（见 #71）',
       );
-      expect(source.contains('smoothstep(0.15, -1.0'), isFalse);
-      expect(source.contains('smoothstep(bevelDepth * 0.85'), isFalse);
-      expect(source.contains('smoothstep(0.85, 0.0'), isFalse);
     });
 
     test('GlassRecipe 统一配方令牌与 Path 3 兜底/阴影/镜面边不退化成死白或死灰', () {
@@ -311,21 +309,21 @@ void main() {
       expect(lightPalette.glassSolid.toARGB32(), 0xFFFAFAFC);
       expect(lightPalette.glassSolid.toARGB32(), isNot(0xFFFFFFFF));
 
-      // GlassRecipe 统一配方参考锚点：浅 #fff / 深 #282828，按层级递进不透明度与柔焦
+      // GlassRecipe 1:1 Glisse/OneMoreThink 晶莹通透配方：
+      // pill/bar 为 Clear 级高通透（深色 #fff 0.095–0.11 / 浅色 #fff 0.20–0.24）；
+      // panel 为 Regular 级真高斯柔焦（深色 #242428@0.50 / 浅色 #fff@0.54）。
       final lightBarRecipe = lightPalette.glassRecipeFor(GlassMaterialTier.bar);
       expect(lightBarRecipe.tier, GlassMaterialTier.bar);
       expect(lightBarRecipe.tint.r, closeTo(1.0, 0.005));
       expect(lightBarRecipe.tint.g, closeTo(1.0, 0.005));
       expect(lightBarRecipe.tint.b, closeTo(1.0, 0.005));
-      expect(lightBarRecipe.tint.a, closeTo(0.45, 0.01));
+      expect(lightBarRecipe.tint.a, closeTo(0.24, 0.01));
       expect(lightBarRecipe.edgeBorder.toARGB32(), 0x14000000);
       expect(lightBarRecipe.rimLight, lightPalette.glassRimLight);
 
       final darkBarRecipe = darkPalette.glassRecipeFor(GlassMaterialTier.bar);
-      expect(darkBarRecipe.tint.r, closeTo(40 / 255, 0.005));
-      expect(darkBarRecipe.tint.g, closeTo(40 / 255, 0.005));
-      expect(darkBarRecipe.tint.b, closeTo(40 / 255, 0.005));
-      expect(darkBarRecipe.tint.a, closeTo(0.52, 0.01));
+      expect(darkBarRecipe.tint.r, closeTo(1.0, 0.005));
+      expect(darkBarRecipe.tint.a, closeTo(0.11, 0.01));
       expect(darkBarRecipe.edgeBorder.toARGB32(), 0x14FFFFFF);
 
       // 三个材质层级（bar/panel/pill）令牌独立分层且可比例化计算 bevel
@@ -343,7 +341,7 @@ void main() {
             .toSet(),
         hasLength(3),
       );
-      expect(lightBarRecipe.resolveBevel(58), closeTo(58 * 0.18, 0.001));
+      expect(lightBarRecipe.resolveBevel(58), closeTo(58 * 0.30, 0.001));
       expect(
         lightBarRecipe.resolveBevel(200),
         closeTo(lightBarRecipe.bevelMax, 0.001),
@@ -356,27 +354,27 @@ void main() {
       final lightPanelRecipe = lightPalette.glassRecipeFor(
         GlassMaterialTier.panel,
       );
-      // 新配方分层：panel 高可读柔焦（16）> bar（7.2）> pill（5.2），收敛弯折与色散
-      expect(lightPanelRecipe.frost, closeTo(16.0, 0.001));
-      expect(lightBarRecipe.frost, closeTo(7.2, 0.001));
-      expect(lightPillRecipe.frost, closeTo(5.2, 0.001));
-      expect(lightPillRecipe.bend, closeTo(0.86, 0.001));
-      expect(lightBarRecipe.bend, closeTo(0.86, 0.001));
-      expect(lightPanelRecipe.bend, closeTo(0.80, 0.001));
-      expect(lightPillRecipe.dispersion, closeTo(0.20, 0.001));
-      expect(lightBarRecipe.dispersion, closeTo(0.20, 0.001));
-      expect(lightPanelRecipe.dispersion, closeTo(0.16, 0.001));
-      expect(lightPillRecipe.resolveBevel(38), closeTo(38 * 0.25, 0.001));
-      expect(lightPanelRecipe.resolveBevel(540), closeTo(16.0, 0.001));
-      expect(lightPanelRecipe.tint.a, closeTo(0.56, 0.01));
-      expect(lightPillRecipe.tint.a, closeTo(0.39, 0.01));
+      // Glisse 1:1 分层：panel 真高斯大面板（12.0）> bar（1.6）> pill（0.8）
+      expect(lightPanelRecipe.frost, closeTo(12.0, 0.001));
+      expect(lightBarRecipe.frost, closeTo(1.6, 0.001));
+      expect(lightPillRecipe.frost, closeTo(0.8, 0.001));
+      expect(lightPillRecipe.bend, closeTo(1.35, 0.001));
+      expect(lightBarRecipe.bend, closeTo(1.48, 0.001));
+      expect(lightPanelRecipe.bend, closeTo(1.10, 0.001));
+      expect(lightPillRecipe.dispersion, closeTo(0.65, 0.001));
+      expect(lightBarRecipe.dispersion, closeTo(0.72, 0.001));
+      expect(lightPanelRecipe.dispersion, closeTo(0.45, 0.001));
+      expect(lightPillRecipe.resolveBevel(38), closeTo(38 * 0.30, 0.001));
+      expect(lightPanelRecipe.resolveBevel(540), closeTo(28.0, 0.001));
+      expect(lightPanelRecipe.tint.a, closeTo(0.54, 0.01));
+      expect(lightPillRecipe.tint.a, closeTo(0.20, 0.01));
       expect(
         darkPalette.glassRecipeFor(GlassMaterialTier.panel).tint.a,
-        closeTo(0.61, 0.01),
+        closeTo(0.50, 0.01),
       );
       expect(
         darkPalette.glassRecipeFor(GlassMaterialTier.pill).tint.a,
-        closeTo(0.46, 0.01),
+        closeTo(0.095, 0.01),
       );
       expect(
         lightPanelRecipe.frost,
@@ -387,7 +385,7 @@ void main() {
         lessThan(lightBarRecipe.frost),
       );
 
-      // Path 3 基底层半透染色：与配方 tint 保持一致观感
+      // Path 3 基底层半透染色：与配方 tint 保持一致清透观感
       final lightBarTint = LiquidGlassSurface.fallbackBaseTint(
         lightPalette,
         LiquidGlassVariant.bar,
@@ -395,15 +393,15 @@ void main() {
       expect(lightBarTint.r, closeTo(1.0, 0.01));
       expect(lightBarTint.g, closeTo(1.0, 0.01));
       expect(lightBarTint.b, closeTo(1.0, 0.01));
-      expect(lightBarTint.a, closeTo(0.45, 0.01));
-      expect(lightBarTint.a, lessThan(0.85));
+      expect(lightBarTint.a, closeTo(0.24, 0.01));
+      expect(lightBarTint.a, lessThan(0.50));
 
       final darkBarTint = LiquidGlassSurface.fallbackBaseTint(
         darkPalette,
         LiquidGlassVariant.bar,
       );
-      expect(darkBarTint.r, closeTo(40 / 255, 0.01));
-      expect(darkBarTint.a, closeTo(0.52, 0.01));
+      expect(darkBarTint.r, closeTo(1.0, 0.01));
+      expect(darkBarTint.a, closeTo(0.11, 0.01));
 
       final accentTint = LiquidGlassSurface.fallbackBaseTint(
         lightPalette,
@@ -414,25 +412,25 @@ void main() {
         accentTint,
         isNot(lightPalette.glassRecipeFor(GlassMaterialTier.pill).tint),
       );
-      expect(accentTint.a, closeTo(0.39, 0.01));
+      expect(accentTint.a, closeTo(0.20, 0.01));
 
-      // 顶部白高光渐变随高可读本体染色同步收敛，避免叠加泛白
+      // 顶部白高光渐变轻盈克制
       final lightAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         lightPalette,
         0,
       );
-      expect(lightAlphas[0], closeTo(0.20, 0.001));
+      expect(lightAlphas[0], closeTo(0.18, 0.001));
       expect(lightAlphas[1], closeTo(0.02, 0.001));
-      expect(lightAlphas[2], closeTo(0.07, 0.001));
+      expect(lightAlphas[2], closeTo(0.06, 0.001));
       expect(lightAlphas[0], lessThan(0.32));
 
       final darkAlphas = LiquidGlassSurface.fallbackGradientAlphas(
         darkPalette,
         0,
       );
-      expect(darkAlphas[0], closeTo(0.14, 0.001));
-      expect(darkAlphas[1], closeTo(0.02, 0.001));
-      expect(darkAlphas[2], closeTo(0.08, 0.001));
+      expect(darkAlphas[0], closeTo(0.10, 0.001));
+      expect(darkAlphas[1], closeTo(0.01, 0.001));
+      expect(darkAlphas[2], closeTo(0.05, 0.001));
 
       // 浅色悬浮影改用冷黑 #191923（主影 0.14 + 贴地影 0.07）；elevated=false 关闭投影
       final lightShadows = LiquidGlassSurface.buildShadowsFor(
@@ -461,7 +459,7 @@ void main() {
       expect(darkShadows, hasLength(2));
       expect(darkShadows.first.color.a, closeTo(0.36, 0.01));
 
-      // 镜面边由 GlassRecipe 驱动：浅色 #000@0.08 边线 + 内斜面暗影；深色 #fff@0.08 边线
+      // 镜面边由 GlassRecipe 驱动：浅色 #000@0.08 边线；深色 #fff@0.08 边线
       final lightRim = LiquidGlassSurface.rimPainterSpec(
         isDark: false,
         interactiveLevel: 0,
@@ -470,7 +468,7 @@ void main() {
       expect(lightRim.hairline.toARGB32(), 0x14000000);
       expect(lightRim.innerBevel.toARGB32(), 0x1A101218);
       expect(lightRim.keyAlpha, closeTo(0.74, 0.01));
-      expect(lightRim.fillAlpha, closeTo(0.40, 0.01));
+      expect(lightRim.fillAlpha, closeTo(0.38, 0.01));
       expect(lightRim.keyAlpha, lessThan(0.85));
 
       final darkRim = LiquidGlassSurface.rimPainterSpec(
@@ -481,8 +479,8 @@ void main() {
       expect(darkRim.innerBevel.a, 0.0);
       expect(darkRim.hairline.toARGB32(), 0x14FFFFFF);
       expect(darkRim.hairline.a, closeTo(0.08, 0.005));
-      expect(darkRim.keyAlpha, closeTo(0.56, 0.01));
-      expect(darkRim.fillAlpha, closeTo(0.28, 0.01));
+      expect(darkRim.keyAlpha, closeTo(0.52, 0.01));
+      expect(darkRim.fillAlpha, closeTo(0.26, 0.01));
     });
 
     test('宽松约束下按真实 RenderBox 尺寸解析圆角/折射带与指针归一化（#98 P1-1）', () {
@@ -499,7 +497,7 @@ void main() {
         0.0,
       );
 
-      // 真实 RenderBox.size(102x38)：胶囊圆角=19、bevel=9.5，uRadius 正确放大到物理像素。
+      // 真实 RenderBox.size(102x38)：胶囊圆角=19、bevel=11.4（38 * 0.30），uRadius 正确放大到物理像素。
       const actualSize = Size(102, 38);
       final radius = LiquidGlassSurface.resolvedCornerRadius(
         actualSize,
@@ -507,7 +505,7 @@ void main() {
       );
       final bevel = pillRecipe.resolveBevel(actualSize.height);
       expect(radius, closeTo(19.0, 0.001));
-      expect(bevel, closeTo(9.5, 0.001));
+      expect(bevel, closeTo(11.4, 0.001));
 
       final uniforms = LiquidGlassSurface.computeImpellerUniforms(
         globalRect: const Rect.fromLTWH(331, 10, 102, 38),
@@ -524,7 +522,7 @@ void main() {
         surfaceColor: const Color(0xFFF5F5F7),
       );
       expect(uniforms[8], closeTo(38.0, 0.001)); // [10] uRadius = 19 * 2
-      expect(uniforms[10], closeTo(19.0, 0.001)); // [12] uBevel = 9.5 * 2
+      expect(uniforms[10], closeTo(22.8, 0.001)); // [12] uBevel = 11.4 * 2
 
       // 旧 Bug 对照：Size(0, 42) 会把 uRadius 夹到 1.0。
       final legacyZeroWidthRadius = LiquidGlassSurface.resolvedCornerRadius(
@@ -653,7 +651,7 @@ void main() {
       final gradientBox = tintBox.child! as DecoratedBox;
       final gradientDecoration = gradientBox.decoration as BoxDecoration;
       final gradient = gradientDecoration.gradient! as LinearGradient;
-      expect(gradient.colors, hasLength(4));
+      expect(gradient.colors, hasLength(3));
       expect(
         gradient.colors.first.a,
         closeTo(
@@ -665,7 +663,7 @@ void main() {
         expect(tintDecoration.color!.toARGB32(), isNot(0xFFFFFFFF));
         expect(gradient.colors.first.a, lessThan(0.32));
       } else {
-        expect(tintDecoration.color!.r, lessThan(0.30));
+        expect(tintDecoration.color!.a, lessThan(0.20));
       }
       // #71：LiquidGlassSurface 自身不默认包 Fade/Opacity/Scale，避免引入嵌套 SaveLayer。
       expect(
@@ -938,7 +936,7 @@ void main() {
           final gradientBox = tintBox.child! as DecoratedBox;
           final gradientDecoration = gradientBox.decoration as BoxDecoration;
           final gradient = gradientDecoration.gradient! as LinearGradient;
-          expect(gradient.colors, hasLength(4));
+          expect(gradient.colors, hasLength(3));
           if (appearance == ThemeAppearance.light) {
             expect(tintDecoration.color!.toARGB32() == 0xFFFFFFFF, isFalse);
             expect(gradient.colors.first.a, lessThan(0.32));
@@ -1139,52 +1137,52 @@ void main() {
       expect(LiquidGlassProgram.debugLoadAttempts, 3);
     });
 
-    test('LiquidGlassBackdropController.computeCaptureRatio 按 DPR 自适应并受 2560px 最大边约束', () {
+    test('LiquidGlassBackdropController.computeCaptureRatio 按 DPR 自适应并受 1440px 最大边约束', () {
       const phone = Size(390, 844);
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 1.0),
-        closeTo(0.75, 0.0001),
+        closeTo(0.5, 0.0001),
       );
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 1.25),
-        closeTo(0.9375, 0.0001),
+        closeTo(0.625, 0.0001),
       );
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 1.5),
-        closeTo(1.125, 0.0001),
+        closeTo(0.75, 0.0001),
       );
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 2.0),
-        closeTo(1.5, 0.0001),
+        closeTo(1.0, 0.0001),
       );
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 3.0),
-        closeTo(2.0, 0.0001),
+        closeTo(1.0, 0.0001),
       );
       // 非法 DPR 安全回退为 1.0。
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, 0.0),
-        closeTo(0.75, 0.0001),
+        closeTo(0.5, 0.0001),
       );
       expect(
         LiquidGlassBackdropController.computeCaptureRatio(phone, double.nan),
-        closeTo(0.75, 0.0001),
+        closeTo(0.5, 0.0001),
       );
 
-      // 4K 逻辑尺寸 + 2.0 DPR：按 2560px 最长边预算自动限制比例。
+      // 4K 逻辑尺寸 + 2.0 DPR：按 1440px 最长边预算自动限制比例。
       const desktop4k = Size(3840, 2160);
       final ratio4k =
           LiquidGlassBackdropController.computeCaptureRatio(desktop4k, 2.0);
-      expect(ratio4k, closeTo(2560 / 3840, 0.0001));
-      expect(3840 * ratio4k, closeTo(2560, 0.01));
+      expect(ratio4k, closeTo(1440 / 3840, 0.0001));
+      expect(3840 * ratio4k, closeTo(1440, 0.01));
 
-      // 2560×1440 逻辑尺寸 + 1.5 DPR：1.125 超出预算，收敛到 1.0。
+      // 2560×1440 逻辑尺寸 + 1.5 DPR：按 1440px 最长边预算收敛。
       final ratio1440 = LiquidGlassBackdropController.computeCaptureRatio(
         const Size(2560, 1440),
         1.5,
       );
-      expect(ratio1440, closeTo(1.0, 0.0001));
-      expect(2560 * ratio1440, lessThanOrEqualTo(2560.0));
+      expect(ratio1440, closeTo(1440 / 2560, 0.0001));
+      expect(2560 * ratio1440, lessThanOrEqualTo(1440.01));
     });
 
     testWidgets('LiquidGlassBackdropController 捕获失败时有界重试并仅上报一次 warning，恢复后重置', (
@@ -1399,7 +1397,7 @@ void main() {
       expect(controller.hasSnapshot, isTrue);
       expect(controller.captureCount, greaterThanOrEqualTo(1));
       expect(controller.logicalSize, const Size(390, 844));
-      expect(controller.lastCaptureRatio, closeTo(1.5, 0.001));
+      expect(controller.lastCaptureRatio, closeTo(1.0, 0.001));
       expect(
         find.byKey(LiquidGlassSurface.skiaBackdropDebugKey),
         findsOneWidget,
@@ -1530,7 +1528,7 @@ void main() {
       final diag = LiquidGlassSurface.debugInspectBackdrop(render);
       expect(diag['path'], 'skia');
       expect(diag['radius'], closeTo(19.0, 0.01));
-      expect(diag['bevel'], closeTo(9.5, 0.01)); // pill: 38 * 0.25
+      expect(diag['bevel'], closeTo(11.4, 0.01)); // pill: 38 * 0.30
 
       // 鼠标悬停到胶囊中心与右侧：指针归一化应基于真实 RenderBox.size（约 (0,0) 与 (>0.9, ~0)），
       // 而非旧 LayoutBuilder 的 Size(0, 42) 早退成死指针。

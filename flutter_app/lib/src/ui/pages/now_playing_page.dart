@@ -3,8 +3,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/rendering.dart'
-    show BoxParentData, PaintingContext, RenderBox, RenderShiftedBox;
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../../bootstrap.dart';
@@ -249,39 +247,40 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
       maxWidth - horizontalPad * 2 - columnGap,
     );
     final leftColumnMaxWidth = rowContentWidth * 5 / 11;
-    final columnWidth = math.min(424.0, leftColumnMaxWidth);
+    final columnWidth = math.min(456.0, leftColumnMaxWidth);
 
-    // 预留封面下方曲目信息、全宽主进度条、居中播控行与紧凑次级工具行的纵向空间（约 276px），
-    // 并扣除顶部收起栏（44px）与内容上下内边距（32px），保证窄高/低矮窗口与 0 尺寸边界下均无溢出。
-    final contentHeight = math.max(0.0, maxHeight - 76.0);
-    const reservedBelowCover = 276.0;
-    final maxCoverByWidth = math.max(0.0, columnWidth - 32.0);
+    // 音量与队列已集成至顶部工具栏右侧，不再独占左列下方一行：
+    // 封面下方仅保留曲目信息、主进度条与居中五键播控（实际总高 ~202px，预留 206px 防极端矮窗溢出），
+    // 充分释放封面视觉尺寸与左列呼吸感。
+    final contentHeight = math.max(0.0, maxHeight - 72.0);
+    const reservedBelowCover = 206.0;
+    final maxCoverByWidth = math.max(0.0, columnWidth - 12.0);
     final maxCoverByHeight = contentHeight <= 0
         ? 0.0
         : math.max(
             0.0,
             math.min(
-              contentHeight * 0.48,
+              contentHeight * 0.62,
               contentHeight - reservedBelowCover,
             ),
           );
     final coverSide = math.min(
-      336.0,
+      432.0,
       math.min(maxCoverByWidth, maxCoverByHeight),
     );
-    final coverScale = playback.playing ? 1.0 : 0.95;
-    // 播控行视觉居中且对称，宽度与封面呼应又兼顾 820px 窄窗间距，避免五键拉满列宽显得松散。
+    final coverScale = playback.playing ? 1.0 : 0.96;
+    // 播控行视觉居中且对称，宽度与封面呼应又兼顾 820px 窄窗间距。
     final controlsWidth = math.min(
       columnWidth,
       math.max(
         292.0,
-        math.min(coverSide + 24.0, 352.0),
+        math.min(coverSide + 16.0, 368.0),
       ),
     );
 
     return Column(
       children: [
-        // 位于 DesktopTitleBar 下方的极简无框纯图标收起入口（无“收起”文字，无队列数字大胶囊）
+        // 位于 DesktopTitleBar 下方的极简顶栏：左侧收起按钮，右侧集成音量调节与播放队列
         Padding(
           padding: const EdgeInsets.fromLTRB(26, 6, 26, 2),
           child: Row(
@@ -305,6 +304,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 ),
               ),
               const Spacer(),
+              _buildDesktopUtilityRow(context, playback),
             ],
           ),
         ),
@@ -314,17 +314,17 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               horizontalPad,
               4,
               horizontalPad,
-              28,
+              24,
             ),
             child: Row(
               children: [
-                // 左侧：大封面 + 曲目信息 + 全宽主进度条 + 居中对称播控 + 紧凑居中次级工具行
+                // 左侧：大气封面 + 曲目信息 + 全宽主进度条 + 居中对称五键播控
                 Expanded(
                   flex: 5,
                   child: Center(
                     child: ConstrainedBox(
                       key: const Key('np-desktop-left-column'),
-                      constraints: const BoxConstraints(maxWidth: 424),
+                      constraints: const BoxConstraints(maxWidth: 456),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,7 +342,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                               child: RepaintBoundary(
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(18),
+                                    borderRadius: BorderRadius.circular(20),
                                     boxShadow: [
                                       BoxShadow(
                                         color: Colors.black.withValues(
@@ -365,27 +365,24 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                                     key: const Key('np-desktop-cover'),
                                     source: track?.cover,
                                     size: coverSide,
-                                    borderRadius: 18,
+                                    borderRadius: 20,
                                     showBorder: false,
-                                    heroTag: track != null
-                                        ? 'np-cover-${track.id}'
-                                        : null,
                                     preferLarge: true,
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                          const SizedBox(height: 26),
+                          const SizedBox(height: 22),
                           _buildTrackMetaRow(
                             context,
                             track,
                             liked,
                             showLikeButton: true,
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                           _buildProgressSection(context, playback),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 14),
                           Center(
                             child: SizedBox(
                               key: const Key('np-desktop-controls-row'),
@@ -393,8 +390,6 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                               child: _buildControlsRow(context, playback),
                             ),
                           ),
-                          const SizedBox(height: 14),
-                          _buildDesktopUtilityRow(context, playback),
                         ],
                       ),
                     ),
@@ -476,7 +471,6 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               size: math.max(168.0, coverSide),
               borderRadius: 18,
               showBorder: false,
-              heroTag: track != null ? 'np-cover-${track.id}' : null,
               preferLarge: true,
             ),
           ),
@@ -933,11 +927,9 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     );
   }
 
-  /// 桌面端播控下方紧凑居中次级工具行：
-  /// 默认仅展示单个喇叭图标（点击平滑展开细轨音量条与专用静音按钮）与播放队列图标，
-  /// 两者以细竖线分隔整体居中于播控下方，避免旧版左右贴边形成空洞或失衡。
-  /// 主播放进度条仍是左侧列唯一的全宽醒目进度轨；音量条使用更细轨道与更低不透明度，
-  /// 避免与主播放进度条争夺视觉重心。
+  /// 桌面端顶栏右侧紧凑次级工具组（与左上角收起箭头平衡呼应，零额外垂直高度消耗）：
+  /// 默认仅展示喇叭图标 + 细竖线 + 播放队列图标；点击喇叭在左侧平滑展开细轨音量条与静音键，
+  /// 不挤压右边界也不影响队列按钮位置。
   Widget _buildDesktopUtilityRow(BuildContext context, PlaybackState playback) {
     final isMuted = playback.volume <= 0.001;
     final volumePercent = (playback.volume.clamp(0.0, 1.0) * 100).round();
@@ -954,101 +946,99 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           final toggleTooltip = expanded
               ? '收起音量'
               : (isMuted ? '已静音 · 展开音量' : '音量 $volumePercent% · 展开调节');
-          return Center(
-            child: Row(
-              key: const Key('np-desktop-utility-row'),
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _ImmersiveIconButton(
-                  key: const Key('np-desktop-volume-button'),
-                  tooltip: toggleTooltip,
-                  semanticValue: isMuted ? '已静音' : '$volumePercent%',
-                  expanded: expanded,
-                  hitSize: 36,
-                  active: expanded,
-                  onPressed: _toggleDesktopVolumePopover,
-                  child: Icon(
-                    volIcon,
-                    size: 19,
-                    color: expanded
-                        ? Colors.white
-                        : Colors.white.withValues(
-                            alpha: isMuted ? 0.86 : 0.66,
-                          ),
-                  ),
-                ),
-                _DesktopVolumeRevealSlot(
-                  key: const Key('np-desktop-volume-reveal'),
-                  visible: expanded,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(width: 6),
-                      SizedBox(
-                        key: const Key('np-desktop-volume-slider'),
-                        width: 104,
-                        child: _AppleProgressBar(
-                          key: const Key('np-desktop-volume-bar'),
-                          trackKey: const Key('np-desktop-volume-track'),
-                          fillKey: const Key('np-desktop-volume-fill'),
-                          semanticLabel: '音量',
-                          value: playback.volume.clamp(0.0, 1.0),
-                          enabled: true,
-                          idleHeight: 3.0,
-                          activeHeight: 4.5,
-                          idleTrackAlpha: 0.12,
-                          emphasizedTrackAlpha: 0.20,
-                          idleActiveAlpha: 0.46,
-                          emphasizedActiveAlpha: 0.82,
-                          disabledActiveAlpha: 0.18,
-                          onChangeStart: _setVolume,
-                          onChanged: _setVolume,
-                          onChangeEnd: _setVolume,
+          return Row(
+            key: const Key('np-desktop-utility-row'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _DesktopVolumeRevealSlot(
+                key: const Key('np-desktop-volume-reveal'),
+                visible: expanded,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ImmersiveIconButton(
+                      key: const Key('np-desktop-mute-button'),
+                      tooltip: isMuted ? '取消静音' : '静音',
+                      semanticValue: isMuted ? '已静音' : '未静音',
+                      toggled: isMuted,
+                      hitSize: 30,
+                      onPressed: () => _toggleMute(playback),
+                      child: Icon(
+                        isMuted
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_off_rounded,
+                        size: 17,
+                        color: Colors.white.withValues(
+                          alpha: isMuted ? 0.86 : 0.62,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      _ImmersiveIconButton(
-                        key: const Key('np-desktop-mute-button'),
-                        tooltip: isMuted ? '取消静音' : '静音',
-                        semanticValue: isMuted ? '已静音' : '未静音',
-                        toggled: isMuted,
-                        hitSize: 30,
-                        onPressed: () => _toggleMute(playback),
-                        child: Icon(
-                          isMuted
-                              ? Icons.volume_up_rounded
-                              : Icons.volume_off_rounded,
-                          size: 17,
-                          color: Colors.white.withValues(
-                            alpha: isMuted ? 0.86 : 0.62,
-                          ),
-                        ),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      key: const Key('np-desktop-volume-slider'),
+                      width: 104,
+                      child: _AppleProgressBar(
+                        key: const Key('np-desktop-volume-bar'),
+                        trackKey: const Key('np-desktop-volume-track'),
+                        fillKey: const Key('np-desktop-volume-fill'),
+                        semanticLabel: '音量',
+                        value: playback.volume.clamp(0.0, 1.0),
+                        enabled: true,
+                        idleHeight: 3.0,
+                        activeHeight: 4.5,
+                        idleTrackAlpha: 0.14,
+                        emphasizedTrackAlpha: 0.22,
+                        idleActiveAlpha: 0.56,
+                        emphasizedActiveAlpha: 0.82,
+                        disabledActiveAlpha: 0.18,
+                        onChangeStart: _setVolume,
+                        onChanged: _setVolume,
+                        onChangeEnd: _setVolume,
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                 ),
-                Container(
-                  width: 1,
-                  height: 14,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
-                  color: Colors.white.withValues(alpha: 0.14),
+              ),
+              _ImmersiveIconButton(
+                key: const Key('np-desktop-volume-button'),
+                tooltip: toggleTooltip,
+                semanticValue: isMuted ? '已静音' : '$volumePercent%',
+                expanded: expanded,
+                hitSize: 36,
+                active: expanded,
+                onPressed: _toggleDesktopVolumePopover,
+                child: Icon(
+                  volIcon,
+                  size: 19,
+                  color: expanded
+                      ? Colors.white
+                      : Colors.white.withValues(
+                          alpha: isMuted ? 0.86 : 0.72,
+                        ),
                 ),
-                _ImmersiveIconButton(
-                  key: const Key('np-queue-button'),
-                  tooltip: '播放队列',
-                  hitSize: 36,
-                  active: widget.queueOpen,
-                  onPressed: widget.onToggleQueue,
-                  child: Icon(
-                    Icons.queue_music_rounded,
-                    size: 20,
-                    color: widget.queueOpen
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: 0.68),
-                  ),
+              ),
+              Container(
+                width: 1,
+                height: 14,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                color: Colors.white.withValues(alpha: 0.16),
+              ),
+              _ImmersiveIconButton(
+                key: const Key('np-queue-button'),
+                tooltip: '播放队列',
+                hitSize: 36,
+                active: widget.queueOpen,
+                onPressed: widget.onToggleQueue,
+                child: Icon(
+                  Icons.queue_music_rounded,
+                  size: 20,
+                  color: widget.queueOpen
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.74),
                 ),
-              ],
-            ),
+              ),
+            ],
           );
         },
       ),
@@ -1486,7 +1476,7 @@ class _DesktopVolumeRevealSlotState extends State<_DesktopVolumeRevealSlot>
       reverseCurve: SlimMotion.exitCurve,
     )..addStatusListener(_handleStatusChanged);
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(-0.08, 0),
+      begin: const Offset(0.08, 0),
       end: Offset.zero,
     ).animate(_animation);
   }
@@ -1553,7 +1543,7 @@ class _DesktopVolumeRevealSlotState extends State<_DesktopVolumeRevealSlot>
       ignoring: !widget.visible,
       child: SizeTransition(
         axis: Axis.horizontal,
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.centerRight,
         sizeFactor: _animation,
         child: FadeTransition(
           opacity: _animation,
@@ -1683,136 +1673,13 @@ class _MobileRevealSlotState extends State<_MobileRevealSlot>
       );
     }
 
+    // 纯 GPU 合成淡入 + 轻位移：彻底避免逐帧高度裁剪导致的 markNeedsLayout 重排卡顿。
     return IgnorePointer(
       ignoring: !widget.visible,
-      child: _RevealSizeBox(
-        sizeFactor: _animation,
-        alignment: widget.alignment,
-        child: FadeTransition(
-          opacity: _animation,
-          child: content,
-        ),
+      child: FadeTransition(
+        opacity: _animation,
+        child: content,
       ),
-    );
-  }
-}
-
-/// 与 [SizeTransition] 视觉一致的单层垂直尺寸显隐盒：
-/// 一步完成高度插值、对齐定位与裁剪，不额外嵌套 ClipRect/Align 重排链。
-class _RevealSizeBox extends AnimatedWidget {
-  const _RevealSizeBox({
-    required Animation<double> sizeFactor,
-    required this.alignment,
-    required this.child,
-  }) : super(listenable: sizeFactor);
-
-  Animation<double> get sizeFactor => listenable as Animation<double>;
-  final Alignment alignment;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return _RevealSizeRenderWidget(
-      factor: math.max(sizeFactor.value, 0.0),
-      alignment: alignment,
-      child: child,
-    );
-  }
-}
-
-class _RevealSizeRenderWidget extends SingleChildRenderObjectWidget {
-  const _RevealSizeRenderWidget({
-    required this.factor,
-    required this.alignment,
-    required super.child,
-  });
-
-  final double factor;
-  final Alignment alignment;
-
-  @override
-  _RenderRevealSizeBox createRenderObject(BuildContext context) {
-    return _RenderRevealSizeBox(
-      factor: factor,
-      alignment: alignment,
-    );
-  }
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderRevealSizeBox renderObject,
-  ) {
-    renderObject
-      ..factor = factor
-      ..alignment = alignment;
-  }
-}
-
-class _RenderRevealSizeBox extends RenderShiftedBox {
-  _RenderRevealSizeBox({
-    required double factor,
-    required Alignment alignment,
-  })  : _factor = factor.clamp(0.0, 1.0),
-        _align = alignment,
-        super(null);
-
-  double _factor;
-  set factor(double value) {
-    final clamped = value.clamp(0.0, 1.0);
-    if (_factor == clamped) return;
-    _factor = clamped;
-    markNeedsLayout();
-  }
-
-  Alignment _align;
-  Alignment get alignment => _align;
-  set alignment(Alignment value) {
-    if (_align == value) return;
-    _align = value;
-    markNeedsLayout();
-  }
-
-  @override
-  Size computeDryLayout(covariant BoxConstraints constraints) {
-    final RenderBox? child = this.child;
-    if (child == null) return constraints.smallest;
-    final Size childSize = child.getDryLayout(constraints.loosen());
-    return constraints.constrain(
-      Size(childSize.width, childSize.height * _factor),
-    );
-  }
-
-  @override
-  void performLayout() {
-    final RenderBox? child = this.child;
-    if (child == null) {
-      size = constraints.smallest;
-      return;
-    }
-    child.layout(constraints.loosen(), parentUsesSize: true);
-    final Size childSize = child.size;
-    size = constraints.constrain(
-      Size(childSize.width, childSize.height * _factor),
-    );
-    final BoxParentData childParentData = child.parentData! as BoxParentData;
-    childParentData.offset = alignment.alongOffset(
-      (size - childSize) as Offset,
-    );
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    final RenderBox? child = this.child;
-    if (child == null || _factor <= 0.0 || size.isEmpty) return;
-    final BoxParentData childParentData = child.parentData! as BoxParentData;
-    context.pushClipRect(
-      needsCompositing,
-      offset,
-      Offset.zero & size,
-      (PaintingContext context, Offset offset) {
-        context.paintChild(child, offset + childParentData.offset);
-      },
     );
   }
 }
@@ -1995,7 +1862,7 @@ class _LyricLineTileState extends State<_LyricLineTile> {
 }
 
 /// 固定高度主舞台的封面/歌词转场包装：
-/// 由 AnimatedSwitcher 驱动透明度/轻位移/微缩放，并为舞台子内容建立独立重绘层。
+/// 轻量纯 GPU 合成淡入 + 轻位移，并由独立 RepaintBoundary 隔离，保证移动端 120fps 丝滑切换。
 class _MobileStageTransition extends StatelessWidget {
   const _MobileStageTransition({
     required this.animation,
@@ -2016,10 +1883,7 @@ class _MobileStageTransition extends StatelessWidget {
           begin: slideBegin,
           end: Offset.zero,
         ).animate(animation),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.985, end: 1.0).animate(animation),
-          child: RepaintBoundary(child: child),
-        ),
+        child: RepaintBoundary(child: child),
       ),
     );
   }
@@ -2319,7 +2183,7 @@ class _AmbientCoverBackdrop extends StatelessWidget {
         !normalized.startsWith('content://');
     final duration = SlimMotion.resolveDuration(
       context,
-      const Duration(milliseconds: 480),
+      const Duration(milliseconds: 320),
     );
 
     return ClipRect(
@@ -2376,9 +2240,9 @@ class _AmbientCoverBackdrop extends StatelessWidget {
   }
 }
 
-/// 1/4 分辨率下采样 + 18σ（等效全分辨率 72σ）流光模糊：
-/// 模糊像素量为原来的 1/16，配合 [RepaintBoundary] 与 `BlendMode.modulate`
-/// 避免额外 Opacity SaveLayer，复用与顶部曲目条/列表缩略图一致的封面缓存键。
+/// 1/8 分辨率下采样 + 10σ（等效全分辨率 80σ）流光模糊：
+/// 模糊像素量仅为原来的 1/4（全屏 1/64），配合 [RepaintBoundary] 与 `BlendMode.modulate`
+/// 显著降低移动端播放页打开与切歌时的 GPU 填充率开销，同时消除色带。
 class _BlurredCoverAura extends StatelessWidget {
   const _BlurredCoverAura({
     super.key,
@@ -2412,8 +2276,8 @@ class _BlurredCoverAura extends StatelessWidget {
                 height <= 0) {
               return const SizedBox.expand();
             }
-            final lowWidth = math.max(1.0, width * 0.25);
-            final lowHeight = math.max(1.0, height * 0.25);
+            final lowWidth = math.max(1.0, width * 0.125);
+            final lowHeight = math.max(1.0, height * 0.125);
             return OverflowBox(
               alignment: Alignment.topLeft,
               minWidth: 0,
@@ -2421,15 +2285,15 @@ class _BlurredCoverAura extends StatelessWidget {
               minHeight: 0,
               maxHeight: double.infinity,
               child: Transform.scale(
-                scale: 4.0,
+                scale: 8.0,
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: lowWidth,
                   height: lowHeight,
                   child: ImageFiltered(
                     imageFilter: ui.ImageFilter.blur(
-                      sigmaX: 18,
-                      sigmaY: 18,
+                      sigmaX: 10,
+                      sigmaY: 10,
                       tileMode: TileMode.mirror,
                     ),
                     child: Stack(

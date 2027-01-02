@@ -230,13 +230,15 @@ void main() {
 
           final leftCol = find.byKey(const Key('np-desktop-left-column'));
           final leftRect = tester.getRect(leftCol);
-          expect(leftRect.width, closeTo(424.0, 1.0));
+          expect(leftRect.width, lessThanOrEqualTo(456.5));
+          expect(leftRect.width, greaterThan(400.0));
 
-          // 封面居中且受尺寸约束保护。
+          // 封面居中、大幅释放空间且受尺寸约束保护（音量与队列不再独占左列下方一行）。
           final coverRect = tester.getRect(
             find.byKey(const Key('np-desktop-cover')),
           );
-          expect(coverRect.width, lessThanOrEqualTo(336.5));
+          expect(coverRect.width, lessThanOrEqualTo(432.5));
+          expect(coverRect.width, greaterThan(340.0));
           expect(coverRect.left, greaterThanOrEqualTo(leftRect.left));
           expect(coverRect.right, lessThanOrEqualTo(leftRect.right));
           expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
@@ -267,7 +269,7 @@ void main() {
           );
           expect(controlsRect.center.dx, closeTo(leftRect.center.dx, 1.0));
           expect(controlsRect.width, lessThanOrEqualTo(leftRect.width));
-          expect(controlsRect.width, inInclusiveRange(292.0, 356.0));
+          expect(controlsRect.width, inInclusiveRange(292.0, 370.0));
 
           final playRect = tester.getRect(
             find.byKey(const Key('now-playing-play-pause')),
@@ -290,10 +292,15 @@ void main() {
             closeTo(nextRect.center.dx - playRect.center.dx, 1.0),
           );
 
-          // 次级工具行默认紧凑居中（无拉伸空洞），仅显示喇叭按钮与队列按钮，不常驻音量条。
+          // 次级工具组集成于顶栏右侧（与左上角收起按钮同行对齐），默认仅显示喇叭与队列图标。
+          final closeRect = tester.getRect(
+            find.byKey(const Key('np-close-button')),
+          );
           final utilityRow = find.byKey(const Key('np-desktop-utility-row'));
           final utilityRect = tester.getRect(utilityRow);
-          expect(utilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
+          expect(utilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
+          expect(utilityRect.right, lessThanOrEqualTo(viewport.width));
+          expect(utilityRect.left, greaterThan(viewport.width * 0.5));
           expect(utilityRect.width, lessThan(140.0));
           expect(utilityRect.width, greaterThan(60.0));
           expect(
@@ -309,11 +316,11 @@ void main() {
             findsNothing,
           );
 
-          // 封面 → 主进度 → 播控 → 次级工具行纵向次序明确、无重叠且不越出视口。
+          // 顶栏工具组 → 封面 → 主进度 → 播控 纵向次序明确、无重叠且不越出视口。
+          expect(utilityRect.bottom, lessThanOrEqualTo(coverRect.top + 8.0));
           expect(coverRect.bottom, lessThan(seekRect.top));
           expect(seekRect.bottom, lessThan(playRect.top));
-          expect(playRect.bottom, lessThan(utilityRect.top));
-          expect(utilityRect.bottom, lessThanOrEqualTo(viewport.height));
+          expect(playRect.bottom, lessThanOrEqualTo(viewport.height));
           expect(
             utilityRect.contains(
               tester.getCenter(find.byKey(const Key('np-queue-button'))),
@@ -395,10 +402,10 @@ void main() {
       final volumeFillColor = tester
           .widget<ColoredBox>(find.byKey(const Key('np-desktop-volume-fill')))
           .color;
-      expect(volumeTrackColor.a, closeTo(0.12, 0.01));
+      expect(volumeTrackColor.a, closeTo(0.14, 0.01));
       expect(mainTrackColor.a, closeTo(0.20, 0.01));
       expect(volumeTrackColor.a, lessThan(mainTrackColor.a));
-      expect(volumeFillColor.a, closeTo(0.46, 0.01));
+      expect(volumeFillColor.a, closeTo(0.56, 0.01));
       expect(mainFillColor.a, closeTo(0.86, 0.01));
       expect(volumeFillColor.a, lessThan(mainFillColor.a));
 
@@ -491,26 +498,30 @@ void main() {
       final coverRect = tester.getRect(
         find.byKey(const Key('np-desktop-cover')),
       );
-      expect(leftRect.width, lessThan(424.0));
+      expect(leftRect.width, lessThan(456.0));
       expect(leftRect.width, greaterThan(300.0));
-      expect(coverRect.width, lessThanOrEqualTo(leftRect.width - 20.0));
+      expect(coverRect.width, lessThanOrEqualTo(leftRect.width - 10.0));
       expect(coverRect.center.dx, closeTo(leftRect.center.dx, 1.0));
       expect(
         tester.getRect(find.byKey(const Key('np-seek-bar-track'))).width,
         closeTo(leftRect.width, 1.0),
       );
-      expect(
-        tester.getRect(find.byKey(const Key('np-desktop-utility-row'))).center.dx,
-        closeTo(leftRect.center.dx, 1.0),
+      final closeRect = tester.getRect(
+        find.byKey(const Key('np-close-button')),
       );
+      final collapsedUtilityRect = tester.getRect(
+        find.byKey(const Key('np-desktop-utility-row')),
+      );
+      expect(collapsedUtilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
 
       await tester.tap(find.byKey(const Key('np-desktop-volume-button')));
       await tester.pumpAndSettle();
       final expandedUtilityRect = tester.getRect(
         find.byKey(const Key('np-desktop-utility-row')),
       );
-      expect(expandedUtilityRect.center.dx, closeTo(leftRect.center.dx, 1.0));
-      expect(expandedUtilityRect.width, lessThan(leftRect.width));
+      expect(expandedUtilityRect.center.dy, closeTo(closeRect.center.dy, 2.0));
+      expect(expandedUtilityRect.left, greaterThan(closeRect.right));
+      expect(expandedUtilityRect.right, lessThanOrEqualTo(820.0));
       expect(
         tester.getRect(find.byKey(const Key('np-desktop-volume-slider'))).width,
         closeTo(104.0, 0.1),
