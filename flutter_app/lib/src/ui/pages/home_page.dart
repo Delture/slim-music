@@ -9,6 +9,7 @@ import '../../library/library_query.dart';
 import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
 import '../widgets/cover_card.dart';
 import '../workspace_route.dart';
@@ -36,6 +37,8 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late Listenable _listenable;
+  final SlimScrollController _scrollController = SlimScrollController();
+  final SlimScrollController _localRailController = SlimScrollController();
   List<LocalGroup>? _featuredAlbumsSource;
   List<LocalGroup> _featuredAlbumsCache = const <LocalGroup>[];
 
@@ -43,6 +46,13 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _listenable = _createListenable();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _localRailController.dispose();
+    super.dispose();
   }
 
   @override
@@ -296,6 +306,7 @@ class _HomePageState extends State<HomePage> {
             final topInset = MediaQuery.paddingOf(context).top;
 
             return CustomScrollView(
+              controller: _scrollController,
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
@@ -635,6 +646,7 @@ class _HomePageState extends State<HomePage> {
         key: const Key('home-local-preview-rail'),
         height: railHeight,
         child: ListView.separated(
+          controller: _localRailController,
           scrollDirection: Axis.horizontal,
           itemCount: totalItems,
           separatorBuilder: (_, _) => const SizedBox(width: 12),
@@ -695,6 +707,7 @@ class _HomePageState extends State<HomePage> {
         key: const Key('home-local-preview-rail'),
         height: railHeight,
         child: ListView.separated(
+          controller: _localRailController,
           scrollDirection: Axis.horizontal,
           itemCount: featuredLists.length + (hasMore ? 1 : 0),
           separatorBuilder: (_, _) => const SizedBox(width: 12),

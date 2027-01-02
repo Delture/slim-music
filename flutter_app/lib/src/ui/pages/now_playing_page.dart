@@ -12,6 +12,7 @@ import '../../playback/playback_state.dart';
 import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../widgets/apple_media_icons.dart';
 import '../widgets/desktop_window_chrome.dart';
 
@@ -436,10 +437,6 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
       context,
       SlimMotion.standard,
     );
-    final stageExitDuration = SlimMotion.resolveDuration(
-      context,
-      SlimMotion.exit,
-    );
 
     final coverStageChild = Center(
       key: _mobileCoverStageKey,
@@ -553,10 +550,20 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                                 )
                               : AnimatedSwitcher(
                                   key: const Key('np-mobile-content-switcher'),
+                                  // 严格串行两段式 Fade-Through（前 46% 旧页退至 0，后 54% 新页淡入），
+                                  // 任意帧均保证封面与歌词不同时可见，彻底消除切换瞬间两页重叠。
                                   duration: stageDuration,
-                                  reverseDuration: stageExitDuration,
-                                  switchInCurve: SlimMotion.easeOut,
-                                  switchOutCurve: SlimMotion.exitCurve,
+                                  reverseDuration: stageDuration,
+                                  switchInCurve: const Interval(
+                                    0.46,
+                                    1.0,
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                  switchOutCurve: const Interval(
+                                    0.54,
+                                    1.0,
+                                    curve: Curves.easeOutCubic,
+                                  ),
                                   transitionBuilder:
                                       _mobileStageTransitionBuilder,
                                   child: stageChild,
@@ -1194,7 +1201,7 @@ class _NowPlayingLyricsPane extends StatefulWidget {
 }
 
 class _NowPlayingLyricsPaneState extends State<_NowPlayingLyricsPane> {
-  final ScrollController _lyricScroll = ScrollController();
+  final SlimScrollController _lyricScroll = SlimScrollController();
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(-1);
   bool _userScrollingLyrics = false;
@@ -1590,16 +1597,18 @@ class _MobileRevealSlotState extends State<_MobileRevealSlot>
   @override
   void initState() {
     super.initState();
+    // 与主舞台 AnimatedSwitcher 保持严格一致的串行 Fade-Through 时间窗（前 46% 退场清屏，后 54% 浮现），
+    // 确保顶部紧凑歌词条与底部曲目信息在切换瞬间同样绝不重叠。
     _controller = AnimationController(
       vsync: this,
       duration: SlimMotion.standard,
-      reverseDuration: SlimMotion.exit,
+      reverseDuration: SlimMotion.standard,
       value: widget.visible ? 1.0 : 0.0,
     );
     _animation = CurvedAnimation(
       parent: _controller,
-      curve: SlimMotion.easeOut,
-      reverseCurve: SlimMotion.exitCurve,
+      curve: const Interval(0.46, 1.0, curve: Curves.easeOutCubic),
+      reverseCurve: const Interval(0.54, 1.0, curve: Curves.easeOutCubic),
     )..addStatusListener(_handleStatusChanged);
     _slideAnimation = Tween<Offset>(
       begin: widget.slideBegin,

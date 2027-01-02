@@ -10,6 +10,7 @@ import '../../playback/playback_state.dart';
 import '../../session/session_state.dart';
 import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
 import '../widgets/cover_card.dart';
 import '../workspace_route.dart';
@@ -110,8 +111,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     _groupsCache = const <LocalGroup>[];
   }
 
+  final SlimScrollController _scrollController = SlimScrollController();
+
   @override
   void dispose() {
+    _scrollController.dispose();
     _filterController.dispose();
     super.dispose();
   }
@@ -373,6 +377,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
             return CustomScrollView(
               key: const Key('local-library-scroll'),
+              controller: _scrollController,
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(

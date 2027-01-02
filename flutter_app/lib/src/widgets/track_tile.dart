@@ -4,6 +4,7 @@ import '../domain/models.dart';
 import '../playback/playback_core.dart';
 import '../theme/slim_theme.dart';
 import 'cover_art.dart';
+import 'smooth_scroll.dart';
 
 /// 高性能曲目列表行（纯中性表面，不使用背景模糊）。
 class TrackTile extends StatelessWidget {
@@ -267,9 +268,11 @@ Future<void> showAddToLocalPlaylistDialog({
                 )
               : ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 280),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: playlists.length,
+                  child: SlimSmoothScrollBuilder(
+                    builder: (context, listController) => ListView.builder(
+                      controller: listController,
+                      shrinkWrap: true,
+                      itemCount: playlists.length,
                     itemBuilder: (context, i) {
                       final pl = playlists[i];
                       return ListTile(
@@ -296,6 +299,7 @@ Future<void> showAddToLocalPlaylistDialog({
                         },
                       );
                     },
+                  ),
                   ),
                 ),
         ),

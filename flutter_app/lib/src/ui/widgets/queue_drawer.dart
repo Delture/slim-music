@@ -9,6 +9,7 @@ import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/liquid_glass_surface.dart';
+import '../../widgets/smooth_scroll.dart';
 
 /// 悬浮 Liquid Glass 播放队列抽屉：
 /// - 桌面宽屏：右侧悬浮圆角玻璃面板；
@@ -277,14 +278,17 @@ class _QueueDrawerBody extends StatelessWidget {
                         ],
                       ),
                     )
-                  : ReorderableListView.builder(
-                      buildDefaultDragHandles: false,
-                      itemExtent: 56,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                      itemCount: ordered.length,
+                  : SlimSmoothScrollBuilder(
+                      builder: (context, queueScrollController) =>
+                          ReorderableListView.builder(
+                        scrollController: queueScrollController,
+                        buildDefaultDragHandles: false,
+                        itemExtent: 56,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                        itemCount: ordered.length,
                       onReorderItem: (oldIndex, newIndex) {
                         runtime.playback.moveQueueTrack(oldIndex, newIndex);
                       },
@@ -400,6 +404,7 @@ class _QueueDrawerBody extends StatelessWidget {
                           ),
                         );
                       },
+                    ),
                     ),
             ),
           ],

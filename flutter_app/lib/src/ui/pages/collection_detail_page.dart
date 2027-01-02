@@ -8,6 +8,7 @@ import '../../library/library_query.dart';
 import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
 import '../workspace_route.dart';
 
@@ -84,8 +85,11 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
     }
   }
 
+  final SlimScrollController _scrollController = SlimScrollController();
+
   @override
   void dispose() {
+    _scrollController.dispose();
     _filterController.dispose();
     super.dispose();
   }
@@ -223,6 +227,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
             final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
             return CustomScrollView(
+              controller: _scrollController,
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(

@@ -11,6 +11,7 @@ import '../../theme/slim_motion.dart';
 import '../../theme/slim_theme.dart';
 import '../../widgets/cover_art.dart';
 import '../../widgets/qr_svg_view.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
 
 /// 设置页：桌面居中限宽（720px）、移动端原生紧凑分组，
@@ -84,9 +85,12 @@ class _SettingsPageState extends State<SettingsPage> {
     ]);
   }
 
+  final SlimScrollController _scrollController = SlimScrollController();
+
   @override
   void dispose() {
     _stopQrPoll();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -361,6 +365,7 @@ class _SettingsPageState extends State<SettingsPage> {
             }
 
             return ListView(
+              controller: _scrollController,
               padding: EdgeInsets.fromLTRB(
                 horizontalPad,
                 topInset + 8,

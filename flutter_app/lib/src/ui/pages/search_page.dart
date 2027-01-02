@@ -6,6 +6,7 @@ import '../../bootstrap.dart';
 import '../../domain/models.dart';
 import '../../library/library_controller.dart';
 import '../../theme/slim_theme.dart';
+import '../../widgets/smooth_scroll.dart';
 import '../../widgets/track_tile.dart';
 
 /// 联合搜索页：本地拼音实时筛选 + 网易云在线分页搜索。
@@ -78,9 +79,12 @@ class _SearchPageState extends State<SearchPage> {
     return _cachedLocalHits;
   }
 
+  final SlimScrollController _scrollController = SlimScrollController();
+
   @override
   void dispose() {
     _debounce?.cancel();
+    _scrollController.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -171,6 +175,7 @@ class _SearchPageState extends State<SearchPage> {
             final neteaseHits = library.searchNeteaseTracks;
 
             return CustomScrollView(
+              controller: _scrollController,
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(

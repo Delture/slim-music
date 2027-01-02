@@ -297,47 +297,46 @@ void main() {
       return tester.widget<FadeTransition>(fades.first).opacity.value;
     }
 
-    // 切换到歌词：推进到 SlimMotion.standard 的一半，验证双视图共存与中间透明度
+    // 切换到歌词：逐段采样验证严格串行 Fade-Through，全程任意帧封面与歌词绝不同时可见（零重叠）
     await tester.tap(find.byKey(_toggleKey));
     await tester.pump();
-    await tester.pump(
-      Duration(milliseconds: SlimMotion.standard.inMilliseconds ~/ 2),
-    );
 
+    double slotOpacity(Key slotKey) {
+      final fades = find.descendant(
+        of: find.byKey(slotKey),
+        matching: find.byType(FadeTransition),
+      );
+      if (fades.evaluate().isEmpty) return 0.0;
+      return tester.widget<FadeTransition>(fades.first).opacity.value;
+    }
+
+    // 前半程（约 25%）：封面与底部曲目信息退场中，歌词与顶部歌词条严格为 0（绝不重叠）
+    await tester.pump(
+      Duration(milliseconds: (SlimMotion.standard.inMilliseconds * 0.25).round()),
+    );
     expect(find.byKey(_mobileCoverKey), findsOneWidget);
     expect(find.byKey(_mobileLyricsKey), findsOneWidget);
-    final coverFadeMid = stageOpacity(_mobileCoverKey);
-    final lyricsFadeMid = stageOpacity(_mobileLyricsKey);
-    expect(coverFadeMid, greaterThan(0.0));
-    expect(coverFadeMid, lessThan(1.0));
-    expect(lyricsFadeMid, greaterThan(0.0));
-    expect(lyricsFadeMid, lessThan(1.0));
-    final midHeaderOpacity = tester
-        .widget<FadeTransition>(
-          find
-              .descendant(
-                of: find.byKey(_headerSlotKey),
-                matching: find.byType(FadeTransition),
-              )
-              .first,
-        )
-        .opacity
-        .value;
-    final midMetaOpacity = tester
-        .widget<FadeTransition>(
-          find
-              .descendant(
-                of: find.byKey(_metaSlotKey),
-                matching: find.byType(FadeTransition),
-              )
-              .first,
-        )
-        .opacity
-        .value;
-    expect(midHeaderOpacity, greaterThan(0.0));
-    expect(midHeaderOpacity, lessThan(1.0));
-    expect(midMetaOpacity, greaterThan(0.0));
-    expect(midMetaOpacity, lessThan(1.0));
+    final coverFadeEarly = stageOpacity(_mobileCoverKey);
+    final lyricsFadeEarly = stageOpacity(_mobileLyricsKey);
+    expect(coverFadeEarly, greaterThan(0.0));
+    expect(coverFadeEarly, lessThan(1.0));
+    expect(lyricsFadeEarly, 0.0);
+    expect(slotOpacity(_metaSlotKey), greaterThan(0.0));
+    expect(slotOpacity(_headerSlotKey), 0.0);
+    expect(coverFadeEarly * lyricsFadeEarly, 0.0);
+
+    // 后半程（约 72%）：封面与底部曲目信息已彻底退至 0，歌词与顶部歌词条平滑浮现（绝不重叠）
+    await tester.pump(
+      Duration(milliseconds: (SlimMotion.standard.inMilliseconds * 0.47).round()),
+    );
+    final coverFadeLate = stageOpacity(_mobileCoverKey);
+    final lyricsFadeLate = stageOpacity(_mobileLyricsKey);
+    expect(coverFadeLate, 0.0);
+    expect(lyricsFadeLate, greaterThan(0.0));
+    expect(lyricsFadeLate, lessThan(1.0));
+    expect(slotOpacity(_metaSlotKey), 0.0);
+    expect(slotOpacity(_headerSlotKey), greaterThan(0.0));
+    expect(coverFadeLate * lyricsFadeLate, 0.0);
     expect(identical(initialSwitcherState, tester.state(switcherFinder)), isTrue);
 
     // 动画结束：仅保留歌词视图，顶部紧凑歌词条完全显现、底部曲目信息卸载收起为 0
@@ -366,19 +365,31 @@ void main() {
     expect(runtime.playback.state.current?.id, track.id);
     expect(runtime.playback.state.position, initialPosition);
 
-    // 点击顶部紧凑歌词条切回封面：同样经过双视图过渡帧
+    // 点击顶部紧凑歌词条切回封面：同样遵循严格串行 Fade-Through，全程任意帧绝不重叠
     await tester.tap(find.byKey(_lyricsHeaderKey));
     await tester.pump();
     await tester.pump(
-      Duration(milliseconds: SlimMotion.standard.inMilliseconds ~/ 2),
+      Duration(milliseconds: (SlimMotion.standard.inMilliseconds * 0.25).round()),
     );
 
     expect(find.byKey(_mobileCoverKey), findsOneWidget);
     expect(find.byKey(_mobileLyricsKey), findsOneWidget);
-    expect(stageOpacity(_mobileCoverKey), greaterThan(0.0));
-    expect(stageOpacity(_mobileCoverKey), lessThan(1.0));
-    expect(stageOpacity(_mobileLyricsKey), greaterThan(0.0));
-    expect(stageOpacity(_mobileLyricsKey), lessThan(1.0));
+    final backLyricsEarly = stageOpacity(_mobileLyricsKey);
+    final backCoverEarly = stageOpacity(_mobileCoverKey);
+    expect(backLyricsEarly, greaterThan(0.0));
+    expect(backLyricsEarly, lessThan(1.0));
+    expect(backCoverEarly, 0.0);
+    expect(backLyricsEarly * backCoverEarly, 0.0);
+
+    await tester.pump(
+      Duration(milliseconds: (SlimMotion.standard.inMilliseconds * 0.47).round()),
+    );
+    final backLyricsLate = stageOpacity(_mobileLyricsKey);
+    final backCoverLate = stageOpacity(_mobileCoverKey);
+    expect(backLyricsLate, 0.0);
+    expect(backCoverLate, greaterThan(0.0));
+    expect(backCoverLate, lessThan(1.0));
+    expect(backLyricsLate * backCoverLate, 0.0);
 
     await tester.pumpAndSettle();
     expect(find.byKey(_mobileCoverKey), findsOneWidget);
