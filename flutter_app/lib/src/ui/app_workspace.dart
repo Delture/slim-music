@@ -56,9 +56,6 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
   final FocusNode _workspaceFocusNode = FocusNode(
     debugLabel: 'workspace-root',
   );
-  final GlobalKey _nowPlayingBackdropKey = GlobalKey(
-    debugLabel: 'now-playing-backdrop',
-  );
 
   WorkspaceRoute? _transitionUnderRoute;
   WorkspaceRoute? _transitionOverRoute;
@@ -388,17 +385,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                   media.size,
                 ),
                 refreshListenable: _backdropRefreshListenable,
-                // 全屏播放页展开且队列抽屉未打开时，底页完全被遮挡，暂停 Skia 背景截屏零 GPU 浪费。
-                paused: _nowPlayingOpen && !_queueOpen,
-                // 全屏播放页保持沉浸无玻璃；仅在播放页已展开且队列抽屉打开时启用次级捕获边界，
-                // 供悬浮队列抽屉在 Skia 下捕获真实氛围底，避免普通展开播放页评估尚未绘制的边界。
-                secondaryBackdropKey:
-                    _nowPlayingOpen &&
-                        _queueOpen &&
-                        !_nowPlayingController.isDismissed &&
-                        _nowPlayingController.value > 0.05
-                    ? _nowPlayingBackdropKey
-                    : null,
+                // 全屏播放页展开期间底页完全被遮挡（队列抽屉亦采用原生非玻璃面板），完全暂停 Skia 截屏。
+                paused: _nowPlayingOpen,
                 backdrop: Column(
                   children: [
                     // 桌面端独立顶部窗口标题栏（34px）；页面区域全高延伸至悬浮顶栏下方
@@ -495,10 +483,8 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                                 begin: const Offset(0.0, 1.0),
                                 end: Offset.zero,
                               ).animate(_nowPlayingCurve),
-                              // 仅包围 NowPlayingPage 本体（不含后方的 QueueDrawer），
-                              // 既缓存整页 GPU 图层供 120fps 平移，又作为 Skia 下队列抽屉的次级背景源。
+                              // 缓存整页 GPU 图层供 120fps 纯平移过渡。
                               child: RepaintBoundary(
-                                key: _nowPlayingBackdropKey,
                                 child: NowPlayingPage(
                                   runtime: widget.runtime,
                                   queueOpen: _queueOpen,
@@ -514,13 +500,13 @@ class _SlimMusicWorkspaceState extends State<SlimMusicWorkspace>
                       ),
                     ),
 
-                  // 悬浮玻璃播放队列抽屉（全局唯一实例，平滑滑入滑出，统一响应 Esc 优先收起）
+                  // 播放队列抽屉（原生实体面板，平滑滑入滑出，在全屏播放页上自动适配深色沉浸底）
                   if (!_queueController.isDismissed)
                     QueueDrawer(
                       runtime: widget.runtime,
                       bottomInset: _nowPlayingOpen ? 24 : 88,
                       animation: _queueController,
-                      useBackdropTexture: true,
+                      onDarkBackdrop: _nowPlayingOpen,
                       onClose: () => _setQueueOpen(false),
                     ),
                 ],

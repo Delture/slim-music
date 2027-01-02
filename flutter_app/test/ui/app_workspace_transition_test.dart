@@ -893,40 +893,21 @@ void main() {
 
       final panelFinder = find.byKey(const Key('queue-drawer-panel'));
       expect(panelFinder, findsOneWidget);
-      final surfaceFinder = find.descendant(
-        of: panelFinder,
-        matching: find.byType(LiquidGlassSurface),
-      );
-      final surface = tester.widget<LiquidGlassSurface>(surfaceFinder);
-      expect(surface.variant, LiquidGlassVariant.panel);
-      expect(surface.elevated, isTrue);
-      expect(surface.useBackdropTexture, isTrue);
-
-      final panelAncestors = ancestorsOf(
-        tester,
-        surfaceFinder,
-        stopAt: LiquidGlassBackdropHost,
+      // 遵循 Apple 官方设计原则：大面积队列列表抽屉不使用液态玻璃或 BackdropFilter，
+      // 彻底消除背景折射错位与列表阅读干扰。
+      expect(
+        find.descendant(
+          of: panelFinder,
+          matching: find.byType(LiquidGlassSurface),
+        ),
+        findsNothing,
       );
       expect(
-        panelAncestors.whereType<FadeTransition>(),
-        isEmpty,
-        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 FadeTransition（避免嵌套 SaveLayer）',
-      );
-      expect(
-        panelAncestors.whereType<Opacity>(),
-        isEmpty,
-        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 Opacity',
-      );
-      expect(
-        panelAncestors.whereType<ScaleTransition>(),
-        isEmpty,
-        reason: 'QueueDrawer 不得在 LiquidGlassSurface 外层包裹 ScaleTransition',
-      );
-      expect(panelAncestors.whereType<SlideTransition>(), isNotEmpty);
-      // 内容淡入保留在玻璃内部。
-      expect(
-        find.descendant(of: panelFinder, matching: find.byType(FadeTransition)),
-        findsOneWidget,
+        find.descendant(
+          of: panelFinder,
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
       );
 
       // 点击空白遮罩关闭抽屉并展开全屏播放页，再从 NowPlaying 打开队列抽屉。
@@ -943,29 +924,23 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       expect(panelFinder, findsOneWidget);
-
-      final npQueueSurface = tester.widget<LiquidGlassSurface>(
+      expect(
         find.descendant(
           of: panelFinder,
           matching: find.byType(LiquidGlassSurface),
         ),
+        findsNothing,
+      );
+      // 全屏深色沉浸播放页打开队列抽屉时自动适配深色沉浸实体面板。
+      final npQueueBox = tester.widget<DecoratedBox>(
+        find
+            .descendant(of: panelFinder, matching: find.byType(DecoratedBox))
+            .first,
       );
       expect(
-        npQueueSurface.useBackdropTexture,
-        isTrue,
-        reason: '全屏播放页打开时队列抽屉仍应保持真实背景纹理捕获，不退化为假磨砂',
+        (npQueueBox.decoration as BoxDecoration).color,
+        const Color(0xFF1E1E24),
       );
-      final npPanelAncestors = ancestorsOf(
-        tester,
-        find.descendant(
-          of: panelFinder,
-          matching: find.byType(LiquidGlassSurface),
-        ),
-        stopAt: LiquidGlassBackdropHost,
-      );
-      expect(npPanelAncestors.whereType<FadeTransition>(), isEmpty);
-      expect(npPanelAncestors.whereType<ScaleTransition>(), isEmpty);
-      expect(npPanelAncestors.whereType<Opacity>(), isEmpty);
 
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -1049,53 +1024,19 @@ void main() {
 
       final drawerPanel = find.byKey(const Key('queue-drawer-panel'));
       expect(drawerPanel, findsOneWidget);
-      final drawerSurface = tester.widget<LiquidGlassSurface>(
-        find.descendant(
-          of: drawerPanel,
-          matching: find.byType(LiquidGlassSurface),
-        ),
+      // 播放页与大面积队列抽屉均保持零液态玻璃，Skia 背景截屏保持暂停状态。
+      expectZeroLiquidGlass(
+        reason: '全屏播放页展开且队列抽屉打开时工作区与抽屉均应保持零液态玻璃',
       );
-      expect(drawerSurface.useBackdropTexture, isTrue);
-
       final hostQueueOpen = tester.widget<LiquidGlassBackdropHost>(
         find.byType(LiquidGlassBackdropHost),
       );
-      expect(
-        hostQueueOpen.secondaryBackdropKey,
-        isNotNull,
-        reason: '播放页展开且队列抽屉打开时必须启用次级背景边界供抽屉捕获播放页氛围底',
-      );
-      final backdropBoundary = find.byKey(hostQueueOpen.secondaryBackdropKey!);
-      expect(backdropBoundary, findsOneWidget);
-      expect(tester.widget(backdropBoundary), isA<RepaintBoundary>());
-      expect(
-        find.descendant(of: backdropBoundary, matching: npPage),
-        findsOneWidget,
-        reason: '次级背景捕获边界必须包住 NowPlayingPage 本体',
-      );
-      expect(
-        tester.getSize(backdropBoundary),
-        const Size(1280, 800),
-        reason: '次级背景捕获边界应与全屏视口等大',
-      );
-      expect(
-        find.descendant(of: backdropBoundary, matching: drawerPanel),
-        findsNothing,
-        reason: '次级背景捕获边界不得包含后置 QueueDrawer，避免抽屉自采样',
-      );
+      expect(hostQueueOpen.paused, isTrue);
+      expect(hostQueueOpen.secondaryBackdropKey, isNull);
 
       await tester.tapAt(const Offset(120, 400));
       await tester.pumpAndSettle();
       expect(drawerPanel, findsNothing);
-      expect(
-        tester
-            .widget<LiquidGlassBackdropHost>(
-              find.byType(LiquidGlassBackdropHost),
-            )
-            .secondaryBackdropKey,
-        isNull,
-        reason: '队列抽屉关闭后应立即解除次级背景捕获边界',
-      );
 
       await tester.tap(find.byKey(const Key('np-close-button')));
       await tester.pumpAndSettle();
@@ -1170,32 +1111,19 @@ void main() {
 
       await tester.tap(find.byKey(const Key('np-queue-button')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('queue-drawer-panel')), findsOneWidget);
+      expectZeroLiquidGlass(
+        reason: '移动端全屏播放页展开且队列抽屉打开时均应保持零液态玻璃',
+      );
       final hostQueueOpen = tester.widget<LiquidGlassBackdropHost>(
         find.byType(LiquidGlassBackdropHost),
       );
-      expect(hostQueueOpen.secondaryBackdropKey, isNotNull);
-      final boundary = find.byKey(hostQueueOpen.secondaryBackdropKey!);
-      expect(boundary, findsOneWidget);
-      expect(find.descendant(of: boundary, matching: npPage), findsOneWidget);
-      expect(
-        find.descendant(
-          of: boundary,
-          matching: find.byKey(const Key('queue-drawer-panel')),
-        ),
-        findsNothing,
-      );
+      expect(hostQueueOpen.paused, isTrue);
+      expect(hostQueueOpen.secondaryBackdropKey, isNull);
 
       await tester.tapAt(const Offset(20, 100));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('queue-drawer-panel')), findsNothing);
-      expect(
-        tester
-            .widget<LiquidGlassBackdropHost>(
-              find.byType(LiquidGlassBackdropHost),
-            )
-            .secondaryBackdropKey,
-        isNull,
-      );
 
       await tester.tap(find.byKey(const Key('np-mobile-drag-handle')));
       await tester.pumpAndSettle();

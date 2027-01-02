@@ -1451,43 +1451,34 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     }
 
     final Widget body;
-    // 路径 1：Impeller（macOS / Android）原生 ImageFilter.shader 零拷贝直连 GLSL
-    // 面板级（panel）先由引擎独立 BackdropFilter(blur) 硬件分离高斯预模糊，零重影且零坐标偏移。
+    // 路径 1：Impeller（macOS / Android）原生 ImageFilter.shader 单 pass 零拷贝直连 GLSL
+    // 严格保持单层根 pass，避免叠加外层 BackdropFilter 产生子 pass 导致 FlutterFragCoord 坐标偏移。
     if (backend == EffectiveGlassBackend.shader && _shader != null) {
-      Widget shaderLayer = KeyedSubtree(
-        key: LiquidGlassSurface.impellerBackdropDebugKey,
-        child: _SyncedShaderBackdrop(
-          key: _shaderBackdropKey,
-          shader: _shader!,
-          dark: palette.isDark,
-          surfaceColor: palette.canvas,
-          dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
-          borderRadius: widget.borderRadius,
-          recipe: activeRecipe,
-          bevelOverride: widget.bevel,
-          frost: activeRecipe.frost,
-          bend: activeRecipe.bend,
-          dispersion: activeRecipe.dispersion,
-          interaction: _interaction,
-          child: widget.tintOverride != null
-              ? ColoredBox(
-                  color: widget.tintOverride!,
-                  child: content,
-                )
-              : content,
+      body = _wrapPointerTracking(
+        KeyedSubtree(
+          key: LiquidGlassSurface.impellerBackdropDebugKey,
+          child: _SyncedShaderBackdrop(
+            key: _shaderBackdropKey,
+            shader: _shader!,
+            dark: palette.isDark,
+            surfaceColor: palette.canvas,
+            dpr: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+            borderRadius: widget.borderRadius,
+            recipe: activeRecipe,
+            bevelOverride: widget.bevel,
+            frost: activeRecipe.frost,
+            bend: activeRecipe.bend,
+            dispersion: activeRecipe.dispersion,
+            interaction: _interaction,
+            child: widget.tintOverride != null
+                ? ColoredBox(
+                    color: widget.tintOverride!,
+                    child: content,
+                  )
+                : content,
+          ),
         ),
       );
-      if (widget.variant == LiquidGlassVariant.panel && activeRecipe.frost >= 6.0) {
-        shaderLayer = BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: activeRecipe.frost,
-            sigmaY: activeRecipe.frost,
-            tileMode: TileMode.clamp,
-          ),
-          child: shaderLayer,
-        );
-      }
-      body = _wrapPointerTracking(shaderLayer);
     } else {
       // 路径 2：Windows / Linux Skia 真 GPU FragmentShader（采样共享实时背景纹理）
       // 面板级（panel）复用懒生成的真高斯预模糊纹理，确保长列表高可读且零重影。
